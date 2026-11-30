@@ -27,7 +27,7 @@
 #
 # Author          : ZhangChi
 # Created On      : 2026/8/7
-# Revision        : 1.6.beta
+# Revision        : 1.10.beta
 #
 # Revision History:
 #   1.0.beta (2026/1/8)  ZhangChi
@@ -58,6 +58,11 @@
 #       - 单文件编译失败不再中断整库（如 shark xsMIPI_CTRL.v 含 SystemVerilog
 #         语法，按 .v 编译报错）——逐文件 catch，失败自动以 -sv 重试，仍失败
 #         才跳过并汇总计数
+#   1.9.beta (2026/11/30)
+#       - seal/shark 不再预先编译 sealion 目录，各家族库仅使用本家族源文件
+#       - 库编译不再统一增加 +define+SIM 宏
+#   1.10.beta (2026/11/30)
+#       - 恢复库编译统一增加 +define+SIM 宏
 # ===================================================================================
 
 # -----------------------------
@@ -70,12 +75,10 @@ onerror {quit -f}
 # -----------------------------
 set families {seal sealion shark}
 
-# sealion 目录除器件模型外还承载公共 UDT 原语（如 xsDFF_K1C1E1），seal/shark
-# 目录只放家族特调模型（如 xsDFFSA_*、部分 xsLUT4 变体）。因此 seal/shark 家族库
-# 先编 sealion（公共），再编家族目录——同名模块后者生效，器件用自家模型。
-set compile_order(seal) {sealion seal}
+# 各家族库仅编译本家族目录，不混入 sealion 的公共原语。
+set compile_order(seal) {seal}
 set compile_order(sealion) {sealion}
-set compile_order(shark) {sealion shark}
+set compile_order(shark) {shark}
 
 # 脚本所在目录（XIST）
 set xist_dir [pwd]

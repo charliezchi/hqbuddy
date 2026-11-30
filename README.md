@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.52.5
+3.52.7
 
 ## 功能特点
 
@@ -373,10 +373,10 @@ hqbuddy -simlib C:/hqv3_xist_3.1.1_FT053026_win64
 **过程：**
 
 1. 复制 `templates/compile_xist.tcl` 到 `<HQ>/build/common/sim/verilog/XIST/`
-2. 运行 `vsim -c -do compile_xist.tcl`
-3. 自动修改 ModelSim/QuestaSim 根目录的 `modelsim.ini`，将 `XiST` 映射改为 `XiST = $MODEL_TECH/../XiST`
+2. 运行 `vsim -c -do compile_xist.tcl`，分别生成 `XiST_SEAL`、`XiST_SEALION`、`XiST_SHARK`；各库仅编译本家族目录，`seal`/`shark` 不预先编译 `sealion`，库编译统一增加 `SIM` 宏
+3. 自动修改 ModelSim/QuestaSim 根目录的 `modelsim.ini`，写入 `XiST_<家族> = $MODEL_TECH/../XiST_<家族>` 映射并移除旧版单库 `XiST` 映射
 
-**依赖**：需要 `vsim` 在 PATH 中。如果 `modelsim.ini` 是只读文件，脚本会尝试自动解除只读；若失败会提示手动处理。
+**依赖**：需要 `vsim` 在 PATH 中。如果 `modelsim.ini` 是只读文件，脚本会尝试自动解除只读；若失败会提示手动处理。门级仿真按器件家族通过 `-L XiST_<家族>` 链接对应库。
 
 ### 选择 HqFPGA 版本
 

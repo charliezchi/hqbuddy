@@ -59,6 +59,6 @@ for m in re.finditer(
 - 第三方综合门级仿真除本文件 XIST 原语目录外,还需编译
   `build/common/sim/verilog/U_PRIM/`(HQ_FF_*/HQ_LATCH_* 等行为模型)。
 - seal/shark 家族目录只放家族特调模型(如 xsDFFSA_*),**公共 UDT 原语
-  (xsDFF_K1C1E1 等)在 sealion 目录**——hqbuddy `-simlib` 已按家族分库
-  (XiST_SEAL/XiST_SEALION/XiST_SHARK)并自动补编公共目录;同名异内容模块
-  (xsLUT4)由家族目录后编覆盖。
+  (xsDFF_K1C1E1 等)在 sealion 目录**——hqbuddy `-simlib` 按家族分库
+  (XiST_SEAL/XiST_SEALION/XiST_SHARK);当前各库仅编译本家族目录,seal/shark
+  不再自动补编公共目录,引用这些公共模型时需另行处理。

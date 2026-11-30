@@ -112,8 +112,7 @@ nl.write {sim_plain.v}               # 明文 + 可选 nl.write {...} -sdf
 仿真要点(模板 `templates/tinysoc_tb.v` 全含):
 - 必须例化 **`xsGSR xsGSR_INST(.GSR(1'b1))` + `xsPWR xsPWR_INST(.PUR(1'b1))`**,
   否则 vopt 报 "Failed to find xsGSR_INST"(寄存器不初始化)。
-- 库:`-L XiST_SEAL`(hqbuddy -simlib 编译;SL2S 器件用 SEAL 家族库——
-  sealion 目录承载公共 UDT 原语 xsDFF_K*,家族目录放特调模型)。
+- 库:`-L XiST_SEAL`(当前 Tiny_SoC 仿真流程固定链接该库,由 hqbuddy -simlib 编译)。
 - TB 内置 UART 帧解码,位宽参数 `TB_BITP`(vsim `-gTB_BITP=<ns>` 覆盖;
   缺省 2240ns = 50MHz/div13/8bit)。
 - 明文网表是扁平的,内部信号可层次引用调试,如
