@@ -49,6 +49,7 @@ from .vio import run_vio
 from .report import run_report
 from .encrypt import run_encrypt
 from .hqip_gen import run_gen_hqip
+from .ooc import run_ooc
 
 
 def show_help():
@@ -199,6 +200,17 @@ Project:
                                         clock-domain / hierarchy / power / loop reports
                                         to <prj_dir>/analysis/ + digest (clocks.rpt is the
                                         -autosdc alternative on FT110126)
+  -ooc [-top <module>] [-device <part>] [-I <dir>] [-o <file.v|dir>] [<.hqprj> | <src.v>...]
+                                        Out-of-context synthesis into ONE Verilog netlist with
+                                        no IO buffer inserted: only the synthesis part of the
+                                        flow runs (design.analyze -> rtlsyn -> tdomap
+                                        -no_ioins -> nl.write). Input: one .hqprj (file list/
+                                        device/options from the project, -top defaults to
+                                        TOP_MODULE) or HDL files (-top required, -device or
+                                        the .hqprj in cwd). Output defaults to
+                                        <prj_dir|cwd>/ooc_synth/<top>_rtl.v; the IO-cell
+                                        count is compared before/after mapping (exit 1 if
+                                        any IO cell was inserted)
   -regression [--offline] [base_dir]   One-command regression suite (--offline skips
                                         board-dependent checks)
   -seed_sweep [-ins] [-no_dl] [<src.hqprj>] [-n N] [-j J]
@@ -1974,6 +1986,11 @@ def main():
     # Pre-implementation design analysis (synthesize once, report family)
     if first == '-analyze':
         run_analyze(args[1:])
+        return
+
+    # Out-of-context synthesis: one Verilog netlist, no IO buffer inserted
+    if first == '-ooc':
+        run_ooc(args[1:])
         return
 
     # Bitstream header info (pure python, no hqfpga session)

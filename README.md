@@ -6,13 +6,14 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.52.7
+3.53.0
 
 ## 功能特点
 
 - **提取 filelist**：从 `.hqprj` 工程文件中提取 `FILE_SRC` 源文件列表
 - **路径解析**：自动将 `$WORK_DIR$` 替换为 `.hqprj` 文件所在目录的绝对路径
 - **Flow TCL 生成**：通过 `hqprj2tcl` 生成实现流程 TCL（只生成不执行，用 `-cmd` 执行），支持 `-looptdo` 与 `-bin_only` 模式
+- **OOC 综合（不插 IO buffer，3.53.0）**：只执行官方流程的综合段并禁止插入 IO 单元（`design.tdomap -no_ioins`），把一个或多个 `.v` 源文件（或整个 `.hqprj`）综合成**单一** Verilog 网表（`-ooc`）；映射前后用 `nl.report` 的 IO 单元计数自证未插入 IO buffer（有插入或无法证明均非零退出），RTL 显式例化的 IO 原语原样保留
 - **XPN 生成**：从布线后的设计生成 XPN 文件（生成后自动打开；`-no_open` 静默）。前置条件：**对应实现流的布线结果必须已存在，且两条流的库不通用**——普通模式读产品流 `hq_run`（先 `-build`），`-ins` 模式读 insight 流 `hqins_impl`（先 `-insight -run`）；`-ins -from_src` 源码直达：布线结果缺失时自动补跑 insight 实现（一条命令源码到 XPN）
 - **工程文件增删禁用规范化（3.52.0）**：`-add`/`-remove`/`-disable`/`-enable` 完全按官方 GUI 的 .hqprj 序列化规范写入（FILE_TC/FILE_PC/FILE_SRC 区块序、`FILE_SRC=NONE`/`FILE_TC=NONE` 占位、`FILE_*_DISABLED` 交替方案、FILE_TIME 数量=源文件数且与文件 mtime 一致、FILE_TIME_CST 数量=约束数且 TC 组在前 PC 组在后、CRLF），每次操作后自动校验并在必要时自愈历史损坏（短时间戳列表等）；非 FILE 行原样保留。已用官方 GUI 重开验证：文件列表、TOP 模块、器件识别正确且综合/布局布线/比特流生成全流程通过
 - **HqInsight 在线调试**：从零初始化/选信号/插桩/触发/抓波形全 CLI 闭环（`-insight`）；触发支持算术比较、开闭区间范围、边沿（含 BOTH）、NOT 取反与任意 N 条件 AND/OR 链（同信号条件自动折叠）；插桩产物校验；改 RTL/IP 后 `-refresh` 原地重建插桩产物（总是重插桩刷新信号库，RTL 逻辑/属性改动可靠带入；保留信号选择与触发条件，等价 GUI 保存）；`-capture` 支持自定义超时与输出前缀
@@ -145,6 +146,31 @@ hqbuddy -flow -bin_only                    # 自动检测，默认 bin 名称
 hqbuddy -flow -bin_only my_bitstream.bin   # 自动检测工程 + 自定义 bin 名
 hqbuddy -flow example/ddrc_native_demo.hqprj -bin_only my_bitstream.bin
 ```
+
+### OOC 综合（单一网表、不插 IO buffer，-ooc）
+
+> `design.tdomap` 实际是 `design.lo.timing` + `nl.ioinsertion` + `design.map` 三步的组合；加上 `-no_ioins`（官方 hqprj2tcl 流程自带、命令 help 未列）即跳过"为顶层端口自动插入 IO 单元"这一步。`-ooc` 只截取 `run_hqprj.tcl` 的综合段（`design.analyze → design.rtlsyn -top → design.tdomap -no_ioins → nl.write`）执行，输出恒为**一个** `.v`。
+
+```bat
+:: 整个工程综合成单一网表（文件表/器件/综合选项取自工程，顶层缺省 TOP_MODULE）
+hqbuddy -ooc example/ddrc_native_demo.hqprj
+
+:: 一个或多个 .v 源文件 + 指定顶层（必须 -top；-device 缺省取当前目录 .hqprj 的器件）
+hqbuddy -ooc -top ddrc_operator_native a.v b.v c.v
+hqbuddy -ooc -top my_mod -device SA5T-100-D0-7FA676CI src\my_mod.v src\sub.v -I src\inc
+
+:: 工程文件表不变、换一个模块作顶层；-o 指定输出文件或输出目录
+hqbuddy -ooc -top pattern_gen example/ddrc_native_demo.hqprj
+hqbuddy -ooc -o build\my_net.v example/ddrc_native_demo.hqprj
+```
+
+- **输入（二选一，不能混用）**
+  - 一个 `.hqprj`：省略时自动探测当前目录唯一工程；文件表/器件/综合选项取自工程（含 `-synopt` 工程级覆盖）；`-top` 缺省 `TOP_MODULE`，可换成工程内其它模块作顶层；此时不可用 `-device`。
+  - 一个/多个 `.v`：必须 `-top`；目标器件取 `-device`，否则取当前目录唯一 `.hqprj` 的器件；综合选项为新建工程默认值（要走工程设置就把 `.hqprj` 作为输入）。**只按给定顺序分析给出的文件**——某文件 `` `include `` 进来的宏只对它之后的文件可见，依赖别处宏的文件要排在后面（否则报 `SFE-E-34` 标识符未声明，命令会给出此提示）；裸名 `` `include `` 用 `-I <dir>`（可重复）指定搜索目录。
+- **输出**：缺省 `<工程目录|当前目录>/ooc_synth/<top>_rtl.v`；`-o <dir>` 换目录（自动创建，文件名仍 `<top>_rtl.v`），`-o <file>.v` 指定文件（不能是输入文件之一）。同目录保留 `<top>_rtl.rpt`（映射后资源/单元报告）、`<top>_rtl_pre.rpt`（映射前单元报告）与 `<top>_rtl.tcl`（实际执行的脚本，自包含绝对路径，可在该目录用 `hqbuddy -cmd` 重跑）；工程目录本身不受影响。
+- **网表形态**：`nl.write` 输出的是**扁平**网表——只有一个 `module <top>`，子层次逻辑全部内联、信号名带 `\实例名/` 前缀（与官方流程的 `<top>_rtl.v` 是同一类产物）。子模块作顶层时其输入端口悬空属正常，所驱动的逻辑不会被优化掉。
+- **IO buffer 自证**：RTL 若自己例化了 IO 原语（如 DDR IP 的 `xsIOBB`/`xsIOBO`），它们原样保留，所以"没插 IO buffer"不能读成"网表里 IO 单元数为 0"。`-ooc` 在 `design.rtlsyn` 之后与 `design.tdomap` 之后各取一次 `nl.report` 的 IO 单元计数，再数一遍写出的网表文件：三者相等才打印 `[OK] ... 映射前后 N -> N`；映射后多于映射前说明 `-no_ioins` 未生效，报 `Error:` 并以 1 退出（网表保留供排查）；报告缺失、无法证明时同样非零退出。
+- 综合是确定性的：同输入重跑，网表逐字节一致（仅文件头时间戳行不同）。
 
 ### 反向同步 TCL → 工程（-sync_prj）
 
@@ -622,8 +648,9 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-remove <files...> [<.hqprj>]`     | 从工程移除文件（连同其 FILE_TIME/FILE_TIME_CST 行） |
 | `-disable <files...> [<.hqprj>]` / `-enable <files...>` | 禁用/启用文件（GUI 交替方案：`FILE_*_DISABLED` 行与启用行按位置交错，禁用文件保留 FILE_TIME；全部源文件禁用时按 GUI 行为输出 `FILE_SRC=NONE` 并清空 `TOP_MODULE`） |
 | `-refresh_time [<.hqprj>]`          | 重建 `FILE_TIME`/`FILE_TIME_CST` 时间戳条目（修复数目不一致）：值取各文件真实 mtime；保留 `FILE_*_DISABLED` 禁用项及其时间戳；按 GUI 序列化规范重排 FILE 区块 |
-| `-synopt [<src.hqprj>] [-set k=<value>] [-show] [-clear]` | 工程级综合选项覆盖（infer_ram/fsm_opt 等开关；`fsm_encoding=auto\|onehot\|binary\|gray\|johnson` → `fsm.set -encoding`；`postsyn_areaopt=tiny..extreme\|none\|auto` → 综合后自动跑 `postsyn.areaopt`；cdc_sync=on\|off\|<N>` → 综合后自动 `lo.cdc_sync_reg.insert`（⚠️ FT110126 实测：无跨域目标时静默无效果，含真实跨域时**使构建崩溃**——不可用，RTL 手写同步链）；路径可省略自动探测、flag 位置无关；-flow/-build 全模式自动注入生成的 TCL，postsyn 段注入 design.rtlsyn 之后） |
+| `-synopt [<src.hqprj>] [-set k=<value>] [-show] [-clear]` | 工程级综合选项覆盖（infer_ram/fsm_opt 等开关；`fsm_encoding=auto\|onehot\|binary\|gray\|johnson` → `fsm.set -encoding`；`postsyn_areaopt=tiny..extreme\|none\|auto` → 综合后自动跑 `postsyn.areaopt`；cdc_sync=on\|off\|<N>` → 综合后自动 `lo.cdc_sync_reg.insert`（⚠️ FT110126 实测：无跨域目标时静默无效果，含真实跨域时**使构建崩溃**——不可用，RTL 手写同步链）；路径可省略自动探测、flag 位置无关；-flow/-build 全模式（及 `-ooc` 的 `.hqprj` 输入）自动注入生成的 TCL，postsyn 段注入 design.rtlsyn 之后） |
 | `-analyze [<.hqprj>] [--routed <布线后.xpn>] [-n N] [-detail] [-toggle_rate X] [-o <dir>]` | 设计分析（实现前体检）：综合一次（不 P&R），报告落 `<工程根>/analysis/`（clocks/fanout/clkdom/hier/power/loop.rpt，重跑清空重建）并打印摘要；`--routed <布线后.xpn>` 对布线后数据库分析（功耗出真数据、层次报告可用，3 秒级）；`-n` 扇出排行条数（缺省 20），`-detail` 扇出与时钟域附逐 net 明细，`-o` 自定义报告目录（重跑只覆盖本工具的 .rpt，目录内其他文件保留）；功耗需布线后数据、层次报告在本版本无输出（均优雅降级并在摘要注明）；源文件缺失/综合失败提前明确报错 |
+| `-ooc [-top <module>] [-device <part>] [-I <dir>] [-o <file.v\|dir>] [<.hqprj> \| <src.v>...]` | OOC 综合：只跑流程综合段并禁止插入 IO buffer（`design.tdomap -no_ioins`），输出**单一**扁平 Verilog 网表；输入为一个 `.hqprj`（文件表/器件/综合选项取自工程，`-top` 缺省 TOP_MODULE）或一个/多个 `.v`（必须 `-top`，`-device` 缺省取当前目录 `.hqprj`，`-I` 加 include 目录）；输出缺省 `<工程目录\|cwd>/ooc_synth/<top>_rtl.v`（`-o` 给目录或 .v 文件），同目录留 `.rpt` 报告与实际执行的 `.tcl`；映射前/映射后/网表内三处 IO 单元计数相等才 `[OK]`，有插入或无法证明则非零退出 |
 | `-autosdc <src.hqprj> [--detect] [-period ns] [-o out.sdc]` | 时钟约束 SDC：`--detect` 模式（FT110126 可用）综合后 `nl.clock.detect` → 端口时钟出 create_clock 骨架、内部/衍生时钟转注释待人工确认（周期为占位值需复核）；不带 --detect 的 tc.autogen 路径在该版本不可用。
 | `-doctor [<.hqprj>] [--json]`       | 工程体检：源文件/模块重复/时间戳一致性/器件合法性/授权检查（license.query：类型/到期/器件授权，dv_list 合法不等于已授权）/UPC 引脚预检（球号合法性+时钟 P 侧，提前于 build 报错）/HqInsight 状态一次全查 |
 | `-seed_sweep [-ins] [-no_dl] [-n N] [-j J] [<.hqprj>]` | 多种子布局布线扫描：综合一次存共享 UDB，逐 seed 并行重跑 P&R（effort 固定，仅 `-seed` 变化，默认 4 进程并行，`-j 1` 串行），产物按 seed 放在 `seed_sweep/seed<N>/`（bin、布线后 XPN、时序/fmax/布局报告），汇总表写入 `seed_sweep/seed_sweep_summary.csv`（`.hqprj` 缺省时自动探测当前目录/指定目录；工程必须已挂 FILE_TC，缺失时提前报错）；`-ins` 改为扫描 HqInsight 插桩设计（每次先强制重建插桩产物（refresh——覆盖 IP 内部 include 改动与产物缺失导致的 HQINS001）再跑官方 insight 流程刷新 `hqins_impl`，各 seed 位流带 VLA 探针），产物在 `seed_sweep_ins/`；完成后自动清除上一轮下载备注 `.hqbuddy_dl_notes.json` 并在 sweep 目录 detached 拉起 `-dl` 下载 GUI，方便直接挑选 seed 位流下载（`-no_dl` 跳过 GUI 拉起，适合 agent/脚本，各 seed bin 在 `seed_sweep[_ins]/seed<N>/` 直接 `-cable` 下载） |
