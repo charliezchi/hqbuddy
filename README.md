@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.53.0
+3.54.0
 
 ## 功能特点
 
@@ -38,6 +38,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **报告摘要**：一键解析实现流程报告——FMAX、setup/hold WNS（分列判定 MET/VIOLATED）、资源利用率、bit 文件清单（`-report`）
 - **设计分析（实现前体检）**：综合一次（不 P&R）即输出时钟清单/漏约束检测、高扇出排行、时钟域与跨域（CDC 线索）、层次资源、组合环检测六类报告到 `<工程根>/analysis/` 并打印摘要（`-analyze`）；每段独立防护，厂商命令崩溃不影响其余段落；工程无 SDC 时给出手写建议（`-autosdc` 依赖的 tc.autogen 在 FT110126 批处理会话静默无输出，该命令在该版本不可用）
 - **管脚表互转（Excel 工作流）**：`-pin2csv` 把工程 UPC 管脚分配 + 器件封装表（'udev.pkg.report）join 成全量 CSV（Bank/球/Pad/功能/信号/IO 属性，238 管脚一行不落），`-csv2upc` 把编辑后的 CSV 转回 `phycst.pin.set` UPC（球名先经 dv.get_pin_bank 校验）；UPC 先按 TCL 求值再导出（板卡变体 set/if 条件分支取实际值，不重复导出两个分支）。厂商原生 pin2csv/csv2upc 在 FT110126 上不可用（导出无 Pad Location、导入静默空产物），本功能为本地实现；vccio/ioh 等非 pin.set 约束不在 CSV 往返范围
+- **管脚位置图（3.54.0）**：`-pinmap` 把 UPC 管脚分配画到芯片的 IO 行和封装球图上，输出一张自包含 HTML——IO 行全貌（bank 跨度 + 夹在 IO tile 之间的硬核 tile 如 DDRCTRL，红色）、每个 IO bank 一张明细（每 tile 一列、site A–D 纵向排列，信号名和球号直接写在格子里，不用悬停）、封装球图；差分管脚的 N 端 UPC 里通常不约束，按 P 端所在 tile 的配对 site 补出（虚线框）。UPC 按 TCL 求值，IO tile 按**名字**在器件架构网格里定位（不含器件相关的列号公式），无需布局结果；`-match` 按信号前缀/通配符筛选、`-bank` 只画指定 bank、`-no_open` 不自动开浏览器
 - **下载器**：GUI 递归列出当前目录及子目录的 FPGA bitstream bin（按位流头 `FF 00 + XIST ASCII Bitstream` 识别，MCU 固件、HqInsight module_data 等非 FPGA bin 自动过滤），按目录分组显示（文件夹节点可折叠），列表展示位流头的设计名与器件，点击即用 cable.exe 下载，支持备注（`-dl`，detached 启动不阻塞终端）；带参数时透传 hqdnload
 - **线缆工具**：启动 cable.exe，透传所有参数（`-cable`）
 - **配置管理**：用系统编辑器打开 config.json 管理扫描路径和版本选择（`-cfg`）
@@ -386,6 +387,34 @@ hqbuddy -udev SA5Z-30-D0-8U324C -o out_dir      # 指定输出目录（默认当
 | `--arch`（默认含） | `_arch.txt` / `_arch.html` / `_arch_tiles.csv` + `_arch_sites.csv` | tile 架构图：`--fmt html`（默认）出着色网格地图（tile 类型配色 + site 名称图 + 资源 Count 表），`csv` 出 36×N 网格两份，`text` 为原生全量文本 |
 | `--iotype`（默认含） | `_iotype.txt` | 各 bank 支持的 IO 电气标准表（表格同时回显到终端） |
 | `--pkg`（默认含） | `_pkg.txt` + `_pkg.csv` | 封装管脚：IO/site/tile/bank/desc（CSV 供 Excel 筛选） |
+### 管脚位置图（-pinmap）
+
+把 `.upc` 里的管脚分配画成一张自包含的 HTML 位置图，回答“这组管脚在芯片的哪条边、哪个 bank、离硬核多远、每个球在哪个 tile 的哪个 site”。只需器件和约束，**不需要实现过的设计**。
+
+```bat
+hqbuddy -pinmap                                  :: 当前目录唯一 .hqprj 的 UPC，全部 pin.set
+hqbuddy -pinmap my.hqprj -match em_ddr_          :: 只画信号名以 em_ddr_ 开头的管脚
+hqbuddy -pinmap my.hqprj -match em_ddr_ -bank 8,9,10
+hqbuddy -pinmap board.upc -device SA5T-200-D0-7H676CI   :: 裸 .upc（器件须由 -device 或当前目录 .hqprj 给出）
+hqbuddy -pinmap my.hqprj -no_open -o out/pinmap.html    :: 不开浏览器（agent 用）、指定输出
+```
+
+选项（位置无关）：`-match <前缀|通配符>` 按信号名筛选（全名或层次路径的末段；等于/前缀/glob 任一命中）；`-bank <b[,b..]>` 只画这些 bank（与 `-match` 是“与”的关系）；`-device <part>` 覆盖/提供器件；`-o <out.html>` 输出路径，缺省 `<工程名>_pinmap.html`（直接覆盖）；`-no_open` 不自动用浏览器打开。
+
+页面内容：
+
+| 区块 | 内容 |
+| --- | --- |
+| IO 行全貌 | 该 IO 行按器件架构网格的真实列间距等比画出：所画 bank 的 tile 着色，含所选管脚的 tile 用其分组颜色描边；夹在 IO tile 之间的硬核 tile（DDRCTRL 等）画成红色块并标名字 |
+| Bank 明细 | 每个（有所选管脚的）bank 一张：每个 IO tile 一列，site A–D 自上而下四格，格内是信号短名（`DQ58`、`DQS7`、`ADDR3`），格下是 site 字母 + 球号；bank 两侧红色粗线是 bank 边界；向两侧多看最多 16 列，把紧邻的硬核 tile 一并画出，但不会越过别的 bank |
+| 封装球图 | BGA 顶视图（A1 在左上角），同一套配色；非 BGA 命名的封装自动省略 |
+
+配色：按信号基名（去掉 `[n]`）分组，各组去掉公共前缀后作为短名（`em_ddr_dq`/`em_ddr_dqs` → `DQ`/`DQS`）。名字含 `dqs`/`dq`/`addr`/`ba`/`dm`/`clk` 关键词的分组用固定颜色（依次品红、蓝、绿、浅绿、紫、琥珀），其余按管脚数从调色板取未用色——存储类总线在不同设计里颜色一致，且 DQS 永远不会落进 DQ 的颜色。
+
+N 端：IO_TYPE 是差分标准（`…D_R`、`…D`、LVDS/TMDS/PPDS/RSDS 系列）的管脚通常只约束 P 球；N 球取同一 IO tile 的配对 site（A↔B、C↔D，SA5T-200-D0-7H676CI 全部 192 个 DIFFM 球成立），封装功能标签（`BDQSn_k`↔`BDQSNn_k`）作为兜底。N 端用白色虚线框并标 `…N`，页面和终端摘要都注明“UPC 未约束”。
+
+注意：坐标是 HqFpga 器件架构坐标（`'udev.report` 网格），**与封装朝向的对应关系未核对**，图上的“上边/下边”是网格行号的说法；site A–D 按字母排列，未对应实际物理排布。球不在封装表、或所在 tile 不在 IO 行上的管脚无法定位，会打 Warning 且不画。UPC 求值会记录 `phycst.*`、`ioh.*`、`bank.*` 三族命令（3.54.0 起 `bank.*` 也被记录；此前含 `bank.dci_cascade` 的 UPC 求值会失败，同样影响 `-pin2csv`）。
+
 
 ### 编译 XiST 仿真库
 
@@ -627,6 +656,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-csv2upc <in.csv> [-o <out.upc>] [-device <part>\|<.hqprj>]` | CSV→UPC 管脚表：消费 `-pin2csv` 表头格式（Signal Name + Pin Name 列，其余非常规列回写为 `-attr`）；器件可解析时先校验全部球名；输出缺省与 CSV 同目录同名 `.upc` |
 | `-ucf2upc <in.ucf> [-o <out.upc>]` | Xilinx UCF 管脚约束转 UPC（厂商 ucf2upc 封装，FT110126 实测可用；无需设计；总线位输出为 名称<位> 形式需人工核对；输出已存在则报错，`-o` 覆盖；`IOSTANDARD=` 自动规范化为厂商模板要求的 `IO_TYPE=`，否则流程报 PHY-CST-084 并失败） |
 | `-udev [<part>\|<.hqprj>] [--arch\|--iotype\|--pkg]` | 原生器件报告：tile 架构图（`--fmt html\|csv\|text`，默认 html 着色地图）/ IO 类型表 / 封装管脚（+CSV）；无需设计，目标缺省先探测 `.hqprj` 再进交互选择 |
+| `-pinmap [<.hqprj>\|<.upc>] [-match <pattern>] [-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]` | 管脚位置图（HTML）：UPC 管脚画到芯片 IO 行（按 bank 明细、DDRCTRL 等硬核红色）和封装球图上；差分 N 端按配对 site 补出；`-match` 按信号前缀/通配符筛选，`-bank` 只画指定 bank；输出缺省 `<工程名>_pinmap.html` |
 | `-new_prj <name> [-device <part>]`  | 从模板创建`.hqprj` 工程                                              |
 | `-new_soc <name> [-core cm3\|star] [-preset <ex>]` | 从 Demo 预设生成 SoC 工程（FPGA+MCU 全套）             |
 | `-list_soc`                         | 列出可用 SoC 预设                                                    |

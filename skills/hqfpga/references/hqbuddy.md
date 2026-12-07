@@ -70,6 +70,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 ## 管脚工作流
 
 - `hqbuddy -pinplan <src.hqprj> -board <板卡名> [-o <upc>]` — 引脚规划骨架：ioh.get_ports 取端口，按 boards/<板>.md 的 net→pin 表生成 phycst.pin.set 骨架（未匹配标 TODO）
+- `hqbuddy -pinmap [<.hqprj>|<.upc>] [-match <pattern>] [-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]` — 管脚位置图（自包含 HTML）：UPC 管脚画到芯片 IO 行（IO 行全貌 + 按 bank 明细，DDRCTRL 等硬核红色）和封装球图上；差分 N 端按配对 site 补出；无需实现过设计。**用户要看管脚/IO 在芯片上的位置、IO 与硬核的相对位置、或核对一份引脚约束时用这个**，agent 加 `-no_open`；读图方法、配色约定与实现坑见 [pinmap.md](pinmap.md)
 - `hqbuddy -ucf2upc <in.ucf> [-o <out.upc>]` — Xilinx UCF 管脚约束转 UPC（厂商 ucf2upc 封装，FT110126 实测**可用**；无需设计；总线位输出为 名称<位> 形式需人工核对）
 - `hqbuddy -pin2csv [<.hqprj>] [-o <out.csv>]` / `-csv2upc <in.csv> [-o <out.upc>] [-device <part>|<.hqprj>]` — UPC↔CSV 管脚表互转（Excel 工作流，两者配对）。**本地实现，勿用厂商 TCL 原生命令**（FT110126 实测 pin2csv 对已分配信号不填 Pad Location、csv2upc 静默产空 UPC）。pin2csv 先按 TCL 求值 UPC（板卡变体 set/if 条件分支取实际值）再与 'udev.pkg.report 封装表 join；csv2upc 消费其表头格式，器件可解析时先校验球名；vccio/ioh 约束不进 CSV 往返
 

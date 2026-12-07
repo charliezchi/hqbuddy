@@ -31,6 +31,7 @@ from .doctor import run_doctor
 from .synopt import run_synopt
 from .pinplan import run_pinplan
 from .pincsv import run_pin2csv, run_csv2upc, run_ucf2upc
+from .pinmap import run_pinmap
 from .autosdc import run_autosdc
 from .bitinfo import run_bitinfo
 from .ipdoc import run_ipdoc
@@ -182,6 +183,14 @@ Project:
                                        keys include rtl.set/lo.slo.set switches plus
                                        fsm_encoding (fsm.set -encoding) and
                                        postsyn_areaopt (postsyn.areaopt after synthesis)
+  -pinmap [<.hqprj>|<.upc>] [-match <pattern>] [-bank <b[,b..]>]
+     [-device <part>] [-o <out.html>] [-no_open]
+                                      Pin location map (HTML): the UPC pins on the
+                                        die IO rows (per-bank panels, hard tiles
+                                        such as DDRCTRL in red) and in the package;
+                                        differential N sides are drawn from the
+                                        paired site. -match filters by signal
+                                        prefix/glob, -bank keeps those banks
   -pinplan <src.hqprj> -board <board>  Pin plan skeleton: match ports to board nets (boards/*.md)
   -pin2csv [<.hqprj>] [-o <out.csv>]   UPC pin assignments + device package table ->
                                         fully joined CSV (Excel pin sheet: bank /
@@ -1962,6 +1971,11 @@ def main():
     # Pin planning helper
     if first == '-pinplan':
         run_pinplan(args[1:])
+        return
+
+    # Pin location map on the die IO rows / package (HTML)
+    if first == '-pinmap':
+        run_pinmap(args[1:])
         return
 
     # Pin table exchange: UPC <-> CSV

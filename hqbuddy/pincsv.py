@@ -47,14 +47,17 @@ def _eval_upc(upc_path: str) -> list:
     BOTH branches and produces conflicting assignments.  Instead, every
     phycst.* command is renamed away and replaced by a recorder proc, the
     UPC is sourced, and the evaluated calls come back as PHYCST-CALL/ARG
-    lines.  Needs no design and no dv.setup (pure TCL evaluation).
+    lines.  Needs no design and no dv.setup (pure TCL evaluation).  bank.*
+    commands (e.g. bank.dci_cascade) are recorded the same way: left as real
+    commands they fail with "not support on this device" because no device
+    is set up.
 
     Returns [{cmd, args}] in evaluation order."""
     version = launcher.require_hqfpga_version()
     upc_tcl = upc_path.replace("\\", "/")
     tcl = (
         'set __saved {}\n'
-        'foreach fam {phycst ioh} {\n'
+        'foreach fam {phycst ioh bank} {\n'
         '    foreach c [info commands ${fam}.*] {\n'
         '        lappend __saved $c\n'
         '        rename $c __hqbuddy_orig__$c\n'
