@@ -101,7 +101,7 @@ eco.signal_probe[.xist.seal|.sealion|.shark]
 
 - `.hqip` → `ipdepot\<IP>\<variant>\_ipgen_.desc` → 生成器：`INDEPENDENT=YES` 的 IP 用自带 `INDEPENDENT_EXE`（21 个 IP 族有 `_ipgen_\` 私有环境：vio/vla/mvla/cortexM3/pll/serdes/pcie/ebr_* 等），其余走通用 `ipgen_*` 生成器（`build\ipcreator\ipgen_{adc,ddrc,dsp_*,hdl_ip,sed}.exe`，Python 启动器，逻辑在 `lib\`）。
 - FT110126 起**非独立 IP 输出 `<ip>_inst.v` 例化模板**——生成网表后照抄例化。
-- `ipcr_chkmeta.exe`：IP 包元数据校验（被 ipcreator 内部调用，无独立使用价值）。
+- `ipcr_chkmeta.exe`：独立校验 IP 元数据、`.hqip` 和端口。界面开发与验收使用[新版 IP Creator](../../ipcreator/references/ui-development.md)。
 - GUI 主程序驱动脚本参考：`build\win_x64\hqui\resources\app\public\tcl\`（common/project/runSynthesis/downloadBit.tcl）——官方 GUI 的 TCL 封装，可作 hqbuddy 自研逻辑的交叉验证。
 - Tcl 运行时（`build\win_x64\lib\tcl8.6\`）无独立 tclsh，不能当通用 shell 用。
 

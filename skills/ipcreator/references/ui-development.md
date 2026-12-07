@@ -1,6 +1,22 @@
-# IP Creator 界面开发流程与目录结构
+# 新版 IP Creator 界面开发流程与目录结构
 
-先明确交付范围：配置界面预览，或可在项目里生成 HDL 的 IP。两者共用 meta XML。库目录由 `hqbuddy -root` 选中的 HqFpga 版本决定，安装版位于 `build/ipcreator/sup_files/ipdepot`。维护 IP Creator 源码时，对应目录为 `sup_files/ipdepot`。
+界面开发和验收使用新版 IP Creator（源码 `ui_new/`）。HqFpga 保留旧版入口，仅在明确需要复现旧版兼容行为时使用。`ipcr_chkmeta` 用于无界面检查 XML、配置及端口，`ipcr_chkmeta -gui` 的内置预览属于检查器界面。
+
+库目录由 `hqbuddy -root` 选中的 HqFpga 版本决定，安装版位于 `build/ipcreator/sup_files/ipdepot`。维护 IP Creator 源码时，对应目录为 `sup_files/ipdepot`。
+
+## 启动新版 IP Creator
+
+从 HqFpga 工程选择新版 IP 入口，或指定相同版本的 Creator、综合程序和完整器件料号。独立验证时使用临时工程目录。
+
+```powershell
+$root = (hqbuddy -root | Select-Object -Last 1).Trim()
+$creator = Join-Path $root 'build/ipcreator'
+$hqExe = Join-Path $root 'build/win_x64/bin/hqfpga.exe'
+$workdir = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) "ipcreator-ui-$([guid]::NewGuid())")).FullName
+& "$creator/ipcreator.exe" -new -lang chs -device SK7Z-80-D1-8U100CI -workdir $workdir -hq_exe $hqExe
+```
+
+验收时确认新版库能找到目标条目，并从条目进入配置页。至少切换一组依赖参数，检查选项的可选状态、端口图以及保存后的 `.hqip`。继续用 `ipcr_chkmeta -vo` 或生成网表校验端口和位宽。
 
 ## 库结构与文件职责
 
@@ -46,8 +62,8 @@ ipdepot/
 1. **定入口。** 确定 IP 稳定名称、目标器件、分类及配置窗口的语言。在库外建变体目录。从同器件、同后端且形态相近的库 IP 取最小参考。独立生成器可能自带配置窗口，本流程针对由 IP Creator XML 驱动的界面。
 2. **建骨架。** 写 UTF-8 XML，先填 `<root>`、`name`、`desc`、`version`、`devices` 和 `categories`。如需与 DDRC 同类，使用 `<categories><category>DDR Controller</category></categories>`。如果需要新分类，在库级 `category.list` 用 `>` 写一级分类、`>>` 写二级分类。XML 用原始分类路径，如 `Storage Elements/Block RAMs`，中文写进 `category.trans.chs`。分类无法匹配时，新版界面会归入杂项。
 3. **加参数和端口。** 从上到下按使用顺序设计 `cfg_group`，用组划分原有分页的内容。先定可写值、单位、默认值及下发契约，再写条件值集、只读结果、动态端口和规则。用 `trans_lang.chs` 补 IP、分组、参数及选项的中文。具体语法见 [meta XML](meta-xml.md)。有框图需求时，从 XML 端口名制作同基名 `.dgm`，保证接口切换时图和端口表一致。
-4. **在库外检查。** 用目标版本的 `ipcr_chkmeta.exe <XML> -lang eng` 查元数据。再构造缺省和代表性非缺省 `.hqip`，用 `-ini <配置> -vo <独立检查文件.v>` 验证有效值和端口。设定与目标器件一致的环境变量，命令示例见 [配置与生成](generate.md)。可用 `ipcr_chkmeta.exe <XML> -gui -lang chs` 单独预览，`-gui` 使用检查器内置配置页，最终外观和库入口以实际 Creator 为准。
-5. **检查真实库入口。** 把变体目录放进选定版本的 `ipdepot`，重新打开该版 IP Creator，选实际项目器件，在分类中找到条目并打开。可用 `ipcreator.exe -lang chs -device <完整料号> -workdir <测试目录>` 启动独立的库验证。检查分类、中文、默认值、组展开和端口，切换主要模式以及条件依赖项，测试非法值提示。改动已发布配置时，用一份旧 `.hqip` 重开，检查旧值与新默认值。
+4. **在库外检查。** 用目标版本的 `ipcr_chkmeta.exe <XML> -lang eng` 查元数据。再构造缺省和代表性非缺省 `.hqip`，用 `-ini <配置> -vo <独立检查文件.v>` 验证有效值和端口。设定与目标器件一致的环境变量，命令示例见 [配置与生成](generate.md)。
+5. **验证新版库入口。** 把变体目录放进选定版本的 `ipdepot`，按上文启动新版并打开条目。检查分类、中文、默认值、组展开、字段禁用或隐藏状态和端口联动。修改已发布配置时，用旧 `.hqip` 检查回读和默认值迁移。
 6. **按范围交付。** 预览的完成条件是能从库里找到、配置窗口能打开、参数与端口联动正确。需要真正生成时，补后端描述、后端所需源包和资源，按 [通用 HDL IP 封装](package.md) 验证至少一个默认与非默认实例的真实 HDL。端口空壳用于对照声明。
 
 ## 出现问题时定位加载阶段
@@ -57,6 +73,6 @@ ipdepot/
 - **打开后联动或显示错误**：分别核对 XML 里的条件与有效值、翻译键、`.dgm` 端口名。查看实际模式下生成的端口声明。
 - **只在点击生成时失败**：检查 `_ipgen_.desc`、后端二进制、目标版本、RTL 参数映射和后端日志。
 
-FT111226 用现有 PSRAM 预览验证了递归扫描、DDR 分类键、中英文默认配置和 Native／AXI 端口切换。在临时目录去掉框图与翻译后，XML 仍可完成全量解析和默认求值。最终界面样式仍应在实际 Creator 中检查。
+FT111226 用现有 PSRAM 预览验证了递归扫描、DDR 分类键、中英文默认配置和 Native／AXI 端口切换。在临时目录去掉框图与翻译后，XML 仍可完成全量解析和默认求值。
 
 源码入口见 `upkgs/meta_file_browser.py`、`upkgs/category_info.py`、`ui_new/ips_list.py`、`ui_new/main_window.py` 和 `ui_new/diagram_functions.py`。
