@@ -18,6 +18,8 @@ $workdir = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPat
 
 验收时确认新版库能找到目标条目，并从条目进入配置页。至少切换一组依赖参数，检查选项的可选状态、端口图以及保存后的 `.hqip`。继续用 `ipcr_chkmeta -vo` 或生成网表校验端口和位宽。
 
+`ipcreator.py` 在 `-new` 且 `NEW_UI_AVAILABLE` 为真时实例化 `ui_new.main_window.MainWindow`。PyQt/QML 依赖加载失败时会回退到旧界面。验证已有实例时也需传 `-new`，并加 `-modify <实例.hqip>`。
+
 ## 库结构与文件职责
 
 ```text

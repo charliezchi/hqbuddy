@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.54.0
+3.54.1
 
 ## 功能特点
 
@@ -533,7 +533,7 @@ hqbuddy -gen_hqip -device SL2-12E-8F256    :: 交互选择 IP，显式指定器�
 hqbuddy -gen_hqip <meta.xml>               :: 直接指定 xml 生成
 ```
 
-生成的 `.hqip` 输出到 `ipcore_dir/<IP_NAME>/xsIP_<IP_NAME>.hqip`，可直接用 `hqbuddy -ipgen` 生成网表。
+默认值按目标器件解析，包括 meta XML 中引用 `ip_device` 的条件。生成的 `.hqip` 输出到 `ipcore_dir/<IP_NAME>/xsIP_<IP_NAME>.hqip`，可用 `hqbuddy -ipgen` 生成网表。界面开发和验收流程见[新版 IP Creator 指引](skills/ipcreator/references/ui-development.md)。
 
 ### 生成 IP 网表
 

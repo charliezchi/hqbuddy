@@ -4,7 +4,7 @@ The default-value resolution logic is ported from the standalone script
 gen_default_hqip.py (ipcreator repository), which is itself a simplified
 re-implementation of the IP Creator "create with default config" flow.
 It supports the common meta XML features: cfg / cfg_group, values
-type/default, values-level active_cond, Python-like expressions
+type/default, values-level conditions, Python-like expressions
 referencing other cfgs. It does NOT support every corner of the
 original engine (cfg-level cond, depends, rules/DRC, translations).
 
@@ -66,8 +66,8 @@ def parse_meta_xml(xml_file):
         if cond_elem is not None and cond_elem.text:
             cfg.cond = cond_elem.text.strip()
         for values in elem.findall('values'):
-            cond_elem = values.find('active_cond')
-            cond = cond_elem.text.strip() if (cond_elem is not None and cond_elem.text) else None
+            cond = next((field.text.strip() for field in values
+                         if field.tag in ('cond', 'active_cond', 'vcond') and field.text), None)
             vtype = values.get('type', 'enum')
             default = values.get('default')
             vals = [v.text.strip() for v in values.findall('value')
@@ -104,8 +104,9 @@ def parse_meta_xml(xml_file):
 # default value resolution (lazy, with dependency evaluation)
 # ---------------------------------------------------------------
 class Resolver(object):
-    def __init__(self, cfgs):
+    def __init__(self, cfgs, device):
         self.cfgs = cfgs
+        self.device = device.upper()
         self.cache = {}
         self.resolving = set()
         # longer names first so dotted names win over prefixes
@@ -119,6 +120,10 @@ class Resolver(object):
 
         def repl(m):
             token = m.group(0)
+            if token == 'ip_device':
+                return repr(self.device)
+            if token == 'ip_device.startswith':
+                return repr(self.device) + '.startswith'
             if token in self.cfgs:
                 return repr(self.resolve(token))
             if token.endswith('.startswith'):
@@ -130,8 +135,7 @@ class Resolver(object):
                          'log2', 'pow2', 'log', 'pow', 'int', 'float',
                          'double', 'startswith'):
                 return token
-            # unknown identifier (e.g. ip_device when no device is set):
-            # the original engine has it in scope as an empty value
+            # Unresolved identifiers are represented as empty values.
             return "''"
         # only replace identifiers OUTSIDE string literals
         parts = re.split(r'("[^"]*"|\'[^\']*\')', expr)
@@ -209,7 +213,8 @@ class Resolver(object):
                         d_ev = self.eval_expr(dval)
                         for v in vals:
                             try:
-                                if self.eval_expr(v) == d_ev:
+                                candidate = self.eval_expr(v)
+                                if candidate == d_ev or str(candidate) == str(d_ev):
                                     matched = v
                                     break
                             except Exception:
@@ -297,7 +302,7 @@ def gen_default_hqip(meta_file, hqip_file, device):
     hqip_file = os.path.abspath(hqip_file)
 
     items, cfgs = parse_meta_xml(meta_file)
-    resolver = Resolver(cfgs)
+    resolver = Resolver(cfgs, device)
     ini_content = get_ini_content(items, resolver)
     ii_pairs = load_internal_ini(meta_file)
 
