@@ -6,10 +6,11 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.57.0
+3.58.0
 
 ## 功能特点
 
+- **电源管理芯片控制（3.58.0）**：`-pmic list/status/set` 通过串口（115200）控制评估板电源管理芯片；`BOARD?` 自动扫描 COM 口，`LOAD_CONFIG` 读取通道元数据（名称/v_init/可采样），`set` 写电压限幅 v_init±10%（`--force` 越过），写后回读确认
 - **提取 filelist**：从 `.hqprj` 工程文件中提取 `FILE_SRC` 源文件列表
 - **路径解析**：自动将 `$WORK_DIR$` 替换为 `.hqprj` 文件所在目录的绝对路径
 - **Flow TCL 生成**：通过 `hqprj2tcl` 生成实现流程 TCL（只生成不执行，用 `-cmd` 执行），支持 `-looptdo` 与 `-bin_only` 模式
@@ -799,6 +800,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-tinysoc <sub> [options]` | Tiny_SoC（RISC-V 软核，Seal 5000 全系 SA5Z/SA5T + SL2S-22E/SL2-25E/SL2S-25E/SL2D-25E）嵌入式软件全链：`new` 非交互生成 .hqip+网表（`--device`/`--ram-size`/外设开关）、`fw <fw.bin\|fw.elf>` 固件切 4 个 BIN lane 写回 .hqip 并重生成 IP、`bin` 仅切分（bin_regen 等价）、`sim --tb <tb.v>` 明文网表导出+ModelSim 网表仿真（TB 内置 UART 帧解码，直接回显固件输出）、`list` 配置速览、`ocd` OpenOCD 指引 |
 | `-tinysoc boardtest --detect|--loopback` | 板测封装：detect_model 器件核对；环回小工程（txd=rxd）自动 build+下载+串口回显自检（缺省引脚 L23/K26/D19）。new --prj 自动挂网表并生成 SDC/UPC 约束模板；-doctor 增加 Tiny_SoC 预检 |
 | `-doclist [关键词 ...]` / `-docget <关键词> [-o <dir>]` | 官网技术文档/附件目录与下载（数据源=安装树 DocumentTracker 缓存，GUI 跑一次即刷新；magic 校验，标题命名；Tiny_SoC 附件官网暂缺） |
+| `-pmic <sub> [--port COMn]` | 电源管理芯片控制（串口 115200）：`list` 扫描 COM 口（`BOARD?` 应答识别）、`status` 列出全部通道 v_init/实测电压/电流（`LOAD_CONFIG`）、`set <ch> <volt> [--force]` 设置通道电压（限幅 v_init±10%，写后回读确认，偏差>0.02V 报错退出） |
 | `-eco <routed.xpn> --script <eco.tcl> [-o <out.xpn>]` | 批处理 ECO：对布线后 XPN 执行 eco.* 修改并局部重布（xpn.read→eco.init→脚本→xpn.write→eco.end 全脚手架；脚本只写 ECO 修改；无需 eval server/GUI；FT110126 实测验证） |
 | `-eco --query <xpn> [comp关键字]` / `--force-signal <xpn> <comp> <实例名> <0|1>` / `--set-lut <xpn> <comp> <方程>` | ECO 便捷子命令：comp 索引与 program 明细两阶段查询；SLICE FF 一键钉死（AFFMUX/A*LUT 两处协同，A/B 侧通吃）；宽 LUT 方程改写——全部文本级免重布，改后 `-xpn2bin` 出 bin（--force-signal 输出与实板验证过的手工配方逐字节一致） |
 | `-gatesim <routed.xpn> --tb <tb.v> [--top n] [--sdf-instance p] [--sdfmax|min|typ] [--time dur] [--work dir] [--no_run]` | 门级时序仿真一键化：布线后 XPN → 导出带位置门级网表+SDF → vlog+vsim SDF 注解（自动探测 TB 内 DUT 实例路径）→ SDF error 统计与 gatesim.rpt；TB 需例化 xsGSR/xsPWR（配方见 skill modelsim.md；实测 SDF 注解 0 error） |
