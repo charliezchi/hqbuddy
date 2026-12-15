@@ -193,10 +193,15 @@ class Native:
                                     env=env, stdout=out, stderr=subprocess.STDOUT)
             wait_process(proc)
         text = log.read_bytes().decode("gb18030", "replace").replace("\r", "")
+        errors = [l for l in text.splitlines() if l.startswith(("ERROR", "FATAL"))]
         for line in text.splitlines():
             if line.startswith(("ERROR", "FATAL", "WARN(")):
-                print(line)
-        require(proc.returncode == 0, f"引擎异常退出，返回码 {proc.returncode}")
+                print(line, flush=True)
+        if proc.returncode != 0:
+            hint = f"，首个错误：{errors[0]}" if errors else ""
+            require(False, f"引擎异常退出（返回码 {proc.returncode}），完整日志：{log}{hint}")
+        if errors:
+            require(False, f"引擎日志含错误但返回码为 0，请人工核对日志：{log}")
         return text
 
     def build(self, target, rebuild):

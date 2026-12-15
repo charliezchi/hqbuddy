@@ -55,10 +55,11 @@ from .ooc import run_ooc
 
 def show_help():
     """Print help message."""
-    print("""Usage: hqbuddy [options]   (no args: launch HqFPGA GUI; <file>.hqprj: open in GUI)
+    print("""Usage: hqbuddy [options]   (<file>.hqprj: open in GUI; -hqui: launch HqFPGA GUI)
 
 Global:
   -h                      Show this help message
+  -hqui [args...]         Launch HqFPGA GUI (hqui), args passed through
   -v                      Show version
   -root                   Print HqFPGA root directory path
   -build_sel              Interactive HqFPGA version selection
@@ -1609,15 +1610,20 @@ def main():
     _ensure_console_utf8()
     args = sys.argv[1:]
 
-    # No arguments: launch HqFPGA GUI
+    # No arguments: show help (use -hqui or pass a .hqprj for the GUI)
     if not args:
-        cmd_gui([])
+        show_help()
         return
 
     # Handle file association: first arg is a .hqprj file path
     first = args[0]
     if not first.startswith('-') and first.lower().endswith('.hqprj') and os.path.isfile(first):
         cmd_gui([first])
+        return
+
+    # Explicit HqFPGA GUI launch
+    if first == '-hqui':
+        cmd_gui(args[1:])
         return
 
     # Help (anywhere: 'hqbuddy -build -h' shows help instead of

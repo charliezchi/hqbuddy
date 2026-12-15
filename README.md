@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.56.0
+3.57.0
 
 ## 功能特点
 
@@ -33,7 +33,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **HDL 加密**：调用版本自带的 `hq_ipencrypt.exe` 加密源文件，密钥自动定位（`-encrypt`）
 - **仿真库编译**：自动将 XiST 原语仿真库编译到 ModelSim/QuestaSim 中
 - **版本选择**：通过交互式菜单选择 HqFPGA 版本，支持模糊查找与 latest 自动选择（`-build_sel`）
-- **启动 GUI**：无参数运行或双击 `.hqprj` 直接启动 HqFPGA GUI（hqui）
+- **启动 GUI**：`-hqui` 启动 HqFPGA GUI（hqui，可透传参数）；把 `.hqprj` 作为首个参数（或注册文件关联后双击）直接打开对应工程；无参数运行显示帮助（等效 `-h`）
 - **命令行执行**：通过 hqfpga CLI 执行 TCL 脚本（`-cmd`）
 - **VIO 运行时探针**：生成 VIO IP 模块、登记命名探针、运行时读取/驱动设计信号，无需重编译（`-vio`）
 - **报告摘要**：一键解析实现流程报告——FMAX、setup/hold WNS（分列判定 MET/VIOLATED）、资源利用率、bit 文件清单（`-report`）
@@ -148,6 +148,7 @@ hqbuddy -native route -rebuild       # 归档旧结果，从综合重新执行�
 - 工程锁存在时拒绝执行。请等命令返回后再打开 GUI，运行过程中不支持并发接管。`status` 检查上次已验证的阶段，不能用于实时监听。Ctrl+C 可中断当前引擎。
 - 工程、已登记输入、工具或已记录产物变化时停止续跑。GUI 保存后的修改、其他流程创建的 `hq_run`、未完成的残留产物都可能要求 `-rebuild`。此选项将已有输出目录内容移入工程下的 `.hqbuddy-backups/<时间戳>/hq_run/`，并备份当时的工程和界面配置。不会自动清理归档。
 - 原生流程依赖官方工程设置，不注入 `-synopt`、hook 或手工修改的流程脚本。复杂 IP、未登记的外部依赖及跨版本断点尚未充分验证，依赖变化时请显式重建。
+- **UPC 请使用规范形态**：`phycst.pin.set {信号} 球名 -attr "IO_TYPE=LVCMOS33"`（每脚一行）。球名可先用 `hqbuddy -udev <器件> --pkg` 核对；时钟脚需选时钟专用/差分 P 端脚（pkg 表中带 `CLK`/`DIFFM` 的 desc）；同 bank 的 IO_TYPE 要与 bank 供电兼容，否则 route 阶段报 `PHY-CST-052`。注意 `set_property LOC ... [get_ports ...]` 风格的 UPC 能通过 `-prj check` 和 syn 阶段，但 route 阶段会被引擎拒绝（`get_ports` 属 SDC 命令，不在 sdc 上下文中）。阶段失败时命令会给出完整日志路径和首个 ERROR 摘要。
 
 ### 执行 Flow（生成 TCL）
 
@@ -532,6 +533,7 @@ hqbuddy -native route           :: 可选，后台跑到布线后交给 GUI
 - `project.file` 可指定与工程名不同的本地文件名。`seed` 为可选正整数。非默认工具选项保存在 `[options]`，例如 `RTL_1 = "false"`。未列出的默认项取自随版本分发的工程模板。复现时建议固定 hqbuddy 和 HqFPGA 版本。
 - 当前支持 `hqui_project_3.0`、`OUT_DIR=hq_run`。路径可用 `../` 引用共享源码，需要一同检出。配置不打包源码、不生成 IP，不包含 `-synopt` 旁路配置或自定义 Tcl，使用时请一并管理这些文件。更换器件时需另行确认 IP 配置。
 - 重建需要可用的 HqFPGA 器件库。源码运行 TOML 命令用 Python 3.11+，Python 3.10 需额外安装 `tomli`。发布的 EXE 已包含解析器。
+- 注意 UPC 约束形态：TOML 检出重建只搬运 `.upc` 文件本身，**不校验其写法**。`set_property ... [get_ports ...]` 风格能过 `-prj check`，但 `-native route` 会失败；请用规范形态 `phycst.pin.set {信号} 球名 -attr "IO_TYPE=..."`（详见『原生实现流程』一节）。
 
 ### 新建工程
 
@@ -664,11 +666,12 @@ hqbuddy -encrypt top.v -po               :: 只加密 protect begin/end 块
 
 ### 启动 GUI
 
-不带任何参数运行即启动 HqFPGA GUI（hqui）；将 `.hqprj` 文件路径作为首个参数传入可直接打开对应工程（注册文件关联后，双击 `.hqprj` 文件也会触发）。
+`-hqui` 启动 HqFPGA GUI（hqui），参数透传；将 `.hqprj` 文件路径作为首个参数传入可直接打开对应工程（注册文件关联后，双击 `.hqprj` 文件也会触发）。无参数运行显示帮助，不再隐式启动 GUI。
 
 ```bat
-hqbuddy              # 启动 GUI
-hqbuddy example/ddrc_native_demo.hqprj  # 启动 GUI 并打开工程
+hqbuddy -hqui         # 启动 GUI
+hqbuddy -hqui example/ddrc_native_demo.hqprj  # 启动 GUI 并打开工程
+hqbuddy example/ddrc_native_demo.hqprj        # 等效上一条（工程路径直开）
 ```
 
 ### 命令行执行
