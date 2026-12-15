@@ -13,9 +13,21 @@ from .hqprj_parser import parse_hqprj
 from .utils import wait_process
 
 
+TCL_DIR = "hq_tcl"
+
+
+def flow_dir(project: str) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(project)), TCL_DIR)
+
+
+def existing_script(base: str, name: str = "run_hqprj.tcl") -> str:
+    preferred = os.path.join(base, TCL_DIR, name)
+    return preferred if os.path.isfile(preferred) else os.path.join(base, name)
+
+
 def _generate_temp_tcl(hqprj_path: str, output_tcl: str | None = None) -> str:
     """
-    Generate a temporary TCL script in the same directory as the .hqprj file.
+    Generate a temporary TCL script in the dedicated flow directory.
 
     Args:
         hqprj_path: Path to the .hqprj file.
@@ -24,7 +36,8 @@ def _generate_temp_tcl(hqprj_path: str, output_tcl: str | None = None) -> str:
     Returns:
         Path to the generated temporary TCL file.
     """
-    work_dir = os.path.dirname(os.path.abspath(hqprj_path))
+    work_dir = flow_dir(hqprj_path)
+    os.makedirs(work_dir, exist_ok=True)
     hqprj_abs = os.path.abspath(hqprj_path)
 
     # PID-qualified name: a fixed name breaks concurrent hqbuddy runs in the
@@ -35,6 +48,8 @@ def _generate_temp_tcl(hqprj_path: str, output_tcl: str | None = None) -> str:
     hqprj_tcl = hqprj_abs.replace("\\", "/")
 
     if output_tcl:
+        os.makedirs(os.path.dirname(os.path.join(work_dir, output_tcl)), exist_ok=True)
+        output_tcl = output_tcl.replace("\\", "/")
         tcl_content = f"hqprj2tcl {{{hqprj_tcl}}} {{{output_tcl}}}\n"
     else:
         tcl_content = f"hqprj2tcl {{{hqprj_tcl}}}\n"
@@ -261,18 +276,21 @@ def _make_bin_only_tcl(full_tcl_path: str, bin_name: str | None = None) -> None:
     print(f"Bin-only mode: intermediate file writes removed; bitgen target -> {final_target}")
 
 
-def _run_hqfpga(hqfpga_path: str, temp_tcl: str, work_dir: str) -> None:
+def _run_hqfpga(hqfpga_path: str, temp_tcl: str, work_dir: str, extra=()) -> None:
     """Run hqfpga with the given temp TCL in the work directory."""
-    cmd = [hqfpga_path, "-cmd", temp_tcl]
-    print(f"Launching: {' '.join(cmd)}")
-    print("")
-
+    # The vendor CLI splits even a quoted absolute path containing spaces.
+    try:
+        script = os.path.relpath(temp_tcl, work_dir)
+    except ValueError:  # different drive
+        script = temp_tcl
+    cmd = [hqfpga_path, "-cmd", script, *extra]
+    print(f"[FPGA] 工作目录：{work_dir}，执行：{' '.join(cmd)}", flush=True)
     proc = subprocess.Popen(cmd, cwd=work_dir)
     wait_process(proc)
 
     if proc.returncode != 0:
         print(f"")
-        print(f"Error: hqfpga exited with code {proc.returncode}")
+        print(f"Error: hqfpga 异常退出，返回码 {proc.returncode}")
         # normalize: crash codes like 0xFFFFFFFF are meaningless to shells
         sys.exit(proc.returncode if 0 < proc.returncode < 256 else 1)
 
@@ -346,7 +364,7 @@ def _fresh_bitstream(work_dir: str, since: float,
     for d in _bitstream_dirs(work_dir, hqprj_path):
         for pat in ("*.bin", "*.bit"):
             candidates.extend(glob.glob(os.path.join(d, pat)))
-    fresh = [p for p in candidates if os.path.getmtime(p) >= since]
+    fresh = [p for p in candidates if os.path.getmtime(p) >= since and os.path.getsize(p)]
     if not fresh:
         return None
     return max(fresh, key=os.path.getmtime)
@@ -376,7 +394,8 @@ def run_flow(hqprj_path: str, output_tcl: str | None = None,
         print(f"Error: file not found: {hqprj_path}")
         sys.exit(1)
 
-    work_dir = os.path.dirname(os.path.abspath(hqprj_path))
+    work_dir = flow_dir(hqprj_path)
+    os.makedirs(work_dir, exist_ok=True)
     hqfpga_path = _resolve_hqfpga()
     full_tcl = os.path.join(work_dir, output_tcl or "run_hqprj.tcl")
     _remove_stale_tcl(full_tcl)
@@ -427,7 +446,8 @@ def run_flow_looptdo(hqprj_path: str, output_tcl: str | None = None,
         print(f"Error: file not found: {hqprj_path}")
         sys.exit(1)
 
-    work_dir = os.path.dirname(os.path.abspath(hqprj_path))
+    work_dir = flow_dir(hqprj_path)
+    os.makedirs(work_dir, exist_ok=True)
     hqfpga_path = _resolve_hqfpga()
     flow_tcl = os.path.join(work_dir, output_tcl or "run_hqprj.tcl")
     _remove_stale_tcl(flow_tcl)
@@ -474,7 +494,8 @@ def run_flow_bin_only(hqprj_path: str, bin_name: str | None = None, output_tcl: 
         print(f"Error: file not found: {hqprj_path}")
         sys.exit(1)
 
-    work_dir = os.path.dirname(os.path.abspath(hqprj_path))
+    work_dir = flow_dir(hqprj_path)
+    os.makedirs(work_dir, exist_ok=True)
     hqfpga_path = _resolve_hqfpga()
     flow_tcl = os.path.join(work_dir, output_tcl or "run_hqprj.tcl")
     _remove_stale_tcl(flow_tcl)

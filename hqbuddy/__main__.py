@@ -16,7 +16,7 @@ from . import config, launcher, build_selector, soc
 from .utils import wait_process
 from .hqprj_parser import extract_filelist
 from .flow import run_flow, run_flow_bin_only, run_flow_looptdo, _check_bitstream
-from .flow import _scan_flow_hooks
+from .flow import _scan_flow_hooks, flow_dir, existing_script, TCL_DIR
 from .flow import run_seed_sweep
 from .syncprj import run_sync_prj, prj_from_header
 from .xpn import run_xpn, run_xpn_inspect
@@ -66,16 +66,16 @@ Global:
 
 Project:
   -filelist [<.hqprj>] [-o <file>]     Extract FILE_SRC filelist
-  -flow [<.hqprj>] [-o <file>]         Generate TCL via hqprj2tcl
+  -flow [<.hqprj>] [-o <file>]         通过 hqprj2tcl 在 hq_tcl 下生成脚本
     -looptdo                            Looptdo mode (synthesis + looptdo)
     --hook STEP="script" [--hook-file f]  Inject official ::HQ.DEBUG.STEP.* debug hooks
     -bin_only [<name>]                  Bin-only mode (synthesis -> bitgen, no intermediate files)
   -sync_prj [<tcl>] [<.hqprj>]         Reverse-update .hqprj from a -flow TCL (edits in the TCL are
                                         written back to the project; .hqprj defaults to the path in
-                                        the TCL header comment, .tcl to <prj_dir>/run_hqprj.tcl)
+                                        the TCL header comment, .tcl to <prj_dir>/hq_tcl/run_hqprj.tcl)
   -xpn [<.hqprj>] [-o <file>] [-no_open]
                                         Generate XPN from the PRODUCT flow route result
-                                        (hq_run; run -build first).  -no_open skips
+                                        (hq_run; run -native route first).  -no_open skips
                                         auto-opening (agent/silent use)
     -ins [-from_src]                    From the INSIGHT flow result instead (hqins_impl;
                                         run -insight -run first).  -from_src auto-runs
@@ -116,12 +116,18 @@ Project:
                                         --pkg package pins (+csv).  No target:
                                         single .hqprj in cwd, else interactive
                                         part picker (arrows + Enter)
-  -new_prj <name> [-device <part>]     Create .hqprj project from template
+  -new_prj <name> [-device <part>]     新建工程并校验器件和官方 Tcl 读回结果
+  -prj export [<.hqprj>]               导出可提交 Git 的 hqbuddy.toml
+  -prj diff|apply [<.toml>]             对比或从配置重建本地 .hqprj
+  -prj check [<.hqprj>]                使用官方 Tcl 校验工程文件
+  -prj gitignore                        追加本地工程和构建目录的忽略规则
   -new_soc <name> [-core cm3|star]     Scaffold a full SoC project (FPGA+MCU)
      [-preset <example>] [-dir <p>]      from a demo preset (-list_soc to see)
   -list_soc                            List available SoC presets
+  -native [syn|route|bit|status] [<.hqprj>] [-rebuild]
+                                        后台分阶段执行至指定阶段，默认 bit，结果在 hq_run
   -build [<.hqprj>] [-looptdo|-bin_only]
-                                        Generate run_hqprj.tcl AND run the full
+                                        Generate hq_tcl/run_hqprj.tcl AND run the full
                                         FPGA implementation flow
   -mcu_build [-p <file.uvprojx>]       Build MCU_Prj firmware via Keil UV4 (headless)
   -mcu_build [MCU_Prj_dir...]          With "mcu_toolchain":"gcc" in config: build via
@@ -166,7 +172,7 @@ Project:
      [-o <file>] [-device <part>]       Netlist P&R + bitgen (flatten before pack;
                                         needs .upc/.sdc, else bitgen BIT-11)
   -add <file1> [<file2> ...] [<.hqprj>] Add files to project, GUI-spec FILE blocks
-                                        (.v/.vh->FILE_SRC .sdc->FILE_TC .upc->FILE_PC
+                                        (.v/.vh/.sv/.svh->FILE_SRC .sdc->FILE_TC .upc->FILE_PC
                                          .f expanded; FILE_TIME/FILE_TIME_CST re-laid
                                          out and validated after every op)
   -remove <file...> [<.hqprj>]         Remove files from the project
@@ -462,7 +468,7 @@ def cmd_sync_prj(args):
     if tcl_arg is None:
         base_dir = (os.path.dirname(os.path.abspath(prj_arg))
                     if prj_arg else os.getcwd())
-        tcl_arg = os.path.join(base_dir, "run_hqprj.tcl")
+        tcl_arg = existing_script(base_dir)
     if not os.path.isfile(tcl_arg):
         print(f"Error: file not found: {tcl_arg}")
         print("Usage: hqbuddy -sync_prj [<tcl>] [<.hqprj>]")
@@ -641,8 +647,6 @@ def cmd_new_prj(args):
     if name.startswith('-'):
         print("Error: project name cannot start with '-'")
         sys.exit(1)
-    if name.lower().endswith('.hqprj'):
-        name = name[:-6]
 
     # Check for -device option
     device = None
@@ -665,183 +669,23 @@ def cmd_new_prj(args):
         if not device:
             return
 
-    # Validate and parse device part
-    from .device import _DEVICE_PART_RE, get_family_for_device, normalize_part
-    device = normalize_part(device)
-    match = _DEVICE_PART_RE.match(device)
-    if not match:
-        print(f"Error: invalid device part: {device}")
-        print("Format: DIE-SPEEDPACKAGE-CONDITION (e.g. SA5T-100-D0-7H676CI)")
-        sys.exit(1)
+    from .projectedit import create
+    create(name, device)
 
-    die = match.group("die")
-    speed = match.group("speed")
-    package = match.group("package")
-    condition = match.group("condition")
 
-    # Look up family from dv_list.xml
-    family = get_family_for_device(device)
-    if not family:
-        print(f"Error: device not found: {device}")
-        print("Please use a valid device from 'hqbuddy -set_device'")
-        sys.exit(1)
-
-    # Read template
-    template_path = _get_resource_path(os.path.join("templates", "project.hqprj"))
+def cmd_project(first, args):
+    from . import projectedit
     try:
-        with open(template_path, "r", encoding="utf-8") as f:
-            content = f.read()
-    except FileNotFoundError:
-        print(f"Error: template not found: {template_path}")
-        sys.exit(1)
-
-    # Replace fields
-    content = content.replace("PROJ_NAME=hqfpga_project", f"PROJ_NAME={name}")
-    content = content.replace("FAMILY=SEAL", f"FAMILY={family}")
-    content = content.replace("DIE=SA5Z-30-D0", f"DIE={die}")
-    content = content.replace("PACKAGES=U324", f"PACKAGES={package}")
-    content = content.replace("SPEEDS=8", f"SPEEDS={speed}")
-    content = content.replace("CONDITION=C", f"CONDITION={condition}")
-
-    # Write file
-    output = os.path.join(os.getcwd(), f"{name}.hqprj")
-    if os.path.exists(output):
-        try:
-            confirm = input(f"Overwrite {output}? (y/N): ").strip().lower()
-            if confirm != 'y':
-                print("Cancelled.")
-                return
-        except (EOFError, KeyboardInterrupt):
-            print("")
-            print("Cancelled.")
-            return
-
-    with open(output, "w", encoding="utf-8") as f:
-        f.write(content)
-    print(f"Project created: {output} (device: {device})")
-
-
-def _pf_ops(args, op):
-    """Spec-compliant .hqprj FILE-block operations (GUI-serialization parity).
-
-    op: add | remove | disable | enable.  Usage:
-      -add <file...> [<.hqprj>]     (.v/.vh -> FILE_SRC, .sdc -> FILE_TC,
-                                     .upc -> FILE_PC, .f expanded)
-      -remove <file...> [<.hqprj>]
-      -disable <file...> [<.hqprj>]
-      -enable <file...> [<.hqprj>]
-    After every operation the FILE blocks are re-laid out per the GUI
-    serializer (block order / NONE placeholders / FILE_TIME & FILE_TIME_CST
-    counts and mtimes) and validated."""
-    from . import projectfile as pf
-    from .hqprj_parser import parse_hqprj
-    hqprj_arg = next((a for a in args if a.lower().endswith(".hqprj")), None)
-    file_args = [a for a in args if a is not hqprj_arg]
-    if hqprj_arg:
-        hqprj = os.path.abspath(hqprj_arg)
-    else:
-        hqprj = _find_hqprj()
-    if not hqprj or not os.path.isfile(hqprj):
-        print("Error: no .hqprj found" + (": " + hqprj_arg if hqprj_arg else
-                                          " in current directory"))
-        sys.exit(1)
-    hqprj = os.path.abspath(hqprj)
-    work_dir = os.path.dirname(hqprj)
-    lines = pf.read_lines(hqprj)
-
-    adds = []
-    for f in file_args:
-        if op != "add":
-            # match against any kind by lookup
-            adds.append((os.path.abspath(f), None))
-            continue
-        ext = os.path.splitext(f)[1].lower()
-        ap = os.path.abspath(f)
-        if ext == ".f":
-            fl = os.path.join(work_dir, f) if not os.path.isabs(f) else f
-            if not os.path.isfile(fl):
-                print(f"Error: filelist not found: {f}")
-                sys.exit(1)
-            for ln in open(fl, encoding="utf-8", errors="replace"):
-                ln = ln.strip()
-                if ln and not ln.startswith("#"):
-                    ap2 = ln if os.path.isabs(ln) else os.path.abspath(
-                        os.path.join(os.path.dirname(fl), ln))
-                    adds.append((ap2, "src"))
-        elif ext in (".v", ".vh", ".sdc", ".upc"):
-            if not os.path.isfile(ap):
-                print(f"Error: 文件不存在: {f}")
-                sys.exit(1)
-            adds.append((ap, {"v": "src", "vh": "src",
-                              "sdc": "tc", "upc": "pc"}[ext.lstrip(".")]))
+        if first == "-new_prj":
+            cmd_new_prj(args)
+        elif first == "-prj":
+            from .manifest import command
+            command(args)
         else:
-            print(f"Error: unsupported file type: {f} (.v/.vh/.f/.sdc/.upc)")
-            sys.exit(1)
-
-    add_pairs = [(p, k) for p, k in adds if k] if op == "add" else []
-    match_pairs = []
-    for p, _k in (adds if op != "add" else []):
-        # a bare filename may have been given relative to the PROJECT dir
-        if not os.path.isfile(p):
-            cand = os.path.join(work_dir, os.path.basename(p))
-            if os.path.isfile(cand):
-                p = cand
-        hit = None
-        pf_parsed = pf.parse(lines, work_dir)
-        for kind in ("src", "tc", "pc"):
-            for e in pf_parsed[kind]:
-                if e.path == pf._norm(p):
-                    hit = kind
-                    break
-            if hit:
-                break
-        if not hit:
-            print(f"Error: 文件不在工程中: {os.path.basename(p)}")
-            sys.exit(1)
-        match_pairs.append((p, hit))
-
-    kw = {"add": dict(adds=add_pairs, removes=[], disable=[], enable=[]),
-          "remove": dict(adds=[], removes=match_pairs, disable=[], enable=[]),
-          "disable": dict(adds=[], removes=[], disable=match_pairs, enable=[]),
-          "enable": dict(adds=[], removes=[], disable=[], enable=match_pairs)}[op]
-
-    out, report = pf.add_remove_disable(lines, work_dir, **kw)
-    ok, problems, out = pf.validate(out, work_dir, fix=True)
-    pf.write_lines(hqprj, out)
-    for ln in report:
-        print("  " + ln)
-    if ok:
-        print(f"[OK] .hqprj FILE 区块符合 GUI 序列化规范: {hqprj}")
-    else:
-        print(f"[OK] .hqprj 已更新并按规范重排: {hqprj}")
-        for pr in problems:
-            print(f"  [FIX] {pr}")
-    print(pf.summary(pf.read_lines(hqprj), work_dir))
-
-
-def cmd_remove(args):
-    """Remove source/constraint files from the .hqprj project."""
-    if not args:
-        print("Usage: hqbuddy -remove <file...> [<.hqprj>]")
-        sys.exit(1)
-    _pf_ops(args, "remove")
-
-
-def cmd_disable(args):
-    """Disable files (kept in the project but excluded from synthesis:
-    FILE_SRC_DISABLED lines, GUI-serialization parity)."""
-    if not args:
-        print("Usage: hqbuddy -disable <file...> [<.hqprj>]")
-        sys.exit(1)
-    _pf_ops(args, "disable")
-
-
-def cmd_enable(args):
-    """Re-enable disabled files."""
-    if not args:
-        print("Usage: hqbuddy -enable <file...> [<.hqprj>]")
-        sys.exit(1)
-    _pf_ops(args, "enable")
+            action = {"-refresh_time": "refresh", "-set_top": "top"}.get(first, first[1:])
+            projectedit.edit(args, action)
+    except (OSError, ValueError, KeyError) as exc:
+        sys.exit(f"Error: 工程操作失败：{exc}")
 
 
 def cmd_copy_prj(args):
@@ -937,39 +781,6 @@ def cmd_copy_prj(args):
     print("Tip: 运行 hqbuddy -filelist <dst.hqprj> 验证路径解析。")
 
 
-def cmd_refresh_time(args):
-    """Refresh FILE_TIME/FILE_TIME_CST entries to match FILE_SRC/FILE_TC/FILE_PC.
-
-    The hqfpga GUI requires one FILE_TIME per FILE_SRC and one FILE_TIME_CST
-    per constraint file (FILE_TC + FILE_PC); fix any mismatch so the project
-    opens again.
-    """
-    hqprj_path = _resolve_hqprj(args[0] if args else None)
-
-    if not os.path.isfile(hqprj_path):
-        print(f"Error: file not found: {hqprj_path}")
-        sys.exit(1)
-    hqprj_abs = os.path.abspath(hqprj_path)
-    work_dir = os.path.dirname(hqprj_abs)
-    from . import projectfile as pf
-    lines = pf.read_lines(hqprj_abs)
-    parsed = pf.parse(lines, work_dir)
-    # spec writer: re-lays the FILE_* blocks and re-stats every mtime while
-    # keeping disabled entries (and their FILE_TIME) intact (R11-D2)
-    out = pf.relayout(lines, work_dir, parsed=parsed)
-    _ok, problems, out = pf.validate(out, work_dir, fix=True)
-    pf.write_lines(hqprj_abs, out)
-    n_src = len(parsed["src"])
-    n_cst = len(parsed["tc"]) + len(parsed["pc"])
-    dis_src = sum(1 for e in parsed["src"] if e.disabled)
-    dis_cst = sum(1 for e in parsed["tc"] + parsed["pc"] if e.disabled)
-    print(f"  [SET] FILE_TIME x{n_src}（含禁用 {dis_src}）")
-    print(f"  [SET] FILE_TIME_CST x{n_cst}（含禁用 {dis_cst}）")
-    for pr in problems:
-        print(f"  [FIX] {pr}")
-    print(f"Updated: {hqprj_abs}")
-
-
 def cmd_build_fpga(args):
     """Run the full FPGA implementation flow (generate run_hqprj.tcl, execute)."""
     looptdo, bin_only, bin_name, filtered = _scan_flow_mode(args)
@@ -979,7 +790,7 @@ def cmd_build_fpga(args):
         sys.exit(1)
 
     hqprj_path, output_tcl = _parse_args_with_output(filtered)
-    work_dir = os.path.dirname(os.path.abspath(hqprj_path))
+    work_dir = flow_dir(hqprj_path)
     flow_tcl = os.path.join(work_dir, output_tcl or "run_hqprj.tcl")
 
     if looptdo:
@@ -998,55 +809,9 @@ def cmd_build_fpga(args):
     print(f"Running implementation flow: {os.path.basename(flow_tcl)}")
     print("")
     started = time.time()
-    proc = subprocess.Popen([version['hqfpga_path'], '-cmd', flow_tcl], cwd=work_dir)
-    wait_process(proc)
-    if proc.returncode != 0:
-        print("")
-        print(f"Error: hqfpga exited with code {proc.returncode}")
-        # normalize: crash codes like 0xFFFFFFFF are meaningless to shells
-        sys.exit(proc.returncode if 0 < proc.returncode < 256 else 1)
-    _check_bitstream(work_dir, started, hqprj_path)
-
-
-def cmd_set_top(args):
-    """Set TOP_MODULE in the .hqprj project."""
-    if not args:
-        print("Error: -set_top requires a module name")
-        sys.exit(1)
-    top = args[0]
-    if top.startswith('-'):
-        print("Error: module name cannot start with '-'")
-        sys.exit(1)
-
-    if len(args) > 1:
-        if args[1].lower().endswith(".hqprj"):
-            hqprj_path = args[1]
-        else:
-            print(f"Error: unexpected extra argument: {args[1]} (usage: -set_top <name> [<.hqprj>])")
-            sys.exit(1)
-    else:
-        hqprj_path = _find_hqprj()
-    if not hqprj_path:
-        print("Error: no .hqprj file found in current directory.")
-        sys.exit(1)
-    hqprj_abs = os.path.abspath(hqprj_path)
-
-    with open(hqprj_abs, "r", encoding="utf-8", errors="replace") as f:
-        lines = f.readlines()
-
-    found = False
-    for i, line in enumerate(lines):
-        if line.strip().startswith("TOP_MODULE="):
-            lines[i] = f"TOP_MODULE={top}\n"
-            found = True
-            break
-    if not found:
-        lines.append(f"TOP_MODULE={top}\n")
-
-    with open(hqprj_abs, "w", encoding="utf-8") as f:
-        f.writelines(lines)
-    print(f"  [SET] TOP_MODULE={top}")
-    print(f"Updated: {hqprj_abs}")
+    from .flow import _run_hqfpga
+    _run_hqfpga(version['hqfpga_path'], flow_tcl, work_dir)
+    _check_bitstream(work_dir, started)
 
 
 def cmd_xpn(args):
@@ -1580,6 +1345,17 @@ def cmd_launch_cmd(args):
                 pass
         return
 
+    if args and args[0].lower().endswith('.tcl'):
+        path = args[0]
+        if not os.path.dirname(path) and (path.lower() == "run_hqprj.tcl" or not os.path.isfile(path)):
+            path = existing_script(os.getcwd(), path)
+        if os.path.basename(os.path.abspath(os.path.dirname(path))).lower() == TCL_DIR:
+            from .flow import _run_hqfpga
+            path = os.path.abspath(path)
+            _warn_stale_flow_tcl(path)
+            _run_hqfpga(version['hqfpga_path'], path, os.path.dirname(path), args[1:])
+            return
+        args = [path, *args[1:]]
     if args and args[0].lower().endswith('.tcl') and os.path.isfile(args[0]):
         _warn_stale_flow_tcl(args[0])
 
@@ -1877,8 +1653,9 @@ def main():
         return
 
     # New project
-    if first == '-new_prj':
-        cmd_new_prj(args[1:])
+    if first in ("-prj", "-new_prj", "-add", "-remove", "-disable", "-enable",
+                 "-set_top", "-refresh_time"):
+        cmd_project(first, args[1:])
         return
 
     # SoC scaffold / list
@@ -1891,6 +1668,11 @@ def main():
         return
 
     # Full FPGA implementation flow
+    if first == '-native':
+        from .native import command
+        command(args[1:])
+        return
+
     if first == '-build':
         cmd_build_fpga(args[1:])
         return
@@ -1930,28 +1712,6 @@ def main():
         cmd_netlist_build(args[1:])
         return
 
-    # Add files
-    if first == '-add':
-        _pf_ops(args[1:], "add")
-        return
-
-    # Remove files
-    if first == '-remove':
-        cmd_remove(args[1:])
-        return
-
-    # Disable / enable files
-    if first == '-disable':
-        cmd_disable(args[1:])
-        return
-    if first == '-enable':
-        cmd_enable(args[1:])
-        return
-
-    # Refresh timestamps
-    if first == '-refresh_time':
-        cmd_refresh_time(args[1:])
-        return
 
     # Copy project to a new directory (rewrite FILE paths)
     if first == '-copy_prj':
@@ -2090,10 +1850,6 @@ def main():
         run_seed_sweep(_resolve_hqprj(src), n, j, ins, no_dl)
         return
 
-    # Set top module
-    if first == '-set_top':
-        cmd_set_top(args[1:])
-        return
 
     # Config management
     if first == '-cfg':

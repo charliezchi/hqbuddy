@@ -1,7 +1,7 @@
 """Main-flow report digest: parse implementation reports into a compact summary.
 
 Understands BOTH report families:
-- hqbuddy -build flow (project root): fmax.rpt, <top>_slack.rpt / final_ta.rpt,
+- hqbuddy -build flow (hq_tcl or legacy project root): fmax.rpt, <top>_slack.rpt / final_ta.rpt,
   res_place.rpt / res_pack.rpt / res_rtl.rpt
 - GUI / insight flows (hq_run/, hqins_impl/): ratio.rpt, <top>_slack.rpt,
   res_perspective.rpt, _place.rpt
@@ -32,10 +32,10 @@ def _read(path: str) -> str:
 
 
 def _report_roots(work: str) -> list:
-    """Report locations: -build puts reports in the project root; GUI/insight
+    """Report locations: -build puts reports in hq_tcl; GUI/insight
     flows put them in hq_run/ (main flow) or hqins_impl/ (insight flow)."""
-    return [work,
-            os.path.join(work, "hq_run"),
+    return [os.path.join(work, "hq_tcl"),
+            os.path.join(work, "hq_run"), work,
             os.path.join(work, "hqins_run", "hq_import", "hqins_impl")]
 
 
@@ -62,9 +62,12 @@ def _top_name(work: str) -> Optional[str]:
     return None
 
 
+FMAX_FILES = ["fmax.rpt", "pl_ta.rpt", "hq_temp/_reportClk_after_route_detail.log"]
+
+
 def _parse_fmax(work: str) -> list:
     out = []
-    path = _find_report(work, ["fmax.rpt", "pl_ta.rpt"])
+    path = _find_report(work, FMAX_FILES)
     if not path:
         return out
     txt = _read(path)
@@ -142,6 +145,7 @@ def _parse_util(work: str) -> Optional[dict]:
 def _bit_files(work: str) -> list:
     out = []
     for pat in ("*.bin", "*.bit"):
+        out.extend(glob.glob(os.path.join(work, "hq_tcl", pat)))
         out.extend(glob.glob(os.path.join(work, pat)))
         out.extend(glob.glob(os.path.join(work, "hq_run", pat)))
         out.extend(glob.glob(os.path.join(work, "hqins_run", "hq_import",
@@ -205,7 +209,7 @@ def report_digest(work: str, top: Optional[str]) -> dict:
     slack_names = ([f"{top}_slack.rpt"] if top else []) + ["final_ta.rpt"]
     files = {
         "flow_tcl": _find_report(work, ["run_hqprj.tcl"]),
-        "fmax": _find_report(work, ["fmax.rpt", "pl_ta.rpt"]),
+        "fmax": _find_report(work, FMAX_FILES),
         "slack": _find_report(work, slack_names),
         "util": _find_report(work, ["res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt"]),
         "netlist_view": _find_report(work, ["aft_place.xpn"]),
@@ -339,7 +343,7 @@ def run_report(args: list) -> None:
         return
 
     slack_names = ([f"{top}_slack.rpt"] if top else []) + ["final_ta.rpt"]
-    fmax_path = _find_report(work, ["fmax.rpt", "pl_ta.rpt"])
+    fmax_path = _find_report(work, FMAX_FILES)
     slack_path = _find_report(work, slack_names)
     util_path = None
     for root in _report_roots(work):
@@ -353,7 +357,7 @@ def run_report(args: list) -> None:
 
     rows = [
         ("flow tcl", ["run_hqprj.tcl"]),
-        ("fmax", ["fmax.rpt", "pl_ta.rpt"]),
+        ("fmax", FMAX_FILES),
         ("slack", slack_names),
         ("util", ["res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt"]),
         ("netlist view", ["aft_place.xpn"]),
@@ -366,7 +370,7 @@ def run_report(args: list) -> None:
     if bins:
         import time
         print("  bitstream    : " + ", ".join(
-            os.path.basename(b)
+            os.path.relpath(b, work)
             + f" ({time.strftime('%H:%M', time.localtime(os.path.getmtime(b)))})"
             for b in bins))
 

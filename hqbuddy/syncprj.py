@@ -11,7 +11,8 @@ import os
 import re
 import sys
 
-from . import soc
+from . import projectedit, projectfile
+from pathlib import Path
 from .device import _DEVICE_PART_RE
 
 
@@ -326,10 +327,9 @@ def sync_prj(tcl_path: str, hqprj_path: str) -> None:
     for w in parsed["warnings"]:
         print(f"  [WARN] {w}")
 
-    with open(hqprj_path, "r", encoding="utf-8", errors="replace") as f:
-        raw = f.read()
-    crlf = "\r\n" in raw
-    lines = raw.splitlines()
+    path = Path(hqprj_path).resolve(strict=True)
+    previous, project_lines = projectedit.load(path)
+    lines = [line.rstrip("\r\n") for line in project_lines]
     work_dir = os.path.dirname(os.path.abspath(hqprj_path))
 
     changed = 0
@@ -376,9 +376,8 @@ def sync_prj(tcl_path: str, hqprj_path: str) -> None:
         else:
             lines.extend(new_lines)
 
-    with open(hqprj_path, "w", encoding="utf-8", newline="") as f:
-        f.write(("\r\n" if crlf else "\n").join(lines) + ("\r\n" if crlf else "\n"))
-    soc.refresh_hqprj_times(hqprj_path)
+    out = projectfile.relayout(lines, work_dir)
+    projectedit.publish(path, previous, out, invalidate=bool(changed))
     if changed:
         print(f"Updated: {os.path.abspath(hqprj_path)}")
 
@@ -390,4 +389,7 @@ def run_sync_prj(tcl_path: str, hqprj_path: str) -> None:
             sys.exit(1)
     print(f"TCL:     {os.path.abspath(tcl_path)}")
     print(f"Project: {os.path.abspath(hqprj_path)}")
-    sync_prj(tcl_path, hqprj_path)
+    try:
+        sync_prj(tcl_path, hqprj_path)
+    except (ValueError, OSError) as exc:
+        sys.exit(f"Error: 同步工程失败：{exc}")

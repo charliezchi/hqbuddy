@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.54.1
+3.56.0
 
 ## 功能特点
 
@@ -14,8 +14,9 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **路径解析**：自动将 `$WORK_DIR$` 替换为 `.hqprj` 文件所在目录的绝对路径
 - **Flow TCL 生成**：通过 `hqprj2tcl` 生成实现流程 TCL（只生成不执行，用 `-cmd` 执行），支持 `-looptdo` 与 `-bin_only` 模式
 - **OOC 综合（不插 IO buffer，3.53.0）**：只执行官方流程的综合段并禁止插入 IO 单元（`design.tdomap -no_ioins`），把一个或多个 `.v` 源文件（或整个 `.hqprj`）综合成**单一** Verilog 网表（`-ooc`）；映射前后用 `nl.report` 的 IO 单元计数自证未插入 IO buffer（有插入或无法证明均非零退出），RTL 显式例化的 IO 原语原样保留
-- **XPN 生成**：从布线后的设计生成 XPN 文件（生成后自动打开；`-no_open` 静默）。前置条件：**对应实现流的布线结果必须已存在，且两条流的库不通用**——普通模式读产品流 `hq_run`（先 `-build`），`-ins` 模式读 insight 流 `hqins_impl`（先 `-insight -run`）；`-ins -from_src` 源码直达：布线结果缺失时自动补跑 insight 实现（一条命令源码到 XPN）
-- **工程文件增删禁用规范化（3.52.0）**：`-add`/`-remove`/`-disable`/`-enable` 完全按官方 GUI 的 .hqprj 序列化规范写入（FILE_TC/FILE_PC/FILE_SRC 区块序、`FILE_SRC=NONE`/`FILE_TC=NONE` 占位、`FILE_*_DISABLED` 交替方案、FILE_TIME 数量=源文件数且与文件 mtime 一致、FILE_TIME_CST 数量=约束数且 TC 组在前 PC 组在后、CRLF），每次操作后自动校验并在必要时自愈历史损坏（短时间戳列表等）；非 FILE 行原样保留。已用官方 GUI 重开验证：文件列表、TOP 模块、器件识别正确且综合/布局布线/比特流生成全流程通过
+- **XPN 生成**：从布线后的设计生成 XPN 文件（生成后自动打开；`-no_open` 静默）。前置条件：**对应实现流的布线结果必须已存在，且两条流的库不通用**——普通模式读产品流 `hq_run`（先 `-native route`），`-ins` 模式读 insight 流 `hqins_impl`（先 `-insight -run`）；`-ins -from_src` 源码直达：布线结果缺失时自动补跑 insight 实现（一条命令源码到 XPN）
+- **Git 工程定义（3.56.0）**：提交 `hqbuddy.toml` 和项目输入，检出后运行 `hqbuddy -prj apply` 重建本地工程。GUI 运行状态与文件时间戳不进入配置。
+- **工程文件管理**：增删、启停和顶层设置共用工程锁、批量校验与备份。具备配套引擎时，写入前调用官方 Tcl 的 `readOptV3` 核对生效清单。
 - **HqInsight 在线调试**：从零初始化/选信号/插桩/触发/抓波形全 CLI 闭环（`-insight`）；触发支持算术比较、开闭区间范围、边沿（含 BOTH）、NOT 取反与任意 N 条件 AND/OR 链（同信号条件自动折叠）；插桩产物校验；改 RTL/IP 后 `-refresh` 原地重建插桩产物（总是重插桩刷新信号库，RTL 逻辑/属性改动可靠带入；保留信号选择与触发条件，等价 GUI 保存）；`-capture` 支持自定义超时与输出前缀
 - **VLA 联合模式（3.49.0）**：一个官方 VLA IP 同时承载 LA 与 VIO（`use VIO with VLA`）。`-vla -status` 从 .hqip 契约+RTL 例化+已验收裁决三个来源做设计发现；`-vla -build` 复用分阶段验收机制构建联合位流并采集 insight.check；`-vla -gui` 以验收清单为门槛启动原生 `hq_ins --ipmode` 联合调试窗口；`-vla -gen --config` 支持从既有 .hqip 契约隔离重生成。联合 VIO 能力以 .hqip VIO 段 + vio_flag 为判据（insight.check has_vio=0 是 FT111526 已知行为）
 - **插桩实现可靠性（3.48.0）**：`-insight -run` 统一新鲜度入口——构建清单对源文件顺序/内容、include、IP 依赖、器件、工具版本、探针选择与采样参数做内容指纹，任一变化自动重插桩再实现；实现走私有构建目录分阶段验收（synth/pack/place/route/bitgen 逐段 `@STAGE` 标记 + 产物核对），全通过才发布到 `hqins_impl`，失败保留上次可用结果与失败现场；位流头与工程比对防旧/伪产物发布；全程不弹下载器窗口（旧官方流程用 `--legacy` 兜底）。`-program` 显式下载已验收位流（清单 hash 校验 + 时序违例门槛 + 编程记录）；`-capture` 校验 TDO 一致性并对 VCD 自证（样本连续、触发位置与布防偏移一致）；采样时钟周期自动从 SDC 对齐到 DDF/.hqins（VCD 时间轴按真实时钟标注，可用 `-sample-period` 显式指定）；探针端点表 `probe_map.json` 固化实例路径/位序/采样域
@@ -122,7 +123,37 @@ hqbuddy -filelist example/ddrc_native_demo.hqprj -o filelist.f
 hqbuddy -filelist -o filelist.f            # 自动检测 + 自定义输出
 ```
 
+### 选择实现流程
+
+| 需求 | 命令 | 工程目录下的输出位置 |
+|---|---|---|
+| 生成可编辑的官方脚本，使用 hook、综合覆盖或参数搜索 | `-flow` 生成，`-build` 生成并执行 | `hq_tcl/` |
+| 后台分阶段执行，保存断点供 GUI 打开后接续 | `-native` | `hq_run/`，同时更新工程和 `hqprjUI.json` |
+
+两条流程可以在同一工程中分别使用。它们不共享断点。切换流程前先等当前任务结束。`-report hq_tcl` 和 `-report hq_run` 可以分别核对产物，直接在工程目录运行 `-report` 时同类报告优先查找 `hq_tcl`。
+
+### 原生后台流程（3.55.0）
+
+无需启动 GUI。使用所选安装的 hqfpga.exe 和配套 Tcl，每个阶段使用独立进程，命令会等待执行完成。已验证 Windows HqFPGA 3.1.1 FT121326，其他版本会提示兼容性风险。当前支持 `OUT_DIR=hq_run`，请确保工程使用独立目录，运行前先关闭该工程的 GUI。
+
+```bat
+hqbuddy -native syn demo.hqprj       # 完成综合和映射
+hqbuddy -native route demo.hqprj     # 接续至布局布线，随后可打开工程在 GUI 中生成位流
+hqbuddy -native status demo.hqprj    # 校验已保存的阶段、输入和产物
+hqbuddy -native demo.hqprj           # 默认目标 bit，补齐缺少的阶段
+hqbuddy -native route -rebuild       # 归档旧结果，从综合重新执行至布局布线
+```
+
+- 当前目录只有一个工程时可省略路径。已完成的目标经校验后跳过。每次成功后保存阶段日志、报告、断点和界面状态。原始引擎日志和校验清单位于 `hq_run/.hqbuddy/`。
+- 工程锁存在时拒绝执行。请等命令返回后再打开 GUI，运行过程中不支持并发接管。`status` 检查上次已验证的阶段，不能用于实时监听。Ctrl+C 可中断当前引擎。
+- 工程、已登记输入、工具或已记录产物变化时停止续跑。GUI 保存后的修改、其他流程创建的 `hq_run`、未完成的残留产物都可能要求 `-rebuild`。此选项将已有输出目录内容移入工程下的 `.hqbuddy-backups/<时间戳>/hq_run/`，并备份当时的工程和界面配置。不会自动清理归档。
+- 原生流程依赖官方工程设置，不注入 `-synopt`、hook 或手工修改的流程脚本。复杂 IP、未登记的外部依赖及跨版本断点尚未充分验证，依赖变化时请显式重建。
+
 ### 执行 Flow（生成 TCL）
+
+自 3.55.0 起，`-flow` 和 `-build` 在工程旁的 `hq_tcl/` 下转换和执行，脚本、日志、报告、XPN 和位流都默认写入该目录。相对 `-o` 路径及脚本中的相对输出路径以该目录为基准。旧文件不迁移、不删除。
+
+在工程目录运行 `hqbuddy -cmd run_hqprj.tcl` 或省略 `-sync_prj` 的脚本路径时，优先使用 `hq_tcl/run_hqprj.tcl`，不存在时回退到工程根目录。用 `-cmd ./run_hqprj.tcl` 可明确选择根目录旧脚本。
 
 > `-flow` 只生成 `run_hqprj.tcl`；要**生成并执行**完整实现流程用 `-build`（语法与 `-flow` 完全一致，含 `-looptdo` / `-bin_only [<name>]`）。
 
@@ -178,16 +209,16 @@ hqbuddy -ooc -o build\my_net.v example/ddrc_native_demo.hqprj
 > `-sync_prj` 把 `-flow` 生成的 `run_hqprj.tcl`（hqprj2tcl 输出）**反向写回 `.hqprj`**：手改 TCL（effort、综合/时序选项、源文件清单、器件、top、bitgen 选项……）后一键同步回工程，GUI 打开即为 TCL 所描述的状态。
 
 ```bat
-hqbuddy -sync_prj                                        # TCL 缺省 <prj_dir>/run_hqprj.tcl；.hqprj 缺省取 TCL 头注释里的源工程路径（其次自动检测 cwd）
+hqbuddy -sync_prj                                        # TCL 缺省 <prj_dir>/hq_tcl/run_hqprj.tcl；.hqprj 缺省取 TCL 头注释里的源工程路径（其次自动检测 cwd）
 hqbuddy -sync_prj script/run_hqprj.tcl prj/selftest.hqprj
-hqbuddy -sync_prj prj/selftest.hqprj                     # 只给工程：TCL 取同目录 run_hqprj.tcl
+hqbuddy -sync_prj prj/selftest.hqprj                     # 只给工程：TCL 取 hq_tcl/run_hqprj.tcl
 ```
 
 **语义**：只更新 TCL 实际表达的设置，逐键输出 `[SET]` 变更报告，其余键原样保留；结尾重建 FILE_TIME/FILE_TIME_CST。器件名按 `DIE-速度+封装+温度` 拆回 DIE/SPEEDS/PACKAGES/CONDITION，多条 SDC/UPC 按 `{...}` 列表展开。RTL_11、MAP_1..4、PLACE_2..6、ROUTE_2..4、BGEN_13 等 hqprj2tcl 从不导出的键不在同步范围。已验证 round-trip：`hqprj2tcl` → `-sync_prj` → 再 `hqprj2tcl` 与原 TCL 逐行一致。
 
 ### 生成 XPN（普通模式）
 
-> **三条实现的数据库互不通用（易踩）**：`-build`/`-flow` 的布线结果在 `hq_run`（`-xpn` 普通模式读它）；`-insight -run` 的布线结果在 `hqins_run/.../hqins_impl`（`-xpn -ins` 读它）；`-seed_sweep -ins` 每个 seed 独立一份在 `seed_sweep_ins/seed<N>/`。布线 dump（`_step_run_route.dump`）是流程持久保留的中间产物——不存在通常意味着该流还没跑到布线，而不是"跑完被清理"。`-xpn -ins -from_src` 可在缺失时自动补跑 insight 实现（源码直达）。
+> **三条实现的数据库互不通用（易踩）**：`-native route` 或 GUI 的布线结果在 `hq_run`（`-xpn` 普通模式读它）；`-insight -run` 的布线结果在 `hqins_run/.../hqins_impl`（`-xpn -ins` 读它）；`-seed_sweep -ins` 每个 seed 独立一份在 `seed_sweep_ins/seed<N>/`。布线 dump（`_step_run_route.dump`）是流程持久保留的中间产物——不存在通常意味着该流还没跑到布线，而不是"跑完被清理"。`-xpn -ins -from_src` 可在缺失时自动补跑 insight 实现（源码直达）。
 
 从 `hq_run/hq_temp/_step_run_route.dump` 生成 XPN 文件。生成完成后会自动打开 XPN 文件。
 
@@ -449,9 +480,62 @@ hqbuddy -build_sel
 hqbuddy -root
 ```
 
+### 用 Git 管理工程定义（3.56.0）
+
+推荐每个工程独立一个目录。Git 保存 `hqbuddy.toml`、RTL、头文件、SDC、UPC 和设计依赖，本机生成 `.hqprj`、`hqprjUI.json` 及运行目录。无需提交每次 GUI 保存后变化的时间戳和阶段状态。
+
+**已有工程首次迁移**。在工程目录内保存并关闭 GUI，然后执行以下命令。
+
+```bat
+hqbuddy -prj export demo.hqprj
+hqbuddy -prj diff
+hqbuddy -prj gitignore
+```
+
+检查 TOML 后和 `.gitignore`、工程输入一起提交。建议先在干净副本验证重建。`gitignore` 仅向当前目录的 `.gitignore` 追加缺少的规则，不更改 Git 索引。已经被跟踪的工程文件需要单独停止跟踪，例如确认迁移成功后执行 `git rm --cached -- demo.hqprj`，工作区文件仍保留。
+
+**新检出或手写配置**。以下示例可独立创建 `demo.hqprj`，所有路径相对 TOML 所在目录。文件数组保留顺序，禁用项仍需随工程提供。
+
+```toml
+schema = 1
+
+[project]
+name = "demo"
+device = "SA5T-100-D0-7F676CI"
+top = "probe"
+seed = 42
+
+[files]
+rtl = [
+  "probe.v",
+  { path = "spare.sv", enabled = false },
+]
+sdc = ["probe.sdc"]
+upc = ["probe.upc"]
+```
+
+```bat
+hqbuddy -prj apply              :: 使用当前目录的 hqbuddy.toml
+hqbuddy -prj check              :: 官方 Tcl 读回并校验
+hqbuddy -native route           :: 可选，后台跑到布线后交给 GUI
+```
+
+**后续同步**。文件管理命令和 GUI 都只修改本地工程。使用 `-prj diff` 查看从本地工程到配置的差异，一致返回 0，有差异返回 1。先确认方向，再执行以下操作。
+
+| 要保留的修改 | 命令 | 写入位置 |
+|---|---|---|
+| GUI 或 CLI 修改的工程定义 | `hqbuddy -prj export [demo.hqprj]` | 工程旁的 `hqbuddy.toml` |
+| Git 中的定义 | `hqbuddy -prj apply [path/to/hqbuddy.toml]` | 配置旁的 `.hqprj` |
+| 只查看 | `hqbuddy -prj diff [path/to/hqbuddy.toml]` | 不写入 |
+
+- 定义相同时，apply 保留本机运行状态，export 保留原 TOML 注释及排版。定义变化时 export 重新生成 TOML，旧版留在 `hqbuddy.toml.bak`。apply 更新已有工程时保存一份 `.hqprj.hqibak`，重置阶段状态；已有原生结果请核对后用 `-native -rebuild` 归档重建。
+- `project.file` 可指定与工程名不同的本地文件名。`seed` 为可选正整数。非默认工具选项保存在 `[options]`，例如 `RTL_1 = "false"`。未列出的默认项取自随版本分发的工程模板。复现时建议固定 hqbuddy 和 HqFPGA 版本。
+- 当前支持 `hqui_project_3.0`、`OUT_DIR=hq_run`。路径可用 `../` 引用共享源码，需要一同检出。配置不打包源码、不生成 IP，不包含 `-synopt` 旁路配置或自定义 Tcl，使用时请一并管理这些文件。更换器件时需另行确认 IP 配置。
+- 重建需要可用的 HqFPGA 器件库。源码运行 TOML 命令用 Python 3.11+，Python 3.10 需额外安装 `tomli`。发布的 EXE 已包含解析器。
+
 ### 新建工程
 
-按 `templates/project.hqprj` 模板在当前目录创建 `.hqprj` 工程，文件名即为 `PROJ_NAME`。可显式指定 `-device`，否则会唤起交互式器件选择。
+按 `templates/project.hqprj` 和所选安装的器件库新建工程。支持目录路径，文件名作为 `PROJ_NAME`，拒绝覆盖已有工程。可显式指定 `-device`，否则会唤起交互式器件选择。
 
 ```bat
 hqbuddy -new_prj my_project
@@ -475,20 +559,20 @@ hqbuddy -dl -f my_app\FPGA_Prj\hq_prj\my_app_merged.bin   # 下载合并镜像
 说明：
 
 - `-new_soc` 生成的工程已改好 `PROJ_NAME`、校准时间戳、还原去重的 CMSIS 库，并把 Demo 里硬编码工具路径的合并脚本替换为基于 `-merge_bin` 的版本（合并不下板；`mergeBinFileAndProgram.bat -dl` 才下载）
-- `-build` 生成的 FPGA bin 位于 `.hqprj` 同目录（CLI 流程不使用 GUI 的 `hq_run` 输出目录）
+- `-build` 生成的 FPGA bin 位于工程的 `hq_tcl/`，合并后的镜像保留在工程根目录。旧 SoC 工程已有的合并批处理不会自动改写，使用新版构建时需将输入路径改为 `hq_tcl/<工程名>.bin`
 - `-mcu_build` 自动定位 Keil UV4（config `keil_uv4` 指定 → 注册表 Keil MDK 安装路径 → 常见盘符路径）；也支持 GCC：config 加 `"mcu_toolchain": "gcc"`（可选 `"arm_gcc": "<toolchain>\bin"` 指定工具链，缺省自动探测），此时在 `MCU_Prj/` 跑 `make`（PATH 或 MSYS2 的 make），产物约定为 `MCU_Prj/build/*.bin`，成功后自动与最新 FPGA bin 合并（型号从 .hqprj DEVICE 推断）
 - `-merge_bin <fpga.bin> <mcu.bin>` 支持 `-o`、`-model SA30K|SA50K`、`-remap`、`-dl`（合并后下载）
 - merge bat 依赖 PATH 上的 hqbuddy，更新代码后需 `python build.py` 重新构建安装
 - 巨型例程（lwip/mqtt/FreeRTOS/bootloader/DDR/CAN）未内置为预设，需要时从 Demo 目录手动拷贝；用法详见 skills/hqfpga/references/soc_workflow.md
 
-### 添加源文件
+### 添加、移除和启停工程文件
 
 向工程添加设计文件与约束文件，并自动维护对应时间戳：
 
-- `.v` / `.vh` → 添加到 `FILE_SRC`，每条新增一条 `FILE_TIME`
+- `.v` / `.vh` / `.sv` / `.svh` 等 RTL、头文件及 EDIF 文件 → 添加到 `FILE_SRC`，每条新增一条 `FILE_TIME`
 - `.sdc` → 添加到 `FILE_TC`
 - `.upc` → 添加到 `FILE_PC`
-- `.f`（filelist）→ 展开其中的 `.v` / `.vh` 后加入 `FILE_SRC`
+- `.f`（filelist）→ 按清单所在目录展开，依后缀分入 RTL、时序或物理约束
 
 支持绝对路径与相对路径（相对路径以 filelist 文件所在目录为基准），找不到的文件或不支持的后缀会报错提示。
 
@@ -496,6 +580,17 @@ hqbuddy -dl -f my_app\FPGA_Prj\hq_prj\my_app_merged.bin   # 下载合并镜像
 hqbuddy -add test.v test2.v timing.sdc physical.upc files.f
 hqbuddy -add test.v D:\prj\demo.hqprj   :: 显式指定目标工程（可跨目录）
 ```
+
+```bat
+hqbuddy -disable spare.sv
+hqbuddy -enable spare.sv
+hqbuddy -remove spare.sv                  :: 仅移除引用，磁盘文件保留
+hqbuddy -prj check
+```
+
+请先关闭同一工程的 GUI。未显式指定工程时，当前目录须有唯一的 `.hqprj`。同批文件先统一检查，再提交工程。重复添加启用项会跳过，添加已禁用项会原位启用。所有源文件禁用后清空顶层，重新启用后可用 `-set_top` 恢复。清单变化会使原运行状态失效。
+
+写入时使用 `hq_run/single.lock`，检查工程在读写期间是否变化，保留已有 UTF-8、带 BOM 的 UTF-8 或 GBK 编码，使用 CRLF。新文件及纯 ASCII 工程按厂商默认 GBK 写入。存在配套工具时先用官方 `readOptV3` 对照候选工程的有效文件、顶层和器件字段，失败则不替换原工程。缺少工具时普通文件编辑会告警并只做结构校验，`-prj check` 则要求官方工具可用。检查工程清单不等于验证 HDL 语法或时序。
 
 ### 刷新时间戳条目
 
@@ -634,12 +729,12 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-build_sel`                        | 交互式选择 HqFPGA 版本（支持搜索与 latest）                            |
 | `-filelist [<file>]`                | 从`.hqprj` 提取 FILE_SRC filelist，省略时自动检测                    |
 | `-filelist [<file>] -o <out>`       | 将 filelist 输出到指定文件                                             |
-| `-flow [<file>]`                    | 生成`hqprj2tcl` TCL 脚本，省略时自动检测，默认生成 `run_hqprj.tcl`（-o/路径位置无关；未知 flag 报错） |
+| `-flow [<file>]`                    | 生成`hqprj2tcl` TCL 脚本，省略时自动检测，默认生成 `hq_tcl/run_hqprj.tcl`（-o/路径位置无关；未知 flag 报错） |
 | `-flow [<file>] -o <out>`           | 指定生成的 TCL 文件名                                                  |
 | `-flow/-build --hook STEP=\"script\" [--hook-file f]` | 注入官方 `::HQ.DEBUG.STEP.*` 阶段调试钩子（26 步白名单：Before/AfterAnalyzeHDL、SdbOpt.*、Before/After{Tmap,Pack,Place,Route,Bitgen}…），综合/P&R 中途免重跑取现场；STEP 白名单+花括号配平校验 |
 | `-flow [<file>] -looptdo`           | looptdo 模式：合成后运行`design.looptdo` 搜索优化参数                |
 | `-flow [<file>] -bin_only [<name>]` | bin-only 模式：仅生成`.bin`，不产生中间文件                          |
-| `-sync_prj [<tcl>] [<.hqprj>]`      | 把 `-flow` 生成的 TCL 反向写回 `.hqprj`（tcl 缺省 `<prj_dir>/run_hqprj.tcl`；prj 缺省取 TCL 头注释源路径，其次 cwd 自动检测） |
+| `-sync_prj [<tcl>] [<.hqprj>]`      | 把 `-flow` 生成的 TCL 反向写回 `.hqprj`（tcl 缺省 `<prj_dir>/hq_tcl/run_hqprj.tcl`；prj 缺省取 TCL 头注释源路径，其次 cwd 自动检测） |
 | `-xpn [<file>] [-o <file>]`         | 生成 XPN（普通模式），省略时自动检测，默认生成`hq.xpn`               |
 | `-xpn -ins [<file>] [-o <file>]`    | 生成 XPN（hqinsight 模式），省略时自动检测，默认生成`hq_ins.xpn`     |
 | `-xpn inspect <file.xpn>`           | 解析 XPN 物理网表：设计/器件/comp 统计/IO 列表 |
@@ -657,9 +752,13 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-ucf2upc <in.ucf> [-o <out.upc>]` | Xilinx UCF 管脚约束转 UPC（厂商 ucf2upc 封装，FT110126 实测可用；无需设计；总线位输出为 名称<位> 形式需人工核对；输出已存在则报错，`-o` 覆盖；`IOSTANDARD=` 自动规范化为厂商模板要求的 `IO_TYPE=`，否则流程报 PHY-CST-084 并失败） |
 | `-udev [<part>\|<.hqprj>] [--arch\|--iotype\|--pkg]` | 原生器件报告：tile 架构图（`--fmt html\|csv\|text`，默认 html 着色地图）/ IO 类型表 / 封装管脚（+CSV）；无需设计，目标缺省先探测 `.hqprj` 再进交互选择 |
 | `-pinmap [<.hqprj>\|<.upc>] [-match <pattern>] [-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]` | 管脚位置图（HTML）：UPC 管脚画到芯片 IO 行（按 bank 明细、DDRCTRL 等硬核红色）和封装球图上；差分 N 端按配对 site 补出；`-match` 按信号前缀/通配符筛选，`-bank` 只画指定 bank；输出缺省 `<工程名>_pinmap.html` |
+| `-prj export [<.hqprj>]` / `-prj check [<.hqprj>]` | 导出 Git 工程配置 / 使用官方 Tcl 校验本地工程 |
+| `-prj diff [<.toml>]` / `-prj apply [<.toml>]` | 预览差异 / 重建本地工程 |
+| `-prj gitignore` | 追加工程本地状态和构建目录的 Git 忽略规则 |
 | `-new_prj <name> [-device <part>]`  | 从模板创建`.hqprj` 工程                                              |
 | `-new_soc <name> [-core cm3\|star] [-preset <ex>]` | 从 Demo 预设生成 SoC 工程（FPGA+MCU 全套）             |
 | `-list_soc`                         | 列出可用 SoC 预设                                                    |
+| `-native [syn\|route\|bit\|status] [<file>] [-rebuild]` | 原生分阶段执行、校验和 GUI 接续，默认执行至 bit，输出到 `hq_run/` |
 | `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-looptdo`/`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出） |
 | `-mcu_build [-p <uvprojx>]`         | 无人值守编译 MCU 固件（Keil UV4；config `mcu_toolchain=gcc` 时走 arm-none-eabi-gcc + Makefile） |
 | `-merge_bin <fpga> <mcu>`           | 合并 FPGA+MCU bin（`-o`/`-model`/`-dl`）                             |
@@ -674,7 +773,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-vla -trig <probe> EQ <val>` / `-vla -capture [...]` | 联合 LA 布防与抓波：会话目录 `hqvla_vio/`（重定位 ddf 由 .hqip 契约生成，采样周期从 SDC 对齐），复用 -insight 的三文件布防与全链 VCD 自证（板测：probe0 EQ 0x96 触发@128 精确命中）；overflow 尾窗下触发标记为写出端按布防偏移注入（R4 板测定标），自证结论如实区分标记位置与硬件触发样本位置；采集期间联合 CLI 通过完整 JTAG 命令帧将 VIO 输出置零，完成后重放上次驱动值或契约初值 |
 | `-edf2v <a.edif> [-o <file>]`       | 第三方 EDIF 网表转 Verilog（`-device` 缺省 SA5Z-50-D0-7F484C，Seal 族；`-o` 目录不存在时自动创建） |
 | `-netlist_build <a.edif> --upc <u> --sdc <s>` | 第三方网表 P&R+出 bin（`-o`/`-device`；缺 `.upc` 报 BIT-11；报告/日志统一落 `netlist_run/`，不散落在 .edif 目录） |
-| `-add <files...> [<.hqprj>]`        | 添加`.v` / `.vh` / `.sdc` / `.upc` / `.f` 文件到工程（`.hqprj` 可省略，自动探测）；按 GUI 序列化规范重排 FILE 区块并校验 |
+| `-add <files...> [<.hqprj>]`        | 添加`.v` / `.vh` / `.sv` / `.svh` / `.sdc` / `.upc` / `.f` 文件到工程（`.hqprj` 可省略，自动探测）；按 GUI 序列化规范重排 FILE 区块并校验 |
 | `-remove <files...> [<.hqprj>]`     | 从工程移除文件（连同其 FILE_TIME/FILE_TIME_CST 行） |
 | `-disable <files...> [<.hqprj>]` / `-enable <files...>` | 禁用/启用文件（GUI 交替方案：`FILE_*_DISABLED` 行与启用行按位置交错，禁用文件保留 FILE_TIME；全部源文件禁用时按 GUI 行为输出 `FILE_SRC=NONE` 并清空 `TOP_MODULE`） |
 | `-refresh_time [<.hqprj>]`          | 重建 `FILE_TIME`/`FILE_TIME_CST` 时间戳条目（修复数目不一致）：值取各文件真实 mtime；保留 `FILE_*_DISABLED` 禁用项及其时间戳；按 GUI 序列化规范重排 FILE 区块 |

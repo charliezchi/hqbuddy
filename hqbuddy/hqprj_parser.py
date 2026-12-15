@@ -9,6 +9,8 @@ Provides GUI-parity project understanding:
 
 import os
 
+from . import projectfile
+
 
 def _to_forward_slash(path: str) -> str:
     """Convert backslashes to forward slashes for cross-platform compatibility."""
@@ -58,33 +60,32 @@ def parse_hqprj(hqprj_path: str) -> dict:
         # FILE_SRC=NONE / FILE_TC=NONE are GUI placeholders, not paths
         return value.strip() == "NONE"
 
-    with open(hqprj_path, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            line = line.strip()
-            if not line or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            if key == "FILE_SRC":
-                if not _is_none(value):
-                    sources.append(_resolve(value, work_dir))
-            elif key == "FILE_SRC_DISABLED":
-                if not _is_none(value):
-                    disabled.append(_resolve(value, work_dir))
-            elif key in ("FILE_TC_DISABLED", "FILE_PC_DISABLED"):
-                if not _is_none(value):
-                    disabled.append(_resolve(value, work_dir))
-            elif key == "FILE_TC":
-                if not _is_none(value):
-                    tc.append(_resolve(value, work_dir))
-            elif key == "FILE_PC":
-                if not _is_none(value):
-                    pc.append(_resolve(value, work_dir))
-            elif key == "FILE_TIME":
-                times.append(value)
-            elif key == "FILE_TIME_CST":
-                times_cst.append(value)
-            elif key not in fields:
-                fields[key] = value
+    for line in projectfile.read_lines(hqprj_path):
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key == "FILE_SRC":
+            if not _is_none(value):
+                sources.append(_resolve(value, work_dir))
+        elif key == "FILE_SRC_DISABLED":
+            if not _is_none(value):
+                disabled.append(_resolve(value, work_dir))
+        elif key in ("FILE_TC_DISABLED", "FILE_PC_DISABLED"):
+            if not _is_none(value):
+                disabled.append(_resolve(value, work_dir))
+        elif key == "FILE_TC":
+            if not _is_none(value):
+                tc.append(_resolve(value, work_dir))
+        elif key == "FILE_PC":
+            if not _is_none(value):
+                pc.append(_resolve(value, work_dir))
+        elif key == "FILE_TIME":
+            times.append(value)
+        elif key == "FILE_TIME_CST":
+            times_cst.append(value)
+        elif key not in fields:
+            fields[key] = value
 
     missing = [p for p in sources if not os.path.isfile(p)]
 

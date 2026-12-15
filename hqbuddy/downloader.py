@@ -218,6 +218,7 @@ class DownloaderGUI(tk.Tk):
         groups = {}  # rel dir -> [(full path, design, device)]
         n_filtered = 0
         for base, _dirs, files in os.walk(self.root_dir):
+            _dirs[:] = [d for d in _dirs if d != ".hqbuddy-backups"]
             for f in files:
                 if not f.lower().endswith('.bin'):
                     continue

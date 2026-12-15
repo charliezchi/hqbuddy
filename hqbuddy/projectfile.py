@@ -6,7 +6,7 @@ server.js formINIString — two independent implementations that agree):
 
     str0  VERSION/PROJ_NAME/OUT_DIR/... header (untouched here)
     str1  FILE_TC= / FILE_TC_DISABLED= lines (FILE_TC=NONE placeholder when
-          no TC exists at all)
+          no enabled TC exists)
     str2  FILE_PC= / FILE_PC_DISABLED= lines
     str3  TOP_MODULE/STEP_*/RTL_*/GLOBAL_*/MAP_*/... (untouched here)
     str4  FILE_SRC= / FILE_SRC_DISABLED= lines (FILE_SRC=NONE placeholder)
@@ -23,7 +23,7 @@ re-lay the FILE blocks out per this spec — the GUI re-reads the result
 identically to its own saves.
 """
 
-import io
+from pathlib import Path
 import os
 
 FILE_KEYS = ("FILE_TC", "FILE_PC", "FILE_SRC")
@@ -40,7 +40,7 @@ def _norm(path: str) -> str:
 def _to_entry(path: str, work_dir: str) -> str:
     p = _norm(path)
     w = _norm(work_dir)
-    if p.lower().startswith(w.lower()):
+    if os.path.normcase(p).startswith(os.path.normcase(w.rstrip("/") + "/")):
         p = "$WORK_DIR$" + p[len(w):].lstrip("/")
         return p
     if not os.path.isabs(p):
@@ -149,9 +149,12 @@ def validate(lines: list, work_dir: str, fix: bool = False) -> tuple:
     # NONE placeholder presence
     def has_none(key):
         return any(ln.strip() == key + "=NONE" for ln in lines)
-    if n_src and not has_none("FILE_SRC") \
-            and not any(ln.strip().startswith("FILE_SRC=") for ln in lines):
-        problems.append("缺少 FILE_SRC 行（含 NONE 占位）")
+    for kind, name in (("src", "FILE_SRC"), ("tc", "FILE_TC"), ("pc", "FILE_PC")):
+        enabled = any(not e.disabled for e in parsed[kind])
+        if enabled and has_none(name):
+            problems.append(f"{name} 启用项与 NONE 占位同时存在")
+        elif not enabled and not parsed[kind] and not has_none(name):
+            problems.append(f"缺少 {name}=NONE 占位")
     lines_out = lines
     if problems and fix:
         # relayout re-stats every mtime and re-emits block layout — this is
@@ -171,35 +174,13 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
     if parsed is None:
         parsed = parse(lines, work_dir)
 
-    def emit_tc():
-        out = []
-        for e in parsed["tc"]:
-            key = "FILE_TC" if not e.disabled else "FILE_TC_DISABLED"
+    def emit_group(kind):
+        name = "FILE_" + kind.upper()
+        entries = parsed[kind]
+        out = [] if any(not e.disabled for e in entries) else [name + "=NONE"]
+        for e in entries:
+            key = name + "_DISABLED" if e.disabled else name
             out.append(f"{key}={_to_entry(e.path, work_dir)}")
-        if not parsed["tc"]:
-            # GUI: hqprj2tcl errors out without a FILE_TC object — the
-            # serializer always emits the NONE placeholder
-            out.append("FILE_TC=NONE")
-        return out
-
-    def emit_pc():
-        out = []
-        for e in parsed["pc"]:
-            key = "FILE_PC" if not e.disabled else "FILE_PC_DISABLED"
-            out.append(f"{key}={_to_entry(e.path, work_dir)}")
-        if not parsed["pc"]:
-            out.append("FILE_PC=NONE")
-        return out
-
-    def emit_src():
-        out = []
-        for e in parsed["src"]:
-            key = "FILE_SRC" if not e.disabled else "FILE_SRC_DISABLED"
-            out.append(f"{key}={_to_entry(e.path, work_dir)}")
-        if not any(e for e in parsed["src"] if not e.disabled):
-            # GUI: no enabled source -> FILE_SRC=NONE placeholder (kept
-            # alongside the disabled lines, as the GUI's serializer emits)
-            out.insert(0, "FILE_SRC=NONE")
         return out
 
     def emit_times():
@@ -244,24 +225,24 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
             top_idx = len(kept)
         kept.append(ln)
 
-    ins = {"tc": emit_tc(), "pc": emit_pc(), "src": emit_src(),
-           "time": emit_times()}
+    ins = {kind: emit_group(kind) for kind in ("tc", "pc", "src")}
+    ins["time"] = emit_times()
     # GUI parity: no ENABLED source at all -> FILE_SRC=NONE placeholder and
     # the GUI clears TOP_MODULE (project-manager.js checkAndOutPut block)
     if not any(e for e in parsed["src"] if not e.disabled):
-        if top_idx is not None:
+        if top_idx is not None and kept[top_idx].strip() != "TOP_MODULE=":
             kept[top_idx] = "TOP_MODULE=" + chr(13) + chr(10)
             print("[WARN] 所有源文件均已禁用——TOP_MODULE 已按 GUI 行为清空")
-    if tc_anchor is None and pc_anchor is None and src_anchor is None \
-            and time_anchor is None:
-        # fresh project: append the whole FILE tail in GUI layout order
-        tail = ins["tc"] + ins["pc"] + ins["src"] + ins["time"]
-        out = kept + tail
-        return [ln.rstrip("\r\n") + "\n" for ln in out]
+    # Reconstruct missing sections without dropping the first added entry.
+    if tc_anchor is None:
+        tc_anchor = pc_anchor if pc_anchor is not None else top_idx
+    if tc_anchor is None:
+        tc_anchor = len(kept)
+    if pc_anchor is None:
+        pc_anchor = tc_anchor
+    if src_anchor is None:
+        src_anchor = time_anchor if time_anchor is not None else len(kept)
     if time_anchor is None:
-        # project has FILE blocks but no time block yet (fresh -new_prj:
-        # FILE_SRC/TC/PC exist, FILE_TIME was never written) — the time block
-        # goes at EOF per the GUI layout
         time_anchor = len(kept)
 
     # anchors refer to positions in `kept`; applying from the last anchor
@@ -279,58 +260,6 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
     return [ln.rstrip("\r\n") + "\n" for ln in out]
 
 
-def add_remove_disable(lines: list, work_dir: str, adds: list,
-                       removes: list, disable: list, enable: list,
-                       kind_default: str = "src") -> tuple:
-    """Apply add/remove/disable/enable operations on parsed entries.
-
-    adds: [(abs_path, kind)] with kind in src/tc/pc; removes/disable/enable:
-    [(abs_path, kind)] matched by normalized path.
-    Returns (lines_out, report_lines)."""
-    parsed = parse(lines, work_dir)
-    report = []
-
-    def bucket(kind):
-        return parsed[kind]
-
-    for path, kind in adds:
-        e = Entry(path)
-        if os.path.isfile(path):
-            e.mtime = int(os.path.getmtime(path))
-        b = bucket(kind)
-        if any(x.path == e.path for x in b):
-            report.append(f"[skip] 已在工程中: {os.path.basename(path)}")
-            continue
-        b.append(e)
-        report.append(f"[ADD] {kind.upper()}: {os.path.basename(path)}")
-    for path, kind in removes:
-        b = bucket(kind)
-        before = len(b)
-        b[:] = [x for x in b if x.path != _norm(path)]
-        if len(b) != before:
-            report.append(f"[DEL] {kind.upper()}: {os.path.basename(path)}")
-        else:
-            report.append(f"[WARN] 未找到: {os.path.basename(path)}")
-    for path, kind in disable:
-        hit = False
-        for x in bucket(kind):
-            if x.path == _norm(path):
-                x.disabled = True
-                hit = True
-        report.append(("[DIS] " if hit else "[WARN] 未找到(禁用): ")
-                      + os.path.basename(path))
-    for path, kind in enable:
-        hit = False
-        for x in bucket(kind):
-            if x.path == _norm(path):
-                x.disabled = False
-                hit = True
-        report.append(("[EN] " if hit else "[WARN] 未找到(启用): ")
-                      + os.path.basename(path))
-    out = relayout(lines, work_dir, parsed=parsed)
-    return out, report
-
-
 def summary(lines: list, work_dir: str) -> str:
     parsed = parse(lines, work_dir)
     out = []
@@ -341,13 +270,19 @@ def summary(lines: list, work_dir: str) -> str:
     return "\n".join(out)
 
 
+def encoding(data: bytes) -> str:
+    """Match HqFPGA projectEncoding.js, including the ASCII default."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    if not data.isascii():
+        try:
+            data.decode("utf-8")
+            return "utf-8"
+        except UnicodeDecodeError:
+            pass
+    return "gbk"
+
+
 def read_lines(hqprj: str) -> list:
-    with open(hqprj, "r", encoding="utf-8", errors="replace") as f:
-        return f.readlines()
-
-
-def write_lines(hqprj: str, lines: list) -> None:
-    # GUI writes CRLF
-    text = "".join(lines).replace("\r\n", "\n").replace("\n", "\r\n")
-    with open(hqprj, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    data = Path(hqprj).read_bytes()
+    return data.decode(encoding(data)).replace("\r\n", "\n").splitlines(keepends=True)

@@ -5,7 +5,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-from . import config, launcher
+from . import config, launcher, projectfile
 from .ipmgr import list_ip_files
 from .scanner import scan_all, get_selected_version
 
@@ -155,44 +155,19 @@ def get_device(hqprj_path: str) -> str:
 
 def _update_hqprj_device(hqprj_path: str, part: str, die: str, speed: str, package: str, condition: str, family: str | None = None) -> None:
     """Update device fields in the .hqprj file."""
-    with open(hqprj_path, "r", encoding="utf-8", errors="replace") as f:
-        lines = f.readlines()
-
-    updated = False
-    new_lines = []
-    for line in lines:
-        stripped = line.strip()
-        parsed = _parse_key_value(stripped)
-        if parsed:
-            key, _ = parsed
-            if key == "FAMILY" and family is not None:
-                new_lines.append(f"FAMILY={family}\n")
-                updated = True
-                continue
-            elif key == "DIE":
-                new_lines.append(f"DIE={die}\n")
-                updated = True
-                continue
-            elif key == "SPEEDS":
-                new_lines.append(f"SPEEDS={speed}\n")
-                updated = True
-                continue
-            elif key == "PACKAGES":
-                new_lines.append(f"PACKAGES={package}\n")
-                updated = True
-                continue
-            elif key == "CONDITION":
-                new_lines.append(f"CONDITION={condition}\n")
-                updated = True
-                continue
-        new_lines.append(line)
-
-    if not updated:
-        print("Error: no device fields found to update in .hqprj.")
-        sys.exit(1)
-
-    with open(hqprj_path, "w", encoding="utf-8") as f:
-        f.writelines(new_lines)
+    from pathlib import Path
+    from . import projectedit
+    try:
+        path = Path(hqprj_path).resolve(strict=True)
+        previous, lines = projectedit.load(path)
+        values = dict(DIE=die, SPEEDS=speed, PACKAGES=package, CONDITION=condition)
+        if family:
+            values["FAMILY"] = family
+        updated = projectedit.update(lines, values)
+        if updated != lines:
+            projectedit.publish(path, previous, projectfile.relayout(updated, str(path.parent)))
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Error: 器件修改失败：{exc}")
 
     print(f"Device updated to: {part}")
     print(f"File: {os.path.abspath(hqprj_path)}")

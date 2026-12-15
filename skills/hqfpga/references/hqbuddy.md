@@ -31,8 +31,9 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 ## 工程文件（.hqprj）操作
 
 - `.hqprj` 是 INI 风格工程描述：器件（`FAMILY`/`DIE`/`PACKAGES`/`SPEEDS`/`CONDITION`）、`TOP_MODULE`、`FILE_SRC`（.v/.vh，各配一行 `FILE_TIME`）、`FILE_TC`（.sdc）、`FILE_PC`（.upc，各配 `FILE_TIME_CST`）
+- 3.56.0 起，Git 提交 hqbuddy.toml 和工程输入。首次迁移用 `-prj export [<.hqprj>]`，`-prj gitignore` 追加忽略规则（不动已跟踪文件）。新检出用 `-prj apply [<.toml>]` 重建，`-prj check` 官方读回。`-prj diff` 只读比较，保留 GUI 修改用 export，保留 Git 定义用 apply。定义一致时保留本机运行状态。
 - `hqbuddy -new_prj <name> [-device <part>]` — 从模板创建工程（无器件时交互选择）
-- `hqbuddy -add <files...> [<.hqprj>]` — 添加文件：`.v/.vh`→FILE_SRC，`.sdc`→FILE_TC，`.upc`→FILE_PC；支持 `.f` filelist；目标工程可显式指定，缺省探测 cwd
+- `hqbuddy -add <files...> [<.hqprj>]` — 添加文件：`.v/.vh/.sv/.svh`→FILE_SRC，`.sdc`→FILE_TC，`.upc`→FILE_PC；支持 `.f` filelist；目标工程可显式指定，缺省探测 cwd
   - 【实测】`-add` 同名文件返回 "Nothing to add"(不覆盖)——修改源文件内容后需 `hqbuddy -refresh_time <prj>` 刷新时间戳，否则流程仍用旧产物
 - `hqbuddy -set_top <name> [<.hqprj>]` — 修改 TOP_MODULE
 - `hqbuddy -get_device [<file>]` / `-set_device [<part>] [<file>]` — 查看/修改器件（交互选择+模糊搜索，自动同步 .hqip 的 device= 并校验 dv_list）
@@ -47,7 +48,8 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 ## 流程执行
 
-- **agent 默认用 `hqbuddy -build [<.hqprj>]`**：生成 run_hqprj.tcl 并执行完整实现流程，带产物校验（无新鲜 bin 非零退出）。
+- 3.55.0 起，GUI 接续使用 `hqbuddy -native [syn|route|bit|status] [<.hqprj>]`，写入 hq_run。先关闭同工程 GUI，等待命令返回再打开。仅在明确需要重建时用 `-rebuild` 归档现有输出。
+- **agent 默认用 `hqbuddy -build [<.hqprj>]`**：在 hq_tcl 下生成 run_hqprj.tcl 并执行完整实现流程，带产物校验（无新鲜 bin 非零退出）。
 - `hqbuddy -flow [<file>] [-o <out.tcl>]` — **只生成 TCL 不执行**（退出码 0 仅代表生成成功）。要自定义流程时：先生成再改，用 `hqbuddy -cmd run_hqprj.tcl` 执行。
   - `-looptdo`：保留综合段，替换为 `design.looptdo`（自动搜索优化参数）
   - `-bin_only [<name>]`：精简为只产 .bin

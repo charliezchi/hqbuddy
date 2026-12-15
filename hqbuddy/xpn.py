@@ -133,7 +133,7 @@ def run_xpn(hqprj_path: str, output_name: str | None = None, hqinsight: bool = F
                     print(f"  insight 流的库在 hqins_impl：先 -insight -run，"
                           f"或直接 -xpn -ins -from_src 源码直达。")
                 else:
-                    print(f"  产品流的库在 hq_run：先 -build（或 -flow），"
+                    print(f"  产品流的库在 hq_run：先 -native route，"
                           f"或用 -xpn2bin 直接转换现成 XPN。")
             else:
                 print(f"")
@@ -142,7 +142,7 @@ def run_xpn(hqprj_path: str, output_name: str | None = None, hqinsight: bool = F
                     print(f"  insight 模式：先 -insight -init/-add 登记信号，再 -insight -run；"
                           f"或 -xpn -ins -from_src 源码直达。")
                 else:
-                    print(f"  产品模式：先 -build（或 -flow）。")
+                    print(f"  产品模式：先 -native route。")
             sys.exit(1)
 
     stale = _stale_sources(hqprj_path, work_dir, dump_abs)
