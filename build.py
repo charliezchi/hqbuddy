@@ -6,9 +6,9 @@ Usage:
 
 Cleans build artifacts, builds hqbuddy.exe with PyInstaller,
 copies it to %APPDATA%\\hqbuddy\\, registers it to the user PATH,
-and installs the hqfpga skill to Kimi Code (~/.kimi-code/skills/),
-Claude Code (~/.claude/skills/), ZCode (~/.zcode/skills/)
-and Codex (~/.agents/skills/).
+and installs the hqfpga and ipcreator skills to Kimi Code (~/.kimi-code/skills/),
+Claude Code (~/.claude/skills/), OpenCode (~/.config/opencode/skills/),
+ZCode (~/.zcode/skills/) and Codex (~/.agents/skills/).
 """
 
 import glob

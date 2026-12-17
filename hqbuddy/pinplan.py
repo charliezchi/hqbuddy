@@ -26,6 +26,8 @@ def _board_table(board: str) -> list:
         os.path.join(home, ".zcode", "skills", "hqfpga", "references"),
         os.path.join(home, ".claude", "skills", "hqfpga", "references"),
         os.path.join(home, ".kimi-code", "skills", "hqfpga", "references"),
+        os.path.join(home, ".config", "opencode", "skills", "hqfpga", "references"),
+        os.path.join(home, ".agents", "skills", "hqfpga", "references"),
     ]
     md = None
     for d in candidates:

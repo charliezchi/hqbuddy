@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.58.0
+3.59.0
 
 ## 功能特点
 
@@ -53,6 +53,8 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 ```bat
 python build.py
 ```
+
+构建过程会自动安装 `hqfpga` 与 `ipcreator` 两个 AI skill，默认目标为 Kimi Code (`~/.kimi-code/skills/`)、Claude Code (`~/.claude/skills/`)、OpenCode (`~/.config/opencode/skills/`)、ZCode (`~/.zcode/skills/`) 和 Codex (`~/.agents/skills/`)。也可单独运行 `python install_skill.py --opencode` 等参数只安装到指定目标。
 
 > **构建/安装完成后，首次使用前请先配置 HqFPGA 路径（见下）**，否则 hqbuddy 会一直提示 `no HqFPGA versions found`。
 

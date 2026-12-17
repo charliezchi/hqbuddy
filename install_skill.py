@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Install the hqfpga and ipcreator skills for Kimi Code CLI, Claude Code, ZCode and/or Codex.
+"""Install the hqfpga and ipcreator skills for Kimi Code CLI, Claude Code, OpenCode, ZCode and/or Codex.
 
 Usage:
     python install_skill.py              # install to all targets (default)
     python install_skill.py --kimi       # only Kimi Code (~/.kimi-code/skills/)
-    python install_skill.py --claude       # only Claude Code (~/.claude/skills/)
+    python install_skill.py --claude     # only Claude Code (~/.claude/skills/)
+    python install_skill.py --opencode   # only OpenCode (~/.config/opencode/skills/)
     python install_skill.py --zcode      # only ZCode (~/.zcode/skills/)
     python install_skill.py --codex      # only Codex (~/.agents/skills/)
-    python install_skill.py --kimi --claude --zcode --codex
+    python install_skill.py --kimi --claude --opencode --zcode --codex
 
 Copies the bundled skills from this repository to the selected user-level skills
 directories, replacing any previous version.
@@ -32,6 +33,11 @@ TARGETS = {
         "label": "Claude Code",
         "dst": os.path.join(os.path.expanduser("~"), ".claude", "skills"),
         "restart_hint": "Start a new Claude Code session to pick it up.",
+    },
+    "opencode": {
+        "label": "OpenCode",
+        "dst": os.path.join(os.path.expanduser("~"), ".config", "opencode", "skills"),
+        "restart_hint": "Restart OpenCode (or start a new session) to pick it up.",
     },
     "zcode": {
         "label": "ZCode",
@@ -66,7 +72,7 @@ def install_to(target_key):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="Install the hqfpga and ipcreator skills to Kimi Code, Claude Code, ZCode and/or Codex.",
+        description="Install the hqfpga and ipcreator skills to Kimi Code, Claude Code, OpenCode, ZCode and/or Codex.",
     )
     parser.add_argument(
         "--kimi",
@@ -77,6 +83,11 @@ def parse_args(argv=None):
         "--claude",
         action="store_true",
         help=f"install to Claude Code ({TARGETS['claude']['dst']})",
+    )
+    parser.add_argument(
+        "--opencode",
+        action="store_true",
+        help=f"install to OpenCode ({TARGETS['opencode']['dst']})",
     )
     parser.add_argument(
         "--zcode",

@@ -2,7 +2,7 @@
 
 本文件同级的 `boards/` 目录（即本 skill 的 `references/boards/`，随 skill 一起安装）下每块开发板一个 markdown 文件，是**给 agent 读的板卡手册摘要**——从官方《开发板用户指南》PDF 提炼的全部 FPGA 引脚分配。做引脚约束（.upc / phycst.*）、例程对接、板级调试时按本文件方法查阅。
 
-> 路径说明：这些文件位于**已安装 skill 的 `references/boards/` 目录内**（与当前 `boards.md` 同目录下的 `boards/`），不是工程目录。用绝对路径引用，例如 `~/.kimi-code/skills/hqfpga/references/boards/SA5Z-50.md`（Kimi Code）；其它目标（MIMO/ZCode）把前缀换成各自 skills 目录即可。
+> 路径说明：这些文件位于**已安装 skill 的 `references/boards/` 目录内**（与当前 `boards.md` 同目录下的 `boards/`），不是工程目录。用绝对路径引用，例如 `~/.kimi-code/skills/hqfpga/references/boards/SA5Z-50.md`（Kimi Code）；其它目标（Claude Code/Codex/ZCode/OpenCode）把前缀换成各自 skills 目录即可。
 
 ## 板卡清单
 
