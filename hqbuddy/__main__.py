@@ -25,7 +25,7 @@ from .ffloc import run_ffloc
 from .heatmap import run_heatmap
 from .viewer import run_floorplan, run_routing
 from .udev import run_udev
-from .netlist import run_edf2v, run_netlist_build, run_vla_gen
+from .netlist import run_edf2v, run_netlist_build
 from .analyze import run_analyze
 from .doctor import run_doctor
 from .synopt import run_synopt
@@ -47,7 +47,6 @@ from .ipgen import run_ipgen
 from .ipmgr import list_ip_files
 from .simlib import run_simlib
 from .insight import run_insight
-from .vio import run_vio
 from .report import run_report
 from .encrypt import run_encrypt
 from .hqip_gen import run_gen_hqip
@@ -142,34 +141,6 @@ Project:
                                         list/status/set <ch> <volt> (-pmic 无参数看详情)
   -doclist [keyword ...]               官网技术文档目录(DocumentTracker 缓存;关键词过滤)
   -docget <关键词> [-o <dir>]          下载文档/附件(isilicontech.com 直链,magic 校验)
-  -vla -gen [-name VLA] [-dir <dir>] [-device <part>] [--config x.hqip]
-                                        Official VLA wizard (--config: regenerate an
-                                        existing .hqip contract in an isolated dir)
-  -vla -status [<.hqprj>] [-export]     Combined-IP discovery: .hqip contract,
-                                        RTL instantiation cross-check, insight.check
-                                        verdict from the accepted build, native -vlas export
-  -vla -build [<.hqprj>]                Combined implementation: staged acceptance
-                                        into OUT_DIR, insight.check captured,
-                                        accepted-build manifest gates -gui
-  -vla -gui [<.hqprj>]                  Native combined debugger (hq_ins --ipmode);
-                                        gated on the accepted VLA build
-  -vla -program [--allow-violation]     Download the accepted combined bitstream
-                                        (hash gate + timing gate + init-value write)
-  -vla -vio-read [-loop N] [-interval s]
-                                        Read combined VIO input probes (live)
-  -vla -vio-write <probe>=<val>[,...]   Drive combined VIO outputs (-is_vla_mode True;
-                                        ALL outputs required, chain shifts as a whole)
-  -vla -trig <probe> EQ <val>           Arm the combined LA trigger (relocated ddf)
-  -vla -hier-build --la <signal>[hi:lo] [--vio-in <signal>[hi:lo]]
-                                        [--vio-out <top_wire>] [--period-ns <ns>]
-                                        Per-instance cross-hierarchy probing (release
-                                        gate): reuses -insight instrumentation,
-                                        generates the derived top adapter, endpoint
-                                        map recorded in the build manifest
-  -vla -capture [-force] [-timeout N] [-o prefix]
-                                        Capture the combined LA waveform (VCD verified;
-                                        default timeout 60s; overflow tail-window dumps
-                                        report writer-synthesized trigger marker semantics)
   -edf2v <a.edif> [-o <file>]          Convert a third-party EDIF netlist to Verilog
      [-device <part>]                   (family SEAL, for gate-level sim)
   -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc>
@@ -305,17 +276,13 @@ Debug:
                                         conditions (GUI save equivalent). Always
                                         re-elaborates first, so RTL logic AND attribute
                                         changes are reliably picked up
+  -insight_x <command> [--json]         独立跨层联合调试，使用 -insight_x --help 查看命令
   -insight -ls [keyword]                List design signals with hierarchy (* = selected)
   -insight -add <sig> [-clk c] [-type sample|trigger|both] [-module m]
                                         Add a signal to the HqInsight project
-  -insight -del <sig>                   Remove a signal from the HqInsight project
-  -vio [<.hqprj>]                       VIO runtime probes status (hqvla_vio/probes.json)
-  -vio -gen [-module m] [-in w] [-out w]
-                                        Generate VIO IP RTL module (probe_in/probe_out ports)
-  -vio -reg -in name:w [-in ...] [-out name:w ...]
-                                        Register named probes (bit order = registration order)
-  -vio -read [-loop N] [-interval s]    Read input probes (hex/dec per probe)
-  -vio -write <name>=<val>[,...]        Drive output probes (val: dec/0x/0b)
+  -insight -edit <sig> [-type sample|trigger|both] [-module m]
+                                        修改已选普通信号的类型或切片
+  -insight -del <sig> [-module m]       移除指定模块中的信号
   -report [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
                                         [--json] machine-readable; [--diff <dirB>] compare two
                                         (-paths N: extract N worst paths from slack report)
@@ -1629,6 +1596,11 @@ def main():
         cmd_gui(args[1:])
         return
 
+    if first == '-insight_x':
+        from .insight_x import run
+        run(args[1:])
+        return
+
     # Help (anywhere: 'hqbuddy -build -h' shows help instead of
     # treating -h as a project path)
     if '-h' in args or '--help' in args:
@@ -1712,11 +1684,6 @@ def main():
         return
 
     # Third-party EDIF netlist -> Verilog
-    if first == '-vla':
-        from .vla import run_vla
-        run_vla(args[1:])
-        return
-
     if first == '-edf2v':
         cmd_edf2v(args[1:])
         return
@@ -2013,11 +1980,6 @@ def main():
     # HqInsight
     if first == '-insight':
         run_insight(args[1:])
-        return
-
-    # VIO runtime probes
-    if first == '-vio':
-        run_vio(args[1:])
         return
 
     # Main-flow report digest

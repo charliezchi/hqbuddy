@@ -49,9 +49,8 @@ def _instance_paths(modules: list, top: str) -> dict:
                           if m["module"]["name"] == inst["mod_name"]), None)
             if child is None or id(child) in seen:
                 continue
-            seen.add(id(child))
             paths.setdefault(child["module"]["name"], []).append(path)
-            walk(child, path, seen)
+            walk(child, path, seen | {id(child)})
 
     if top_mod:
         walk(top_mod, "", {id(top_mod)})
@@ -110,7 +109,7 @@ def build_probe_map(proj: dict, build_id: str | None = None) -> dict:
                   f"——RTL 改名或删除后需 -del 旧名、重新 -add。")
             sys.exit(1)
         raw_hi, raw_lo = cat.get("range_msb", 0), cat.get("range_lsb", 0)
-        hi, lo = e["msb"], e["lsb"]
+        hi, lo = insight._selected_range(sig)
         if hi > raw_hi or lo < raw_lo:
             print(f"Error: 探针位片超界: {sig['name']}[{hi}:{lo}]，"
                   f"当前设计位宽 {sig['name']}[{raw_hi}:{raw_lo}]（模块 {sig['module']}）"

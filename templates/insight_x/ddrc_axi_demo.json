@@ -1,0 +1,15 @@
+{
+  "clock": "ddrc_demo_top/clk_in",
+  "period_ns": 40,
+  "watch": {
+    "status": "ddrc_demo_top/u_ddrc_operator/init_status[2:1]",
+    "err": "ddrc_demo_top/u_ddrc_operator/u_dq_err_check/data_err_latch",
+    "reset": "ddrc_demo_top/rst_n"
+  },
+  "drive": {
+    "enable": "ddrc_demo_top/u_ddrc_operator/u_dq_err_check/en",
+    "other": "ddrc_demo_top/u_ddrc_operator/ddrc1.u_dq_err_check/en"
+  },
+  "depth": 1024,
+  "position": 128
+}

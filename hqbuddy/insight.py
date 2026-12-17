@@ -1,6 +1,7 @@
 """HqInsight online logic analyzer: status view, trigger setup, waveform capture."""
 
 import glob
+import math
 import json
 import os
 import re
@@ -90,6 +91,40 @@ def read_hqins(hqins_path: str) -> dict:
     return sections
 
 
+def _clock_mhz(sections: dict) -> str | None:
+    # GUI stores a scalar. Older CLI builds used the per-LA prefix.
+    for line in sections.get("CLOCK FREQUENCY", []):
+        if line.strip():
+            return line.strip().removeprefix("0_LA:").strip()
+    return None
+
+
+def _write_hqins(proj: dict, sections: dict) -> None:
+    """Keep native section order and unknown fields across GUI round trips."""
+    blocks = []
+    for name, lines in sections.items():
+        body = "\n".join(lines).rstrip("\n")
+        # Native Save terminates the LA parameter list with a space.
+        if name in {"MEMORY DEPTH INFO", "ADD REGISTER", "TRIGGER POSITION",
+                    "WRITE FULL BRAM", "TRIGGER MULTI-WINDOW", "TRIGGER LEVEL"} and body:
+            body = body.rstrip(" ") + " "
+        if name == "CLOCK FREQUENCY" and body.strip().startswith("0_LA:"):
+            body = body.strip().removeprefix("0_LA:").strip()
+        if name == "SIGNAL JSON INFO" and "LA SIGNAL INFO" in sections:
+            body += "\n"
+        blocks.append(f"[{name}]\n{body}")
+    path = proj["hqins"]
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
+                                      dir=os.path.dirname(path))
+    try:
+        with tmp:
+            tmp.write("\n\n".join(blocks) + ("\n" if "LA SIGNAL INFO" in sections else "\n\n"))
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
 def _section_value(lines: list, la: str = "0_LA") -> str | None:
     """Extract '0_LA:value' style value from a section's lines."""
     for line in lines:
@@ -161,9 +196,10 @@ def show_status(proj: dict) -> None:
     else:
         print(f"Signals : {len(signals)}")
         for sig in signals:
-            width = sig["msb"] - sig["lsb"] + 1
+            hi, lo = _selected_range(sig)
+            width = hi - lo + 1
             stype = SAMPLE_TYPES.get(sig["sample_type"], str(sig["sample_type"]))
-            print(f"  {sig['name']}[{width}b]  clk={sig['clk']}  type={stype}")
+            print(f"  {sig['name']}[{width}b]  clk={sig['clk']}  type={stype}  module={sig['module']}  [{hi}:{lo}]")
     print()
 
     expr_path = os.path.join(proj["hqins_dir"], "hq_import", "trigger_expr.json")
@@ -171,6 +207,8 @@ def show_status(proj: dict) -> None:
         try:
             with open(expr_path, "r", encoding="utf-8") as f:
                 expr = json.load(f)
+            if _trigger_reset(proj, expr):
+                print("[WARN] DDF 比较器已重置，以下是保存的条件，请重新执行 -insight -trig。")
             print("Trigger :")
             for conds in expr.get("conditions", {}).values():
                 for cond in conds:
@@ -315,6 +353,12 @@ def parse_trig_expr(tokens: list) -> dict:
     return {"conds": conds, "combine": combine, "negate_all": negate_all}
 
 
+def _selected_range(sig):
+    if sig.get("slice_msb") is not None and sig.get("slice_lsb") is not None:
+        return sig["slice_msb"], sig["slice_lsb"]
+    return sig["msb"], sig["lsb"]
+
+
 def _check_trigger_signals(proj: dict, parsed: dict) -> list:
     """Validate condition signals against .hqins; returns signal info list per cond."""
     info = _load_signal_info(proj)
@@ -327,7 +371,12 @@ def _check_trigger_signals(proj: dict, parsed: dict) -> list:
             print(f"Error: 信号不在 HqInsight 工程中: {cond['signal']}（先 -insight -add 登记并 -run+下载）")
             print(f"       trigger-capable signals: {avail or '(none)'}")
             sys.exit(1)
-        sig = match[0]
+        capable = [s for s in match if s["sample_type"] in (3, 4)]
+        if len(capable) > 1:
+            print(f"Error: 多个模块中的 {cond['signal']} 均可触发，请仅保留一个同名触发源。")
+            sys.exit(1)
+        sig = (capable or match)[0].copy()
+        sig["msb"], sig["lsb"] = _selected_range(sig)
         if sig["sample_type"] not in (3, 4):
             print(f"Error: 信号 {cond['signal']} 是仅采样（sample-only），不能作为触发。")
             print(f"       补救：-del {cond['signal']} 后以 -type both 重新 -add，再 -run + 下载。")
@@ -701,13 +750,7 @@ def _write_expression_operation(proj: dict, parsed: dict) -> None:
     """Persist [EXPRESSION OPERATION] into .hqins (section the GUI debugger reads)."""
     sections = read_hqins(proj["hqins"])
     sections["EXPRESSION OPERATION"] = [_expr_op_bits(parsed)]
-    parts = []
-    for name, lines in sections.items():
-        parts.append(f"[{name}]")
-        parts.extend(lines)
-        parts.append("")
-    with open(proj["hqins"], "w", encoding="utf-8") as f:
-        f.write("\n".join(parts))
+    _write_hqins(proj, sections)
 
 
 def _write_trigger_cond(proj: dict, parsed: dict, sigs: list) -> None:
@@ -867,6 +910,8 @@ def _trig_wizard(proj: dict) -> None:
         print("Error: 工程中没有可触发信号（触发至少需要 1 个 -type trigger/both 信号）。")
         sys.exit(1)
 
+    for sig in signals:
+        sig["msb"], sig["lsb"] = _selected_range(sig)
     conds = []
     combine = None
     negate_all = False
@@ -1219,7 +1264,7 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
 
 
 def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = None,
-                *, prepare_svf=None) -> None:
+                *, prepare_svf=None) -> dict:
     """Handle 'hqbuddy -insight -capture': arm trigger, wait, read waveform, dump VCD."""
 
 
@@ -1251,7 +1296,7 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
     if not os.path.isfile(cond_path) and not force:
         # -force runs with an all-ignore ddf (= trigger always fires) and is
         # a legal way to grab the current waveform on a fresh session
-        print("Error: 尚未设置触发条件——先执行 -insight -trig（或 -vla -trig，按会话），")
+        print("Error: 尚未设置触发条件——先执行 -insight -trig，")
         print("       或加 -force 立即抓取当前波形。")
         sys.exit(1)
     if not os.path.isfile(proj["ddf"]):
@@ -1356,7 +1401,8 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         now = sorted(f"{s['name']}:{s['msb']}:{s['lsb']}"
                      for s in _collect_signals(info))
         try:
-            built = [l for l in open(sig_stamp_path).read().splitlines() if l]
+            with open(sig_stamp_path) as f:
+                built = sorted(line.strip() for line in f if line.strip())
         except OSError:
             built = []
         if built and now != built:
@@ -1367,6 +1413,12 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
                   "新信号在板上不存在、被删信号读数错位，读数不可信；"
                   "先 -insight -run 并重新下载，且布防上下文随信号集变化，"
                   "下载后必须重新 -trig 再 -capture！")
+        elif built:
+            manifest = buildman.load(proj) or {}
+            probes = manifest.get("inputs", {}).get("probes", [])
+            if probes and "slice_msb" in probes[0] and probes != _probe_fp_list(proj):
+                print("Warning: 当前探针的模块、切片、类型、时钟或顺序与构建清单不符，"
+                      "请重新实现并下载后再抓波。")
 
     if force:
         ddf = _write_force_ddf(proj)
@@ -1494,9 +1546,10 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         print("[FAIL] decode")
         sys.exit(1)
     print(f"[OK] Waveform captured: {vcd}")
-    _verify_vcd(vcd, offset, force, session, overflow=overflow,
-                pointer=pointer if overflow else None)
+    verdict = _verify_vcd(vcd, offset, force, session, overflow=overflow,
+                          pointer=pointer if overflow else None)
     summarize_vcd(vcd)
+    return verdict
 
 
 def summarize_vcd(vcd_path: str) -> None:
@@ -1571,13 +1624,15 @@ def summarize_vcd(vcd_path: str) -> None:
 def _storage_params(proj: dict) -> dict:
     """Collect storage-architecture params from .hqins (manifest inputs)."""
     sections = read_hqins(proj["hqins"])
-    freq_raw = _section_value(sections.get("CLOCK FREQUENCY", []), la="")
+    freq_raw = _clock_mhz(sections)
     return {
         "depth": int(_section_value(sections.get("MEMORY DEPTH INFO", [])) or 1024),
         "windows": int(_section_value(sections.get("TRIGGER MULTI-WINDOW", [])) or 1),
         "offset": int(_section_value(sections.get("TRIGGER POSITION", [])) or 0),
         "level": int(_section_value(sections.get("TRIGGER LEVEL", [])) or 1),
         "freq_mhz": float(freq_raw) if freq_raw else None,
+        "add_register": _section_value(sections.get("ADD REGISTER", [])),
+        "write_full_bram": _section_value(sections.get("WRITE FULL BRAM", [])),
     }
 
 
@@ -1586,20 +1641,15 @@ def _probe_fp_list(proj: dict) -> list:
     info = _load_signal_info(proj)
     sigs = _collect_signals(info) if info else []
     return [{"name": s["name"], "module": s["module"], "msb": s["msb"],
-             "lsb": s["lsb"], "sample_type": s["sample_type"], "clk": s["clk"]}
+             "lsb": s["lsb"], "sample_type": s["sample_type"], "clk": s["clk"],
+             "slice_msb": s["slice_msb"], "slice_lsb": s["slice_lsb"]}
             for s in sigs]
 
 
 def _rewrite_hqins_section_value(proj: dict, section: str, value: str) -> None:
     sections = read_hqins(proj["hqins"])
     sections[section] = [value]
-    parts = []
-    for name, lines in sections.items():
-        parts.append(f"[{name}]")
-        parts.extend(lines)
-        parts.append("")
-    with open(proj["hqins"], "w", encoding="utf-8") as f:
-        f.write("\n".join(parts))
+    _write_hqins(proj, sections)
 
 
 def _extract_sdc_periods(sdc_files: list) -> dict:
@@ -1613,7 +1663,7 @@ def _extract_sdc_periods(sdc_files: list) -> dict:
             continue
         txt = open(f, "r", encoding="utf-8", errors="replace").read()
         for m in re.finditer(
-                r"create_clock\s+([^#\n]*)", txt):
+                r"(?m)^[ \t]*create_clock[ \t]+([^#\n]*)", txt):
             spec = m.group(1)
             name = None
             period = None
@@ -1686,7 +1736,7 @@ def sync_sample_freq(proj: dict, explicit_period: float | None = None) -> str | 
         ddf_txt = open(proj["ddf"], encoding="utf-8", errors="replace").read()
         m = re.search(r"<period>([\d.]+)(ns|ps)</period>", ddf_txt)
         if m:
-            cur_ns = float(m.group(1)) * (1000 if m.group(2) == "ps" else 1)
+            cur_ns = float(m.group(1)) * (0.001 if m.group(2) == "ps" else 1)
             # rewrite on value change OR formatting drift (normalizes e.g.
             # "40.0ns" left by an older version)
             if abs(cur_ns - period) > 1e-6 or m.group(0) != canonical:
@@ -1696,10 +1746,13 @@ def sync_sample_freq(proj: dict, explicit_period: float | None = None) -> str | 
                     f.write(ddf_txt)
                 ddf_changed = True
     sections = read_hqins(proj["hqins"])
-    cur_freq = _section_value(sections.get("CLOCK FREQUENCY", []), la="")
+    cur_freq = _clock_mhz(sections)
     freq_changed = cur_freq is None or abs(float(cur_freq or 0) - freq) > 1e-6
-    if freq_changed:
-        _rewrite_hqins_section_value(proj, "CLOCK FREQUENCY", f"0_LA:{freq}")
+    legacy = any(line.strip().startswith("0_LA:")
+                 for line in sections.get("CLOCK FREQUENCY", []))
+    if freq_changed or legacy:
+        value = str(int(freq)) if freq.is_integer() else str(freq)
+        _rewrite_hqins_section_value(proj, "CLOCK FREQUENCY", value)
 
     if ddf_changed or freq_changed:
         print(f"[OK] 采样时钟周期已对齐: {period} ns ({freq} MHz, 来源 {source}"
@@ -2113,14 +2166,19 @@ def run_refresh(proj: dict) -> None:
     version = launcher.require_hqfpga_version()
 
     sig_info, la_info = _la_info_path(proj)
+    restored = _restore_gui_samples(proj, sig_info, la_info)
     la_list = la_info.get("la_list", [])
     if not la_list or not any(la_list[0].get(k) for k in ("s_list", "t_list", "st_list")):
         print("Error: .hqins 中没有任何信号选择——先 -insight -add（或 GUI 选好信号）再 -refresh。")
         sys.exit(1)
 
+    if not (la_list[0].get("t_list") or la_list[0].get("st_list")):
+        print("Error: 仅采样工程不能生成调试核，请先添加 -type both 或 trigger 信号。")
+        sys.exit(1)
     tcl = os.path.join(proj["hqins_dir"], "hq_impor_t.tcl")
     if not os.path.isfile(tcl):
         _write_import_tcls(proj, _vfiles_from_hqins(proj))
+    _check_import_root(proj, tcl)
     # a copied project carries the ORIGINAL tree's absolute paths inside the
     # import tcl / hq_srcfile.f — this refresh would elaborate the ORIGINAL
     # sources and WRITE its artifacts through to the other tree (R8-D2).
@@ -2170,34 +2228,14 @@ def run_refresh(proj: dict) -> None:
     _rewrite_hqins_sections(proj, sig_new, la_info)
     print("[1/2] Signal database refreshed (probe selections kept).")
 
-    if not os.path.isfile(proj["ddf"]):
-        print("[i] .ddf 缺失——按 .hqins 重建（触发条件已重置，稍后请重新 -trig）。")
+    if restored or not os.path.isfile(proj["ddf"]):
+        print("[i] 已恢复采样信号或 .ddf 缺失——按 .hqins 重建（触发条件已重置，稍后请重新 -trig）。")
         _write_ddf_from_la(proj, la_info)
     print("[2/2] Rebuilding insight_ip.v + hq_import_with_bscan.v ...")
     _rebuild_instrumented(proj, sig_new, la_info)
     netlist = os.path.join(proj["hqins_dir"], "hq_import", "hq_import_with_bscan.v")
     la = la_info["la_list"][0]
     n_probes = len(la["s_list"]) + len(la["t_list"]) + len(la["st_list"])
-    # content fingerprint of the elaborated sources at refresh time —
-    # hier-build reuses this netlist, and an mtime guard alone is defeated
-    # by timestamp rollback (R5-D6)
-    try:
-        import hashlib as _h
-        fp = []
-        for vf in _vfiles_from_hqins(proj):
-            if os.path.isfile(vf):
-                h = _h.sha256()
-                with open(vf, "rb") as _f:
-                    for chunk in iter(lambda: _f.read(1 << 20), b""):
-                        h.update(chunk)
-                fp.append({"path": os.path.normpath(vf).replace(os.sep, "/"),
-                           "sha256": h.hexdigest()})
-        with open(os.path.join(proj["hqins_dir"], "hq_import",
-                               ".refresh_fingerprint.json"), "w",
-                  encoding="utf-8") as f:
-            json.dump({"sources": fp}, f, indent=2)
-    except OSError:
-        pass
     print(f"[OK] Instrumented artifacts rebuilt ({n_probes} probe signal(s) preserved): {netlist}")
     print("Tip: 板上生效需 -insight -run 重新实现并下载（-run 只实现网表，不会重新探针插入）。")
 
@@ -2272,17 +2310,39 @@ HqInsight
 """
 
 
+def _check_import_root(proj, path):
+    # A GUI-generated Tcl script can refer entirely to $WORK_DIR.
+    with open(path, "rb") as f:
+        for line in f:
+            if line.startswith(b"set WORK_DIR "):
+                root = line.split(None, 2)[2].strip().strip(b'{}"')
+                for encoding in ("utf-8", "gbk"):
+                    decoded = root.decode(encoding, errors="replace")
+                    if os.path.normcase(os.path.normpath(decoded)) == os.path.normcase(proj["work_dir"]):
+                        return
+                print(f"Error: 导入脚本的 WORK_DIR 与当前工程不一致，请在副本中重新初始化：{path}")
+                sys.exit(1)
+
+
 def _write_import_tcls(proj: dict, vfiles: list) -> None:
     """Write hq_impor_t.tcl / hq_impor_new_rtl.tcl into hqins_run/ (GUI equivalents)."""
     wdir = proj["work_dir"].replace(os.sep, "/")
-    lines = "\n".join(f"lappend vfiles {{{f}}}" for f in vfiles)
-    base = f"""set WORK_DIR {{{wdir}}}
+    def literal(path):
+        return path if re.fullmatch(r"[\w:./-]+", path) else "{" + path + "}"
+
+    def source(path):
+        if path.startswith(wdir + "/") and re.fullmatch(r"[\w./-]+", path[len(wdir):]):
+            return "$WORK_DIR" + path[len(wdir):]
+        return literal(path)
+
+    lines = "\n".join(f"lappend vfiles {source(f)}" for f in vfiles)
+    base = f"""set WORK_DIR {literal(wdir)}
 set vfiles {{}}
 {lines}
 dv.setup -synlib_only {proj['family']}
 rtl.analyze $vfiles
 """
-    t = base + f"""rtl.srcfiles.list -print -o> $WORK_DIR/hqins_run/hq_srcfile.f
+    t = base.replace("\ndv.setup ", "\n\ndv.setup ") + f"""rtl.srcfiles.list -print -o> $WORK_DIR/hqins_run/hq_srcfile.f
 rtl.elaborate -top {proj['top']} -insight $WORK_DIR/hqins_run/hq_import.hqins
 exit
 """
@@ -2326,8 +2386,11 @@ def _dump_metadata(dump_path: str) -> dict:
     """
     with open(dump_path, "r", encoding="utf-8") as f:
         modules = json.load(f).get("modules", [])
+    definitions = {m["module"]["name"]: m["module"]["first_line"] for m in modules}
+    groups = ("normal_signals", "two_packed_array_signals", "one_packed_one_unpacked_array_signals",
+              "one_unpacked_array_signals", "two_unpacked_array_signals")
     module_signals_name = [{"module_name": m["module"]["name"],
-                            "signal_list": [s["name"] for s in m.get("normal_signals", [])]}
+                            "signal_list": [s["name"] for k in groups for s in m.get(k, [])]}
                            for m in modules]
     sub_module_inst_list = [{"module_name": m["module"]["name"],
                              "submod_list": [i["mod_name"] for i in m["module"].get("inst_mod", [])],
@@ -2343,12 +2406,12 @@ def _dump_metadata(dump_path: str) -> dict:
             "inst_list": [{"disp_mod_name": i["mod_name"], "orig_mod_name": i["mod_name"],
                            "disp_inst_name": i["inst_name"], "orig_inst_name": i["inst_name"],
                            "is_array": "[" in i["inst_name"], "msb": -1, "lsb": -1,
-                           "array_idx": -1, "line_num": i["first_line"]}
+                           "array_idx": -1, "line_num": definitions.get(i["mod_name"], i["first_line"])}
                           for i in inst_mod]})
-    return {"expanded_module_inst": expanded_module_inst,
+    return {"sub_module_inst_list": sub_module_inst_list,
             "module_signals_name": module_signals_name,
-            "module_to_orig_map": [],
-            "sub_module_inst_list": sub_module_inst_list}
+            "expanded_module_inst": expanded_module_inst,
+            "module_to_orig_map": []}
 
 
 def _preflight_check(proj: dict) -> None:
@@ -2417,7 +2480,7 @@ def _preflight_check(proj: dict) -> None:
             print(f"  ⚠ {w}")
 
 
-def run_init(proj: dict, force: bool = False) -> None:
+def run_init(proj: dict, force: bool = False, *, log=None) -> None:
     """Handle 'hqbuddy -insight -init': create hqins_run skeleton and elaborate."""
 
     # -init writes a fresh .hqins skeleton over any existing one — with probe
@@ -2448,7 +2511,7 @@ def run_init(proj: dict, force: bool = False) -> None:
 
     tcl_path = os.path.join(proj["hqins_dir"], "hq_impor_t.tcl")
     proc = subprocess.Popen([hqfpga_exe, "-cmd", tcl_path],
-                            cwd=proj["work_dir"])
+                            cwd=proj["work_dir"], stdout=log, stderr=log)
     wait_process(proc)
     if proc.returncode != 0:
         print(f"Error: elaborate failed (code {proc.returncode}).")
@@ -2463,14 +2526,8 @@ def run_init(proj: dict, force: bool = False) -> None:
     sections = read_hqins(proj["hqins"])
     sig0 = {"version": "0.0.3", "module_sample_list": []}
     sig0.update(_dump_metadata(dump))
-    sections["SIGNAL JSON INFO"] = [json.dumps(sig0, ensure_ascii=False, sort_keys=True)]
-    parts = []
-    for name, lines in sections.items():
-        parts.append(f"[{name}]")
-        parts.extend(lines)
-        parts.append("")
-    with open(proj["hqins"], "w", encoding="utf-8") as f:
-        f.write("\n".join(parts))
+    sections["SIGNAL JSON INFO"] = [json.dumps(sig0, ensure_ascii=False)]
+    _write_hqins(proj, sections)
 
     print(f"[OK] HqInsight project initialized: {proj['hqins']}")
 
@@ -2509,6 +2566,8 @@ def _signal_catalog(proj: dict) -> list:
         hier = ""
         if top_mod and mod_name.split("[")[0] != proj["top"]:
             hier = find_inst_path(mod_name, top_mod, "", {id(top_mod)}) or ""
+        if top_mod and m is not top_mod and not hier:
+            continue  # Uninstantiated parameter templates have no probe endpoint.
         for sig in m.get("normal_signals", []):
             catalog.append({
                 "module": mod_name,
@@ -2529,16 +2588,16 @@ def list_signals(proj: dict, keyword: str | None) -> None:
     sel = {}
     info = _load_signal_info(proj)
     for s in (_collect_signals(info) if info else []):
-        sel.setdefault(s["name"], s)
+        sel[(s["module"], s["name"])] = s
     if keyword:
         kw = keyword.lower()
         catalog = [c for c in catalog if kw in c["name"].lower()]
     print(f"Signals ({len(catalog)}): (* = selected)")
     for c in catalog:
         width = c["msb"] - c["lsb"] + 1
-        mark = " " if c["name"] not in sel else "*"
+        s = sel.get((c["module"], c["name"]))
+        mark = "*" if s else " "
         note = ""
-        s = sel.get(c["name"])
         if s and s.get("slice_msb") is not None \
                 and (s["slice_msb"], s["slice_lsb"]) != (c["msb"], c["lsb"]):
             note = f"  (已选切片 [{s['slice_msb']}:{s['slice_lsb']}])"
@@ -2681,13 +2740,7 @@ def set_sample_params(proj: dict, args: list) -> None:
         print("[OK] Sampling parameters already at requested values; nothing to do.")
         return
     if changes:
-        parts = []
-        for name, lines in sections.items():
-            parts.append(f"[{name}]")
-            parts.extend(lines)
-            parts.append("")
-        with open(proj["hqins"], "w", encoding="utf-8") as f:
-            f.write("\n".join(parts))
+        _write_hqins(proj, sections)
 
     # The flow consumes the DDF, not the .hqins depth (R43: flow crashes without
     # ddf; a .hqins-only depth edit never reaches ddf/netlist). Patch ddf tags too.
@@ -2719,7 +2772,78 @@ def set_sample_params(proj: dict, args: list) -> None:
               "bitstream 并重新下载后生效；否则 capture 读数错位。")
 
 
-def _la_info_path(proj: dict) -> dict:
+def _append_la_probe(la_info, catalog, clk_name, sig, stype):
+    name = sig["name"]
+    # [LA SIGNAL INFO]
+    la_list = la_info.setdefault("la_list", [])
+    la = la_list[0] if la_list else None
+    if la is None:
+        la = {"clk_list": [], "data_in_order": [], "s_list": [], "st_list": [],
+              "t_list": [], "trig_in_order": []}
+        la_list.append(la)
+    clk_sig = next((c for c in catalog if c["name"] == clk_name
+                    and (c["module"] == sig["module"] or c["module"].split("[")[0] == sig["module"].split("[")[0])), None)
+    if clk_sig is None:
+        # 时钟常在顶层而首个信号在子模块：按名在任意模块解析（存在性校验只按名做过）。
+        # clk_list 必须记时钟自己所在模块，否则 ddf refclk 网名错误。clk_module_name
+        # （module_sample_list）保持 GUI 语义记首个信号模块，不受影响。
+        clk_sig = next((c for c in catalog if c["name"] == clk_name), None)
+    if not la["clk_list"] and clk_sig:
+        la["clk_list"].append({
+            "ip_signal_name": _ip_name(clk_name, clk_sig["module"]), "lsb": 0, "msb": 0,
+            "module_name": clk_sig["module"], "raw_signal_name": clk_name,
+            "show_hier_name": clk_name, "show_name": clk_name})
+    entry = {"ip_signal_name": _ip_name(name, sig["module"]), "lsb": sig["lsb"],
+             "msb": sig["msb"], "module_name": sig["module"], "raw_signal_name": name,
+             "show_hier_name": f"{sig['hier']}/{_show_name(name, sig['msb'], sig['lsb'])}",
+             "show_name": _show_name(name, sig["msb"], sig["lsb"])}
+    # GUI names the RTL slice but indexes the packed LA port from zero.
+    if sig["hier"] == sig["module"]:
+        entry["show_hier_name"] = entry["show_name"]
+    entry["msb"], entry["lsb"] = sig["msb"] - sig["lsb"], 0
+    if stype == 2:
+        la["s_list"].append(entry)
+        la["data_in_order"].append(entry["ip_signal_name"])
+    elif stype == 3:
+        la["t_list"].append(entry)
+        la["trig_in_order"].append(entry["ip_signal_name"])
+    else:  # 4: sample+trigger lives only in st_list, but appears in both orders
+        la["st_list"].append(entry)
+        la["data_in_order"].append(entry["ip_signal_name"])
+        la["trig_in_order"].append(entry["ip_signal_name"])
+
+    return la
+
+
+def _restore_gui_samples(proj, sig_info, la_info):
+    """GUI can save sample-only selections before creating any LA records."""
+    groups = sig_info.get("module_sample_list", [])
+    if len(groups) != 1 or len(la_info.get("la_list", [])) > 1:
+        return False
+    la = (la_info.get("la_list") or [{}])[0]
+    known = {(e["module_name"], e["raw_signal_name"])
+             for key in ("s_list", "st_list", "t_list") for e in la.get(key, [])}
+    pending = [(mod["module_name"], sig)
+               for mod in groups[0].get("modules_sample_data", [])
+               for sig in mod.get("normal_signals", [])
+               if sig["sample_type"] == 2 and sig["signal_name"] in mod.get("sample_list", [])
+               and sig["signal_name"] not in mod.get("disable_list", [])
+               and (mod["module_name"], sig["signal_name"]) not in known]
+    if not pending:
+        return False
+    catalog = _signal_catalog(proj)
+    for module, sig in pending:
+        name = sig["signal_name"]
+        matches = [c for c in catalog if c["module"] == module and c["name"] == name]
+        if len(matches) != 1:
+            print(f"Error: 无法从信号库唯一恢复 GUI 采样信号 {module}/{name}，请检查工程。")
+            sys.exit(1)
+        probe = dict(matches[0], msb=sig["slice_msb"], lsb=sig["slice_lsb"])
+        _append_la_probe(la_info, catalog, groups[0]["clk_signal_name"], probe, 2)
+    return True
+
+
+def _la_info_path(proj: dict) -> tuple[dict, dict]:
     """Return parsed [SIGNAL JSON INFO] and [LA SIGNAL INFO] (empty defaults)."""
     sections = read_hqins(proj["hqins"])
     sig_raw = "\n".join(sections.get("SIGNAL JSON INFO", [])).strip()
@@ -2733,14 +2857,11 @@ def _rewrite_hqins_sections(proj: dict, sig_info: dict, la_info: dict) -> None:
     """Rewrite .hqins, replacing/adding [SIGNAL JSON INFO] and [LA SIGNAL INFO]."""
     sections = read_hqins(proj["hqins"])
     sections["SIGNAL JSON INFO"] = [json.dumps(sig_info, ensure_ascii=False)]
-    sections["LA SIGNAL INFO"] = [json.dumps(la_info, ensure_ascii=False)]
-    parts = []
-    for name, lines in sections.items():
-        parts.append(f"[{name}]")
-        parts.extend(lines)
-        parts.append("")
-    with open(proj["hqins"], "w", encoding="utf-8") as f:
-        f.write("\n".join(parts))
+    for la in la_info.get("la_list", []):
+        for port, key in (("data", "s_list"), ("trig", "t_list")):
+            la[port + "_in_order"] = [e["ip_signal_name"] for e in la["st_list"] + la[key]]
+    sections["LA SIGNAL INFO"] = [json.dumps(la_info, ensure_ascii=False, separators=(",", ":"), sort_keys=True)]
+    _write_hqins(proj, sections)
 
 
 def _current_context_module(proj: dict) -> str | None:
@@ -2753,7 +2874,8 @@ def _current_context_module(proj: dict) -> str | None:
     return datas[-1]["module_name"] if datas else entries[-1].get("clk_module_name")
 
 
-def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str | None = None) -> None:
+def add_signal(proj: dict, name: str, clk: str | None, stype: int | None,
+               module: str | None = None, *, edit=False) -> None:
     """Handle 'hqbuddy -insight -add <signal>[:msb:lsb] [-clk <clk>] [-type ...] [-module <mod>]'."""
     catalog = _signal_catalog(proj)
     # 精确名优先：网表里存在字面名为 "cnt[7]" 的单比特网——能精确命中就不当切片解析
@@ -2772,10 +2894,17 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str |
             else:
                 slice_rng = (int(m.group(2)), int(m.group(3)))
             if slice_rng[0] < slice_rng[1]:
-                print(f"Error: slice msb must be >= lsb: {base}[{slice_rng[0]}:{slice_rng[1]}]")
+                print(f"Error: 切片高位必须大于或等于低位： {base}[{slice_rng[0]}:{slice_rng[1]}]")
                 sys.exit(1)
             name = base
         matches = [c for c in catalog if c["name"] == name]
+    if edit:
+        selected = _selected_probe(_load_signal_info(proj) or {}, name, module)
+        module = selected["module"]
+        if stype is None:
+            stype = selected["sample_type"]
+        if not slice_rng:
+            slice_rng = _selected_range(selected)
     if module:
         matches = [c for c in matches if c["module"] == module or c["module"].split("[")[0] == module]
     elif len(matches) > 1:
@@ -2803,7 +2932,7 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str |
     if slice_rng:
         hi, lo = slice_rng
         if hi > sig["msb"] or lo < sig["lsb"]:
-            print(f"Error: slice {name}[{hi}:{lo}] out of range ({name}[{sig['msb']}:{sig['lsb']}])")
+            print(f"Error: 切片 {name}[{hi}:{lo}] 超出范围 ({name}[{sig['msb']}:{sig['lsb']}])")
             sys.exit(1)
         sig = {**sig, "msb": hi, "lsb": lo}
 
@@ -2827,6 +2956,7 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str |
         sys.exit(1)
 
     sig_info, la_info = _la_info_path(proj)
+    _restore_gui_samples(proj, sig_info, la_info)
     msl = sig_info.setdefault("module_sample_list", [])
     if msl:
         # 硬件限制：一个 LA 只支持一个采样时钟（GUI 同样强制）。
@@ -2856,6 +2986,8 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str |
                     "signal_to_root": {}, "root_to_signals": {}, "struct_tree_data": []}
         clk_entry["modules_sample_data"].append(mod_data)
 
+    if edit:
+        _remove_probe(sig_info, la_info, name, module)
     if any(s["signal_name"] == name for s in mod_data["normal_signals"]):
         print(f"Error: 信号已登记过: {name}（重复 -add 无需执行）")
         sys.exit(1)
@@ -2868,40 +3000,11 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str |
         "raw_msb": raw_hi, "raw_lsb": raw_lo,
         "slice_msb": sig["msb"], "slice_lsb": sig["lsb"]})
 
-    # [LA SIGNAL INFO]
-    la_list = la_info.setdefault("la_list", [])
-    la = la_list[0] if la_list else None
-    if la is None:
-        la = {"clk_list": [], "data_in_order": [], "s_list": [], "st_list": [],
-              "t_list": [], "trig_in_order": []}
-        la_list.append(la)
-    clk_sig = next((c for c in catalog if c["name"] == clk_name
-                    and (c["module"] == sig["module"] or c["module"].split("[")[0] == sig["module"].split("[")[0])), None)
-    if clk_sig is None:
-        # 时钟常在顶层而首个信号在子模块：按名在任意模块解析（存在性校验只按名做过）。
-        # clk_list 必须记时钟自己所在模块，否则 ddf refclk 网名错误。clk_module_name
-        # （module_sample_list）保持 GUI 语义记首个信号模块，不受影响。
-        clk_sig = next((c for c in catalog if c["name"] == clk_name), None)
-    if not la["clk_list"] and clk_sig:
-        la["clk_list"].append({
-            "ip_signal_name": _ip_name(clk_name, clk_sig["module"]), "lsb": 0, "msb": 0,
-            "module_name": clk_sig["module"], "raw_signal_name": clk_name,
-            "show_hier_name": clk_name, "show_name": clk_name})
-    entry = {"ip_signal_name": _ip_name(name, sig["module"]), "lsb": sig["lsb"],
-             "msb": sig["msb"], "module_name": sig["module"], "raw_signal_name": name,
-             "show_hier_name": f"{sig['hier']}/{_show_name(name, sig['msb'], sig['lsb'])}",
-             "show_name": _show_name(name, sig["msb"], sig["lsb"])}
-    if stype == 2:
-        la["s_list"].append(entry)
-        la["data_in_order"].append(entry["ip_signal_name"])
-    elif stype == 3:
-        la["t_list"].append(entry)
-        la["trig_in_order"].append(entry["ip_signal_name"])
-    else:  # 4: sample+trigger lives only in st_list, but appears in both orders
-        la["st_list"].append(entry)
-        la["data_in_order"].append(entry["ip_signal_name"])
-        la["trig_in_order"].append(entry["ip_signal_name"])
+    la = _append_la_probe(la_info, catalog, clk_name, sig, stype)
 
+    if edit and selected["sample_type"] in (3, 4) and not (la["t_list"] or la["st_list"]):
+        print("Error: 请先添加其他触发源，再将最后一个触发信号改为仅采样。")
+        sys.exit(1)
     _rewrite_hqins_sections(proj, sig_info, la_info)
     shown = f"{name}[{sig['msb']}:{sig['lsb']}]" if (sig['msb'] != sig['lsb']
                                                      or slice_rng) else name
@@ -2916,11 +3019,11 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int, module: str |
         print("       （INSIGHT::Trigger::getTotalCtrlLength 0xC0000005，确定性复现）。")
         print("       本次登记已保存但插桩产物未重建：先追加一个 -type both/trigger 的")
         print("       信号（任意 1 位信号即可），触发集非空后 -insight -run 才可用。")
-        print(f"[OK] Signal added: {shown} (type={stype_name}, clk={clk_name})——延迟重建")
+        print(f"[OK] 已{'修改' if edit else '添加'}信号 {shown} (type={stype_name}, clk={clk_name})——延迟重建")
         print("Tip: run -insight -run to rebuild the instrumented bitstream.")
         return
     _regenerate_ddf(proj, sig_info, la_info)
-    print(f"[OK] Signal added: {shown} (type={stype_name}, clk={clk_name})")
+    print(f"[OK] 已{'修改' if edit else '添加'}信号 {shown} (type={stype_name}, clk={clk_name})")
     print("Tip: run -insight -run to rebuild the instrumented bitstream.")
 
 
@@ -2928,26 +3031,39 @@ class BreakLoop(Exception):
     pass
 
 
-def del_signal(proj: dict, name: str) -> None:
-    """Handle 'hqbuddy -insight -del <signal>'."""
-    sig_info, la_info = _la_info_path(proj)
-    removed = False
-    for clk_entry in sig_info.get("module_sample_list", []):
-        for mod_data in clk_entry.get("modules_sample_data", []):
-            for key in ("sample_list", "trigger_list", "sample_and_trigger_list"):
-                if name in mod_data[key]:
-                    mod_data[key].remove(name)
-                    removed = True
-            mod_data["normal_signals"] = [s for s in mod_data["normal_signals"]
-                                          if s["signal_name"] != name]
+def _selected_probe(info, name, module):
+    matches = [s for s in _collect_signals(info) if s["name"] == name
+               and (not module or s["module"] == module or s["module"].split("[")[0] == module)]
+    if len(matches) != 1:
+        reason = "未选中该信号" if not matches else "多个模块已选中同名信号，请用 -module 指定模块"
+        print(f"Error: {name} {reason}。")
+        sys.exit(1)
+    return matches[0]
+
+
+def _remove_probe(sig_info, la_info, name, module):
+    for group in sig_info["module_sample_list"]:
+        for mod in group["modules_sample_data"]:
+            if mod["module_name"] != module:
+                continue
+            for key in ("sample_list", "trigger_list", "sample_and_trigger_list", "disable_list"):
+                if name in mod.get(key, []):
+                    mod[key].remove(name)
+            mod["normal_signals"] = [s for s in mod["normal_signals"] if s["signal_name"] != name]
     for la in la_info.get("la_list", []):
         for key in ("s_list", "t_list", "st_list"):
-            la[key] = [e for e in la[key] if e["raw_signal_name"] != name]
-        la["data_in_order"] = [n for n in la["data_in_order"] if not n.startswith(name + "__INS")]
-        la["trig_in_order"] = [n for n in la["trig_in_order"] if not n.startswith(name + "__INS")]
-    if not removed:
-        print(f"Error: 信号不在 HqInsight 工程中: {name}")
-        sys.exit(1)
+            la[key] = [e for e in la[key] if (e["module_name"], e["raw_signal_name"]) != (module, name)]
+
+
+def del_signal(proj: dict, name: str, module: str | None = None) -> None:
+    sig_info, la_info = _la_info_path(proj)
+    selected = _selected_probe(sig_info, name, module)
+    _restore_gui_samples(proj, sig_info, la_info)
+    _remove_probe(sig_info, la_info, name, selected["module"])
+    for group in sig_info["module_sample_list"]:
+        group["modules_sample_data"] = [
+            m for m in group["modules_sample_data"]
+            if any(v for k, v in m.items() if k.endswith("_signals") or k.endswith("_list"))]
     # 空 probe 集会让 insight.debugip.create 段错误（R47：删除最后一个触发信号
     # 后的 ddf 触发集为空；红线同源）。拒绝并给出指引。
     remaining_trig = sum(len(l.get("t_list", [])) + len(l.get("st_list", []))
@@ -2976,7 +3092,7 @@ def del_signal(proj: dict, name: str) -> None:
             pass
         except (OSError, json.JSONDecodeError):
             pass
-    print(f"[OK] Signal removed: {name}")
+    print(f"[OK] 已删除信号 {name}")
     print("Tip: run -insight -run to rebuild the instrumented bitstream.")
 
 
@@ -2990,16 +3106,16 @@ def _write_ddf_from_la(proj: dict, la_info: dict) -> None:
     sections = read_hqins(proj["hqins"])
     depth = _section_value(sections.get("MEMORY DEPTH INFO", [])) or "1024"
     offset = _section_value(sections.get("TRIGGER POSITION", [])) or "128"
-    freq = float(_section_value(sections.get("CLOCK FREQUENCY", []), la="") or 100)
+    freq = float(_clock_mhz(sections) or 100)
     if freq <= 0:
         # .hqins [CLOCK FREQUENCY] can be hand-edited to 0 in the GUI; keep the
         # 100 MHz default instead of ZeroDivisionError at int(1000/freq)
         print("Warning: .hqins CLOCK FREQUENCY 非法（<=0），按 100 MHz 处理。")
         freq = 100.0
-    period = f"{int(1000 / freq)}ns"
+    period = f"{1000 / freq:.9f}".rstrip("0").rstrip(".") + "ns"
     level = _section_value(sections.get("TRIGGER LEVEL", [])) or "1"
-    win = "1"
-    if os.path.isfile(proj["ddf"]):
+    win = _section_value(sections.get("TRIGGER MULTI-WINDOW", [])) or "1"
+    if "TRIGGER MULTI-WINDOW" not in sections and os.path.isfile(proj["ddf"]):
         m_win = re.search(r"<window_num>(\d+)</window_num>",
                           open(proj["ddf"], encoding="utf-8", errors="replace").read())
         if m_win:
@@ -3064,6 +3180,7 @@ def _rebuild_instrumented(proj: dict, sig_info: dict, la_info: dict) -> None:
     new_rtl_tcl = os.path.join(proj["hqins_dir"], "hq_impor_new_rtl.tcl")
     if not os.path.isfile(new_rtl_tcl):
         _write_import_tcls(proj, _vfiles_from_hqins(proj))
+    _check_import_root(proj, new_rtl_tcl)
     _run_hqfpga_cmds(version["hqfpga_path"], [
         f"insight.load {{{_tcl_path(proj['ddf'])}}}",
         f"insight.debugip.create 1 False -f {{{_tcl_path(insight_ip)}}}",
@@ -3083,55 +3200,38 @@ def _rebuild_instrumented(proj: dict, sig_info: dict, la_info: dict) -> None:
     open(os.path.join(proj["hqins_dir"], ".hq_ins.chk_ok"), "w").close()
     la = la_info["la_list"][0]
 
-    # probe-order calibration (R10-D1, board-caused): the generated netlist's
-    # data_in_0 concatenation order does NOT follow la_info after a
-    # del->re-add (the vendor keeps its own first-registration order), while
-    # data_in_order/trig_in_order DO — the metadata would then describe a
-    # different physical bit order than the hardware, swapping VCD labels
-    # and killing armed triggers.  Read the ACTUAL order from the netlist
-    # and reconcile every metadata surface + the ddf storage section.
+    # Trigger nets repeat once per comparator and are independent of data.
     netlist = os.path.join(import_dir, "hq_import_with_bscan.v")
-    m = re.search(r"\.data_in_0\s*\(\s*\{([^}]*)\}", open(
-        netlist, "r", encoding="utf-8", errors="replace").read())
-    if m:
-        actual = [n.strip().lstrip("\\").strip() for n in m.group(1).split(",")]
-        actual = [n for n in actual if n]
-        pos = {n: k for k, n in enumerate(actual)}
-        sample_nets = {e["ip_signal_name"] for e in la["s_list"] + la["st_list"]}
-        trig_nets = {e["ip_signal_name"] for e in la["t_list"] + la["st_list"]}
-        declared = [e["ip_signal_name"] for e in
-                    la["s_list"] + la["st_list"] + la["t_list"]]
-        dio_ok = ([n for n in la["data_in_order"] if n in sample_nets]
-                  == [n for n in actual if n in sample_nets])
-        tio_ok = ([n for n in la["trig_in_order"] if n in trig_nets]
-                  == [n for n in actual if n in trig_nets])
-        if actual != declared or not dio_ok or not tio_ok:
-            def _by_pos(e):
-                return pos.get(e["ip_signal_name"], 0)
-            for key in ("s_list", "st_list", "t_list"):
-                la[key].sort(key=_by_pos)
-            la["data_in_order"] = [n for n in actual if n in sample_nets]
-            la["trig_in_order"] = [n for n in actual if n in trig_nets]
-            for entry in la["s_list"] + la["st_list"] + la["t_list"]:
-                entry["net_pos"] = pos.get(entry["ip_signal_name"], 0)
-            la_info["la_list"][0] = la
-            print("[i] 探针顺序已按网表实际位序校准（del→re-add 后厂商拼接序"
-                  "与登记顺序不一致）：" + " → ".join(
-                      n.split("__INS_")[0] for n in actual))
-            # the ddf <storage> order drives the VCD bit order — regenerate it
-            _rewrite_hqins_sections(proj, sig_info, la_info)
-            _write_ddf_from_la(proj, la_info)
-            print("Warning: ddf 已随顺序校准重建——已布防的触发条件被重置，"
-                  "重新 -insight -trig 后再 -capture。")
+    with open(netlist, encoding="utf-8", errors="replace") as f:
+        rtl = f.read()
+    changed = False
+    for port, key in (("data", "s_list"), ("trig", "t_list")):
+        match = re.search(rf"\.{port}_in_0\s*\(\s*\{{([^}}]*)\}}", rtl)
+        if not match:
+            continue
+        nets = [n.strip().lstrip("\\").strip() for n in match[1].split(",")]
+        pos = {n: i for i, n in enumerate(dict.fromkeys(nets))}
+        entries = la[key] + la["st_list"]
+        if set(pos) != {e["ip_signal_name"] for e in entries}:
+            continue  # expanded instances have separate generated names
+        for group in (key, "st_list"):
+            la[group].sort(key=lambda e: pos[e["ip_signal_name"]])
+        changed |= entries != la[key] + la["st_list"]
+    if changed:
+        _write_ddf_from_la(proj, la_info)
+        print("Warning: 已按网表校准探针顺序，请重新执行 -insight -trig。")
 
-    # signal.inf: "<name>:<module>::<hier>" lines in s/t/st order.
-    # Written AFTER -new_rtl, because elaborate rewrites it with an empty hier.
-    def hier_of(e):
-        return e["show_hier_name"].rsplit("/", 1)[0]
-    inf_lines = [f"{e['raw_signal_name']}:{e['module_name']}::{hier_of(e)}"
-                 for e in la["s_list"] + la["t_list"] + la["st_list"]]
     with open(os.path.join(import_dir, "signal.inf"), "w", encoding="utf-8") as f:
-        f.write("\n".join(inf_lines) + "\n")
+        modules = [m["module_name"] for group in sig_info["module_sample_list"]
+                   for m in group["modules_sample_data"]]
+        entries = la["s_list"] + la["t_list"] + la["st_list"]
+        for e in sorted(entries, key=lambda item: modules.index(item["module_name"])):
+            name, module = e["raw_signal_name"], e["module_name"]
+            if module == proj["top"]:
+                print(name, file=f)
+            else:
+                path = e["show_hier_name"].rsplit("/", 1)[0]
+                print(f"{name}:{module}::{path}", file=f)
     # elaborate -new_rtl rewrites the JSON sections (losing show_hier_name); restore
     _rewrite_hqins_sections(proj, sig_info, la_info)
 
@@ -3218,6 +3318,34 @@ def run_selftest(proj: dict, signal: str, eq_value: int) -> None:
         sys.exit(1)
 
 
+def _trigger_reset(proj, expr):
+    """GUI Save can retain expressions while clearing every DDF comparator."""
+    if not os.path.isfile(proj["ddf"]):
+        return False
+    levels = [level for cond in expr.get("conditions", {}).get("0", [])
+              for level in cond.get("trigger_levels", [])]
+    if not any(level.get("edge_type") != "X" for level in levels):
+        return False
+    conditions = ET.parse(proj["ddf"]).findall("./la_core/trigger/condition")
+    return not any(c.findtext("ignore", "").strip().lower() == "no" for c in conditions)
+
+
+def _prepare_native_capture(proj, force):
+    if not os.path.isfile(proj["ddf"]):
+        return
+    expr = os.path.join(proj["hqins_dir"], "hq_import", "trigger_expr.json")
+    if not force and os.path.isfile(expr):
+        with open(expr, encoding="utf-8") as f:
+            if _trigger_reset(proj, json.load(f)):
+                print("Error: DDF 比较器已重置，请重新执行 -insight -trig，或用 -force 无条件抓波。")
+                sys.exit(1)
+    # Native Save can reset DDF to 10 ns while preserving the project MHz.
+    freq = float(_clock_mhz(read_hqins(proj["hqins"])) or 0)
+    period = ET.parse(proj["ddf"]).findtext("./la_core/refclk/period", "")
+    if freq > 0 and period in ("10ns", "10.0ns") and freq != 100:
+        sync_sample_freq(proj, explicit_period=round(1000 / freq, 6))
+
+
 def run_insight(args: list) -> None:
     """Entry point for 'hqbuddy -insight'."""
     hqprj_arg = None
@@ -3257,14 +3385,15 @@ def run_insight(args: list) -> None:
         list_signals(proj, rest[1] if len(rest) > 1 else None)
         return
 
-    if rest[0] == "-add":
+    if rest[0] in ("-add", "-edit"):
+        edit = rest[0] == "-edit"
         if len(rest) < 2:
-            print("Error: -add requires a signal name: -insight -add <signal> [-clk <clk>] [-type sample|trigger|both]")
+            print(f"Error: {rest[0]} 需要指定信号名。")
             sys.exit(1)
         name = rest[1]
         clk = None
         module = None
-        stype = 2
+        stype = None if edit else 2
         i = 2
         while i < len(rest):
             if rest[i] == "-clk" and i + 1 < len(rest):
@@ -3275,22 +3404,25 @@ def run_insight(args: list) -> None:
                 i += 1
             elif rest[i] == "-type" and i + 1 < len(rest):
                 if rest[i + 1] not in STYPE_TOKENS:
-                    print(f"Error: invalid type: {rest[i + 1]} (sample/trigger/both)")
+                    print(f"Error: 无效的信号类型 {rest[i + 1]} (sample/trigger/both)")
                     sys.exit(1)
                 stype = STYPE_TOKENS[rest[i + 1]]
                 i += 1
             else:
-                print(f"Error: unknown -add option: {rest[i]}")
+                print(f"Error: {rest[0]} 不支持选项 {rest[i]}")
                 sys.exit(1)
             i += 1
-        add_signal(proj, name, clk, stype, module)
+        if edit and (clk or (stype is None and not name.endswith("]") and ":" not in name)):
+            print("Usage: -insight -edit <信号或切片> [-module 模块] [-type sample|trigger|both]")
+            sys.exit(1)
+        add_signal(proj, name, clk, stype, module, edit=edit)
         return
 
     if rest[0] == "-del":
-        if len(rest) < 2:
-            print("Error: -del requires a signal name: -insight -del <signal>")
+        if not (len(rest) == 2 or (len(rest) == 4 and rest[2] == "-module")):
+            print("Usage: -insight -del <信号> [-module 模块]")
             sys.exit(1)
-        del_signal(proj, rest[1])
+        del_signal(proj, rest[1], rest[3] if len(rest) == 4 else None)
         return
 
     if rest[0] == "-trig":
@@ -3325,6 +3457,7 @@ def run_insight(args: list) -> None:
                 print(f"Error: unknown -capture option: {rest[i]}")
                 sys.exit(1)
             i += 1
+        _prepare_native_capture(proj, force)
         run_capture(proj, timeout, force, out_prefix)
         return
 
@@ -3361,8 +3494,8 @@ def run_insight(args: list) -> None:
         except ValueError:
             print(f"Error: -sample-period expects a number (ns), got: {rest[1]}")
             sys.exit(1)
-        if period <= 0:
-            print("Error: -sample-period must be > 0")
+        if not math.isfinite(period) or period <= 0:
+            print("Error: 采样周期必须为有限正数")
             sys.exit(1)
         sync_sample_freq(proj, explicit_period=period)
         return

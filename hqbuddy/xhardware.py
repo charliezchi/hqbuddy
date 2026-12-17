@@ -1,0 +1,186 @@
+"""Hardware transport for an accepted insight_x build. Caller owns the JTAG lock."""
+from pathlib import Path
+import re
+
+from . import insight, jtag, launcher
+from .native import digest, require
+
+
+def bitstream(folder, m):
+    return folder / "hq_run" / Path(m["outputs"]["bin"]).name
+
+
+def verify(folder, m):
+    out = m["outputs"]
+    require(digest(bitstream(folder, m)) == out["bin_sha256"], "位流校验失败，请重新 build --rebuild。")
+    require(digest(folder / "hbix_debug.hqip") == out["vla"]["contract_sha256"],
+            "联合 IP 配置校验失败，请重新 build --rebuild。")
+
+
+def _parse_module_contract(v_path: str, module: str) -> dict:
+    """Parse the wizard-generated module: declared port widths and the
+    HQ_VLA0/HQ_VIO synthesis attributes (the RTL-side copy of the contract).
+    The .v header is non-ANSI (names in the header, declarations after)."""
+    try:
+        txt = Path(v_path).read_text(encoding="utf8", errors="replace")
+    except OSError:
+        return {}
+    m = re.search(rf"\bmodule\s+{re.escape(module)}\s*\(", txt)
+    if not m:
+        return {}
+    body = txt[m.start():]
+    m_end = re.search(r"\bendmodule\b", body)
+    if m_end:
+        body = body[:m_end.end()]
+    ports = {}
+    for pm in re.finditer(r"\b(input|output|inout)\s+(?:\[(\d+):(\d+)\]\s*)?(\w+)\s*;",
+                          body):
+        d, hi, lo, name = pm.group(1), pm.group(2), pm.group(3), pm.group(4)
+        width = (int(hi) - int(lo) + 1) if hi is not None else 1
+        ports[name] = (d, width)
+    attrs = {}
+    ma = re.search(r'HQ_VLA0="([^"]*)"', body)
+    if ma:
+        attrs["vla"] = ma.group(1)
+    mv = re.search(r'HQ_VIO="([^"]*)"', body)
+    if mv:
+        attrs["vio"] = mv.group(1)
+    return {"ports": ports, "attrs": attrs}
+
+
+def validate_rtl(path, expected, spec):
+    mod = _parse_module_contract(path, "hbix_debug")
+    require(mod.get("ports") == expected, "生成的 IP 端口方向或位宽与计划不符。")
+    la = {f"dep={spec['depth']}", f"pos={spec['position']}", "win_num=1", "trigger_level=1",
+          "add_reg=True", "ram_full=True"}
+    la.update(f"{p['port']}={p['width']}=0" for p in spec["probes"])
+    width = spec["outputs"]
+    io = {f"pi0={spec['inputs']}", f"po0={width}:{width}'h0"}
+    require(la == set(mod["attrs"].get("vla", "").split())
+            and io == set(mod["attrs"].get("vio", "").split()), "生成的联合 IP 属性与计划不符。")
+
+
+def _pad_la_command_frames(path: str, output_width: int, *, command_ir=0x32, drive=0) -> None:
+    """Carry the VIO shift register through single-window LA commands."""
+    with open(path, encoding="ascii") as f:
+        text = f.read()
+    commands = re.compile(r"(?im)^[ \t]*(SIR|SDR)\s+(\d+)\s+([^;]+);")
+    ir = None
+    count = 0
+
+    def pad(match):
+        nonlocal ir, count
+        kind, bits, body = match.groups()
+        if kind.upper() == "SIR":
+            tdi = re.search(r"\bTDI\s*\(([0-9a-f]+)\)", body, re.I)
+            ir = int(tdi[1], 16) if tdi else None
+            return match[0]
+        if ir != command_ir:
+            return match[0]
+        if int(bits) != 10 or not re.fullmatch(
+                r"TDI\s*\([0-9a-f]+\)(?:\s+TDO\s*\([0-9a-f]+\)\s+MASK\s*\([0-9a-f]+\))?\s*",
+                body, re.I):
+            raise ValueError(f"不支持的联合 LA 命令帧: {match[0]}")
+        size = 10 + output_width
+        digits = (size + 3) // 4
+
+        def shifted(word):
+            value = int(word[1], 16)
+            if value >= 1 << 10:
+                raise ValueError(f"联合 LA 命令超出 10 位: {match[0]}")
+            low = 0
+            if word.start() == body.index("("):
+                low = int(format(drive, f"0{output_width}b")[::-1], 2)
+            return f"({(value << output_width) | low:0{digits}X})"
+
+        body = re.sub(r"\(([0-9a-f]+)\)", shifted, body, flags=re.I)
+        count += 1
+        return f"SDR {size} {body};"
+
+    if not 0 <= drive < (1 << output_width):
+        raise ValueError("驱动值超过 VIO 位宽。")
+    updated = commands.sub(pad, text)
+    if not count:
+        raise ValueError(f"未发现可补齐的联合 LA 命令帧: {path}")
+    with open(path, "w", encoding="ascii") as f:
+        f.write(updated)
+
+
+def context(prj):
+    proj = insight.resolve_insight_project(prj, require_hqins=False)
+    root = Path(prj).parent / "session"
+    return dict(proj, hqins_dir=str(root), hqins=str(root / "hq_import.hqins"),
+                ddf=str(root / "hq_import/_relocate_vla.ddf"))
+
+
+def transfer(ctx, op, generate_only=False):
+    version = launcher.require_hqfpga_version()
+    name = op.split()[0]
+    log = jtag.session_dir(ctx, name)
+    path = str(Path(log) / (name + ".svf"))
+    cmds = [f"insight.svf_generator.start -svf_file_path {{{insight._tcl_path(path)}}} -device_die {ctx['die']}",
+            "insight.svf_generator." + op, "insight.svf_generator.write"]
+    insight._run_hqfpga_cmds(version["hqfpga_path"], cmds, cwd=log)
+    if generate_only:
+        return Path(path).read_bytes()
+    return insight._play_svf(version["cable_path"], path, session=log)
+
+
+def read(prj, m):
+    width = m["spec"]["inputs"]
+    tdo = transfer(context(prj), f"vio_read -bit_length {width}")
+    vals = [v for v in tdo if v and re.fullmatch("[0-9a-fA-F]+", v)]
+    require(vals, "未取得 VIO 读回数据，请检查下载和 JTAG。")
+    raw = int(vals[-1], 16)
+    require(raw < 1 << width, "VIO 读回值超出预期位宽。")
+    return int(f"{raw:0{width}b}"[::-1], 2)
+
+
+def write_op(width, value):
+    require(0 <= value < 1 << width, "驱动值超出 VIO 位宽。")
+    return (f"vio_write -value {width}'b{value:0{width}b} "
+            "-radix_type Binary -is_vla_mode True -is_multi_window False")
+
+
+def write(prj, m, value):
+    transfer(context(prj), write_op(m["spec"]["outputs"], value))
+
+
+def session(prj, m):
+    ctx = context(prj)
+    spec = m["spec"]
+    root = Path(ctx["hqins_dir"])
+    work = root / "hq_import"
+    work.mkdir(parents=True, exist_ok=True)
+    init = root / "vio_init.svf"
+    if not init.exists():
+        init.write_bytes(transfer(ctx, write_op(spec["outputs"], 0), generate_only=True))
+    if Path(ctx["hqins"]).exists() and Path(ctx["ddf"]).exists():
+        return ctx
+    top = ctx["top"]
+
+    def entry(name, hi):
+        suffix = "" if name == "ref_clk" else f"[{hi}:0]"
+        return dict(ip_signal_name=f"{name}__INS_{top}__INS0", lsb=0, msb=hi, module_name=top,
+                    raw_signal_name=name, show_hier_name=f"{top}/{name}{suffix}", show_name=name)
+
+    probes = [entry(p["port"], p["width"] - 1) for p in spec["probes"]]
+    order = [p["ip_signal_name"] for p in probes]
+    la = dict(la_list=[dict(clk_list=[entry("ref_clk", 0)], s_list=[], t_list=[], st_list=probes,
+                            data_in_order=order, trig_in_order=order)])
+    data = dict(module_name=top, sample_list=[], trigger_list=[],
+                sample_and_trigger_list=[p["show_name"] for p in probes],
+                normal_signals=[dict(signal_name=p["show_name"], sample_type=4, raw_lsb=0,
+                                     raw_msb=p["msb"], slice_lsb=0, slice_msb=p["msb"]) for p in probes])
+    sig = dict(version="0.0.3", module_sample_list=[
+        dict(clk_module_name=top, clk_signal_name="ref_clk", modules_sample_data=[data])])
+    for stale in work.glob("trigger_*.json"):
+        stale.unlink()
+    Path(ctx["hqins"]).write_text(insight._initial_hqins(ctx, []), encoding="utf8")
+    insight._rewrite_hqins_sections(ctx, sig, la)
+    for section, value in (("MEMORY DEPTH INFO", spec["depth"]), ("TRIGGER POSITION", spec["position"]),
+                           ("TRIGGER LEVEL", 1)):
+        insight._rewrite_hqins_section_value(ctx, section, f"0_LA:{value}")
+    insight.sync_sample_freq(ctx, explicit_period=spec["period_ns"])
+    insight._write_ddf_from_la(ctx, la)
+    return ctx

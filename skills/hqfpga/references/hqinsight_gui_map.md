@@ -131,56 +131,11 @@ trigger_expr.cfg/trigger_cond.cfg 转成 JSON 并删除 .cfg；la_num>1 时自�
 （TDO 长度 = 4×窗口数×LA 数）；`la_opt_list` 掩码决定哪些 LA 参与连续触发不支持
 （RE 旧结论）。TCL 族：`insight.sealion.mla.condition_te/offset/reset/status`+`mlas.status`。
 
-**VLA IP 生成链（R34 实测）**：VLA IP 属 ipdepot 的 `vla` 条目
-（`build/ipcreator/sup_files/ipdepot/vla/`），由**独立生成器**
-`_ipgen_/hq_vla_ins.exe` 产出（`_ipgen_.desc` 注册 `[IPGEN] INDEPENDENT=YES`）。
-hqui 欢迎页/流程栏有【VLA调试】【VIO调试】按钮；`insight.check has_vla/has_vio`
-TCL 是灰置判据（编译后网表含 VLA 才置 1）。生成器向导需 GUI 收集参数
-（VIO 勾选、输入/输出端口数与位宽——tip 009），无参运行挂起待输入，
-`ipcreator.exe -gen <VLA.xml>` 亦静默无产物 → **CLI 生成 VLA IP 尚不可行**，
-下一步需 GUI 向导跑一次并抓取其命令行/产物（Procmon 或 wmic）拿到
-hq_vla_ins.exe 的真实调用格式。
-
-**VLA 生成器命令行契约（R34b 实测捕获）**：IP Creator 里双击 VLA → 创建对话框
-（模块名 VLA / 文件名 xsIP_VLA.v / 输出 ipcore_dir/VLA）→ 确定 后调起：
-
-```
-hq_vla_ins.exe -device <part> -lang chs -output_module VLA -output_fname xsIP_VLA.v   -output_dir <ipcore_dir/VLA> -hq_exe <hqfpga.exe>
-```
-
-该进程弹出配置向导（信号个数[1..512]/采样深度/加寄存/触发窗口/预存拍数 128/
-使用VIO/直接输出综合网表☑/触发级数），确定后产出四件套：
-- `xsIP_VLA.v`（102KB 完整 insight 核心 RTL，参数在头部综合属性：
-  `/* synthesis HQ_VLA0 = "dep=1024 add_reg=True pos=128 ram_full=False win_num=1
-  trigger_level=1 probe0=1=0 " */`——第三方综合靠它把配置带进 EDIF）
-- `xsIP_VLA.hqip`（INI：LA_NUM / VLA_0={probe_num, sample_depth, window_num,
-  add_reg, trig_pos, ram_full, generate_net, trigger_level, probe_port_N:宽:类型}）
-- `xsIP_VLA.cfg`（has_vio / dbg_module_name）
-- `t.tcl`（IP 自身综合链：design.analyze→rtlsyn→tdomap -no_ioins→nl.write）
-
-**深度消费点（R43 逆向定论）**：流程消费的是 **ddf**（`<depth>/<window_num>`），
-`.hqins` 的深度段只是 GUI 持久化、流程不读；ddf 缺失时流程崩溃。GUI 对话框
-确定 = 同时写 .hqins 与（推测）内部状态，但**改深度后跑实现会触发厂商流程
-崩溃（4096 稳定复现，2048 单次成功后状态污染）**——深度功能在 FT091226 上
-未达可用，保持 1024。
-
-**CLI 化路径已打通一半**（R36b：`hqbuddy -vla -gen` 已上线——按下方契约调起
-向导并自动检测产物；全自动模板化仍在 TODO）：hqbuddy 可按此契约调起向导（半自动），或仿 vio.py
-内嵌模板直接生成 .v（属性行参数化）——probe 端口定义在向导"信号"页收集，
-模板化时需解析 hqip 的 probe_port_N。
-
-**CLI 可行性设计（未实现，按序）**：
-1. `-depth/-windows/-level/-reg`（R22 设计，.hqins 四段键已明）——改后必须 -run+重下载；
-2. MLA：`-add -la 1 ...`（LA_1 信号集）；触发/布防/capture 按 la_num 循环，
-   VCD 按 LA 输出；前置：插桩流程需产出多 LA bit（hqprj2hqins_flow 的 la_list
-   双条目是否足够待验证——这是 MLA 的第一个板上实验）；
-3. VLA（VIO+LA 同 bit）：编译侧走 vla.cfg（hqbuddy 生成 cfg + 调 flow）；
-   运行侧 vio_read/vio_write 加 `-is_vla_mode True` + LA 布防传 `vio_out_value`——
-   hqbuddy 的 vio.py 已复用 svf_generator，改造量集中在编译流程编排。
+联合调试使用 `-insight_x` 自动生成一个 VLA + VIO 核，详见 [操作流程](insight_x.md)。
 
 ## 9. 硬件限制（GUI 与 CLI 同）
 
 - **一个 LA 只支持一个采样时钟**；跨时钟域信号采样无意义
-- 一个 JTAG 调试槽：VIO+LA 不能同 bit（PHY-PLA-665 JTAG capacity overflow）
+- 独立调试核会争用 JTAGF。联合核让 VIO 与 LA 共用同一个槽。
 - 每个触发信号一个比较单元：同信号 AND 链不可表达（CLI 已自动折叠/报错）
 - 组合触发表达式：扁平 AND/OR 链 + 单元取反 + 整体取反；无括号嵌套

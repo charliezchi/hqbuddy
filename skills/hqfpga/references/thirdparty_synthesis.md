@@ -128,30 +128,9 @@ impl.bitgen.xist.seal r30syn.bin -bin
 - 生成后**必须 `ls` 核实 bin 存在**（见"判成败的通用规则"的静默假成功条目）。
 - 实测记录：netlist P&R 约 10s（15 nets）；仅无害的 IOH009/IOH010 未用脚 pullmode 告警。
 
-## 第三方综合 + VLA 在线调试（技巧 009）
+## 第三方网表调试
 
-原理：在 RTL 里例化 **VLA IP**（HqFpga 生成，可勾选带 VIO），随第三方综合进 EDIF；HqFpga FT090925+ 能解析网表里的 VLA IP，编译下载后用【VLA 调试】做在线抓波/VIO。
-
-- **约束**：VLA IP 只允许例化一次（多次报 JTAG 资源溢出），待观测信号统一汇总到单例 VLA；Synplify 必须加 `syn_noprune=1`。
-- **预生成 1-probe VLA IP（R44）**：`templates/vla/xsIP_VLA_1probe.v`（随仓库/包分发，
-  标准配置 dep=1024/pos=128/win=1/level=1/无VIO）。例化契约：
-  `VLA u_x(.probe0(<待观测信号>), .ref_clk(<clk>));` 例化处加
-  `/* synthesis syn_noprune=1 */`；直接当普通 .v 加入第三方综合工程即可
-  （配置在文件内 HQ_VLA0 属性行，第三方综合透传给 HqFpga）。
-- **为什么不做全自动模板化（R44 结论）**：VLA .v 的内部结构（地址位宽
-  [9:0]、per-probe 触发单元复制）与 dep/probe_num 强耦合——文本替换属性行
-  会产出属性与结构不一致的坏 RTL。非默认配置（多 probe/更大深度/VIO）请用
-  `hqbuddy -vla -gen` 走官方向导。
-- **VLA IP 生成（R34b 契约 + R36b 产品化）**：`hqbuddy -vla -gen [-name VLA] [-dir <dir>] [-device <part>]`
-  一键调起官方生成向导（参数契约与 IP Creator 相同），生成完成后自动检测并提示下一步。
-  底层：IP Creator 生成 VLA IP 时实际调起
-  `hq_vla_ins.exe -device <part> -lang chs -output_module VLA -output_fname
-  xsIP_VLA.v -output_dir <dir> -hq_exe <hqfpga.exe>`，其向导收集
-  信号个数/深度/窗口/VIO 等参数后产出 xsIP_VLA.v + xsIP_VLA.hqip + .cfg。
-  生成的 .v 头部带 `HQ_VLA0` 综合属性携带全部配置，第三方综合靠 syn_noprune
-  保留实例、靠属性把配置带进 EDIF。hqbuddy `-vla -gen`（调起向导或模板化）
-  已列入 TODO；运行侧（insight.load 的 ddf + VLA 抓取）仍需逆向。
-- **现状（诚实边界）**：GUI 路径（网表工程编译 → VLA 调试按钮）官方支持；**CLI 路径 hqbuddy 暂未打通**——insight 插桩流程基于 `rtl.elaborate`（对展平网表不适用），`insight.load` 需要 .ddf（由 GUI/插桩流程生成）。CLI 化需逆向 VLA 工程的 ddf/SVF 生成链（见同目录 `hqinsight_gui_map.md` §8 的 vla.cfg 逆向），已列入 TODO。
+只有 EDIF 时无法用 `-insight_x` 展开实例、引出信号。请回到 RTL 工程做联合调试。已经插入厂商调试 IP 的网表按对应厂商 GUI 流程处理。
 
 ## 附：.hqprj 通用坑（与第三方综合无直接关系）
 

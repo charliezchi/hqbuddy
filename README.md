@@ -1,12 +1,12 @@
 # HqBuddy
 
-智多晶海麒（HqFPGA）的全流程命令行工具箱：从建工程到下载比特流，覆盖工程管理、全 CLI 实现流程、SoC 软硬件协同（FPGA + MCU）、在线调试（HqInsight 逻辑分析仪 / VIO 运行时探针）、IP 与网表处理、报告分析，并内置 AI Agent Skill，让 AI 助手自主操作整个开发流程。
+智多晶海麒（HqFPGA）的全流程命令行工具箱：从建工程到下载比特流，覆盖工程管理、全 CLI 实现流程、SoC 软硬件协同（FPGA + MCU）、在线调试（HqInsight 原生调试 / Insight X 跨层联合调试）、IP 与网表处理、报告分析，并内置 AI Agent Skill，让 AI 助手自主操作整个开发流程。
 
-An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA development loop from project creation to bitstream download: project management, full CLI implementation flow, SoC co-development (FPGA + MCU), on-chip debugging (HqInsight logic analyzer / VIO runtime probes), IP & netlist tooling, and report analysis — with a built-in AI-agent skill that lets AI assistants operate the whole flow autonomously.
+An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA development loop from project creation to bitstream download: project management, full CLI implementation flow, SoC co-development (FPGA + MCU), on-chip debugging (native HqInsight and cross-hierarchy Insight X), IP & netlist tooling, and report analysis — with a built-in AI-agent skill that lets AI assistants operate the whole flow autonomously.
 
 ## 当前版本
 
-3.59.0
+3.63.0
 
 ## 功能特点
 
@@ -19,7 +19,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **Git 工程定义（3.56.0）**：提交 `hqbuddy.toml` 和项目输入，检出后运行 `hqbuddy -prj apply` 重建本地工程。GUI 运行状态与文件时间戳不进入配置。
 - **工程文件管理**：增删、启停和顶层设置共用工程锁、批量校验与备份。具备配套引擎时，写入前调用官方 Tcl 的 `readOptV3` 核对生效清单。
 - **HqInsight 在线调试**：从零初始化/选信号/插桩/触发/抓波形全 CLI 闭环（`-insight`）；触发支持算术比较、开闭区间范围、边沿（含 BOTH）、NOT 取反与任意 N 条件 AND/OR 链（同信号条件自动折叠）；插桩产物校验；改 RTL/IP 后 `-refresh` 原地重建插桩产物（总是重插桩刷新信号库，RTL 逻辑/属性改动可靠带入；保留信号选择与触发条件，等价 GUI 保存）；`-capture` 支持自定义超时与输出前缀
-- **VLA 联合模式（3.49.0）**：一个官方 VLA IP 同时承载 LA 与 VIO（`use VIO with VLA`）。`-vla -status` 从 .hqip 契约+RTL 例化+已验收裁决三个来源做设计发现；`-vla -build` 复用分阶段验收机制构建联合位流并采集 insight.check；`-vla -gui` 以验收清单为门槛启动原生 `hq_ins --ipmode` 联合调试窗口；`-vla -gen --config` 支持从既有 .hqip 契约隔离重生成。联合 VIO 能力以 .hqip VIO 段 + vio_flag 为判据（insight.check has_vio=0 是 FT111526 已知行为）
+- **Insight X**　`-insight_x` 按实例路径选取探针，通过单个 JTAGF 同时抓波、读回和接管输入，支持 JSON 输出。
 - **插桩实现可靠性（3.48.0）**：`-insight -run` 统一新鲜度入口——构建清单对源文件顺序/内容、include、IP 依赖、器件、工具版本、探针选择与采样参数做内容指纹，任一变化自动重插桩再实现；实现走私有构建目录分阶段验收（synth/pack/place/route/bitgen 逐段 `@STAGE` 标记 + 产物核对），全通过才发布到 `hqins_impl`，失败保留上次可用结果与失败现场；位流头与工程比对防旧/伪产物发布；全程不弹下载器窗口（旧官方流程用 `--legacy` 兜底）。`-program` 显式下载已验收位流（清单 hash 校验 + 时序违例门槛 + 编程记录）；`-capture` 校验 TDO 一致性并对 VCD 自证（样本连续、触发位置与布防偏移一致）；采样时钟周期自动从 SDC 对齐到 DDF/.hqins（VCD 时间轴按真实时钟标注，可用 `-sample-period` 显式指定）；探针端点表 `probe_map.json` 固化实例路径/位序/采样域
 - **XPN 转 BIN**：将 XPN 文件通过 `design.bitgen` 转换为 BIN 比特流文件，成功后自动探测板上型号并下载（cable.exe `--Burst`，`-no_dl` 只生成不下载）；不指定 xpn 时批量转换当前目录所有 `.xpn` 并输出结果报告，多个 xpn 时不逐个下载，而是转换完后唤起 `-dl` GUI 下载器
 - **布线热力图**：从布线后的 XPN 生成 rtheatmap 查看器的输入 JSON 并自动打开 GUI 热力图（`-heatmap`），等价 GUI 的 Routing Heatmap Viewer（布线资源使用率按 tile/线型展示）；`-no_open` 静默生成（agent 用），`-o` 自定义输出，`-lang chs|eng` 查看器语言
@@ -36,7 +36,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **版本选择**：通过交互式菜单选择 HqFPGA 版本，支持模糊查找与 latest 自动选择（`-build_sel`）
 - **启动 GUI**：`-hqui` 启动 HqFPGA GUI（hqui，可透传参数）；把 `.hqprj` 作为首个参数（或注册文件关联后双击）直接打开对应工程；无参数运行显示帮助（等效 `-h`）
 - **命令行执行**：通过 hqfpga CLI 执行 TCL 脚本（`-cmd`）
-- **VIO 运行时探针**：生成 VIO IP 模块、登记命名探针、运行时读取/驱动设计信号，无需重编译（`-vio`）
+
 - **报告摘要**：一键解析实现流程报告——FMAX、setup/hold WNS（分列判定 MET/VIOLATED）、资源利用率、bit 文件清单（`-report`）
 - **设计分析（实现前体检）**：综合一次（不 P&R）即输出时钟清单/漏约束检测、高扇出排行、时钟域与跨域（CDC 线索）、层次资源、组合环检测六类报告到 `<工程根>/analysis/` 并打印摘要（`-analyze`）；每段独立防护，厂商命令崩溃不影响其余段落；工程无 SDC 时给出手写建议（`-autosdc` 依赖的 tc.autogen 在 FT110126 批处理会话静默无输出，该命令在该版本不可用）
 - **管脚表互转（Excel 工作流）**：`-pin2csv` 把工程 UPC 管脚分配 + 器件封装表（'udev.pkg.report）join 成全量 CSV（Bank/球/Pad/功能/信号/IO 属性，238 管脚一行不落），`-csv2upc` 把编辑后的 CSV 转回 `phycst.pin.set` UPC（球名先经 dv.get_pin_bank 校验）；UPC 先按 TCL 求值再导出（板卡变体 set/if 条件分支取实际值，不重复导出两个分支）。厂商原生 pin2csv/csv2upc 在 FT110126 上不可用（导出无 Pad Location、导入静默空产物），本功能为本地实现；vccio/ioh 等非 pin.set 约束不在 CSV 往返范围
@@ -303,15 +303,58 @@ hqbuddy -ffloc wscanclk t2.xpn -o ff1.txt  # 自定义输出路径
 
 完成后打印摘要（FF 数、slice 数、行列跨度）；时钟 net 名不存在或域内无 SLICE FF 时明确告警（net 名可用 `hqbuddy -xpn inspect` 核对）。多个时钟域就多条命令各跑一次。
 
+### Insight X 独立跨层调试（3.63.0）
+
+`-insight_x` 在工程旁的 `hqins_x/` 独立展开 RTL，按实例路径引线，自动生成一个共用 JTAGF 的 VLA + VIO 核。源 RTL、原始工程、`hq_run/`、GUI 的 `hqins_run/` 保持原样。需要在原生 GUI 中继续调试时用下节的 `-insight`。两条路线共用物理板卡，切换位流后要重新下载。
+
+**最短流程**　在含唯一工程的目录中执行，也可以在每条命令末尾附加工程路径。以下命令使用 [DDR 示例配置](templates/insight_x/ddrc_axi_demo.json)，先复制到工程目录。示例针对 IST115 的 ddrc_axi_demo，时钟 clk_in 为 25 MHz。
+
+```powershell
+hqbuddy -insight_x ls u_dq_err_check --json
+hqbuddy -insight_x plan --config ddrc_axi_demo.json --json
+hqbuddy -insight_x build --json
+hqbuddy -insight_x program --json
+hqbuddy -insight_x read --json
+hqbuddy -insight_x capture --force --json
+hqbuddy -insight_x capture --set enable=0 --set other=1 --when 'enable EQ 0 AND other EQ 1' --timeout 5 --json
+```
+
+**选择信号**　按 `ls` 返回的路径选普通标量、总线和降序切片。配置中的 `watch` 和 `drive` 是别名到实例路径的映射。相同模块的实例可单独选择。每个别名可读、可采样、可触发。未配置驱动时也可使用联合读回。可直接给出参数。
+
+```powershell
+hqbuddy -insight_x plan --clock ddrc_demo_top/clk_in --period-ns 40 --watch 'state=ddrc_demo_top/u_ddrc_operator/init_status[2:1]' --drive 'enable=ddrc_demo_top/u_ddrc_operator/u_dq_err_check/en'
+hqbuddy -insight_x build
+hqbuddy -insight_x status --json
+```
+
+- `plan` 展开并检查端点，成功后将配置写入 `hqins_x/config.json`。`build` 默认读取这份快照。修改外部 JSON 后重新传 `--config`。深度默认 1024，支持 256 至 65536 的 2 次幂。触发位置默认 128，使用 `--depth` 和 `--position` 调整。
+- `build` 检查源文件、实际展开的 include、约束、IP、工具版本和配置，复用时核对位流及 IP 契约。强制重建用 `--rebuild`。每次实现有独立的 `run_*/` 目录，失败保留现场和上次验收结果。下载独立执行，时序违例默认拒绝，实验位流可显式 `program --allow-violation`。
+- `read` 的 `values` 是实际探针快照，`active` 是已接管的端口和值。操作使用全局 JTAG 锁，核对下载记录、位流和板上 16 位构建标识。标识用于检测误连或重新配置，存在碰撞可能。
+- `write enable=0 other=1` 持续接管，支持十进制、0x 和 0b。部分写保留其他端口的实际控制值。`release enable` 释放一路，`release` 释放全部。释放恢复原连接，无法撤销期间发生的状态变化。
+- `capture --set enable=0 --when 'enable EQ 0'` 临时接管，在布防前生效，成功或超时后恢复原控制向量并回读。它不用于捕获接管瞬间的边沿。异常断电、进程被杀、断线可能中断恢复，重新连接后先 `read`，必要时 `release` 或重新下载。
+- `trig 'state EQ 1'` 设置下次抓波条件，`capture --when '…'` 设置并抓波，`--force` 无条件采集。触发语法沿用 Insight，使用别名。返回原始 VCD、别名 VCD、变化次数、未知样本和偏移处的值。溢出时 `marker` 标明尾窗中的合成标记，`at_offset` 不能证明真实硬件触发时刻。
+- **Agent 接口**　加 `--json` 时标准输出为单个 JSON 对象。先看退出码及 `ok`，成功取 `result`，失败取 `code`、`error` 和 `log`。触发超时返回 `trigger_timeout`，详细工具输出留在日志。不要并发修改同一工程。
+
+**适用范围**　当前支持单时钟、单窗口、可展开的 RTL 和具名连接。驱动仅接受子模块完整输入端口，使用选择器切换原连接与 VIO，拒绝直接驱动内部寄存器、输出或已选采样时钟。控制向量在采样域经过两级寄存器，不提供多位跨时钟域握手。选择可安全接管的调试入口，避免直接控制复位、时钟和外部总线。示例强制校验使能可能置位错误锁存。工程中不能已有其他 JTAGF 或调试核。已在 FT121326、SA200K 上验证。独立探针登记和手工 IP 工程不自动迁移。请在未插入调试核的 RTL 工程上重新 plan、build 和 program。
+
 ### HqInsight 在线逻辑分析仪
 
 前提：开发板已连接。选信号可以在 HqFPGA GUI 中完成，也可以全程用 CLI（`-init`/`-ls`/`-add`/`-del`）完成。
+
+**与原生 GUI 接续（3.61.0）**　使用同一份工程和 `hqins_run`。GUI 保存并退出后再运行 CLI，命令结束后可重新打开 GUI。GUI 只选了采样信号时，可以直接用 `-add … -type both` 补充触发信号，CLI 会从信号库恢复缺失的普通采样探针及切片。运行前至少需要一个可触发信号。时钟频率按 GUI 的单个 MHz 数值保存。更改切片、采样寄存器或预存设置后重新执行 `-run` 并下载。首次使用新版构建清单会重建一次。
+
+已选的普通信号可用 `-edit` 修改切片或类型，省略类型时保留原类型。恢复整条总线时显式给出完整范围。多个已选模块中有同名信号时，`-edit` 和 `-del` 需要 `-module`。同名信号只能有一个触发源供按名布防。单比特切片可以使用边沿触发。改变探针后重新实现、下载并设置触发条件。
+
+GUI 保存可能把 DDF 周期恢复到 10 ns、将全部比较器置为忽略，同时保留原触发表达式。CLI 抓波前会按工程频率校正该默认周期。如果状态提示比较器已重置，请重新执行 `-insight -trig`，或用 `-capture -force` 无条件采集。此流程仅使用原生 Insight 调试核，独立联合 IP 流程见后文。
 
 ```bat
 hqbuddy -insight -init                     # 初始化 HqInsight 工程（elaborate 设计，无需 GUI）
 hqbuddy -insight -refresh        # 改了 RTL/IP（逻辑或属性）后原地重建插桩产物，自动重插桩、保留信号选择
 hqbuddy -insight -ls [关键字]              # 列出设计信号（* = 已选入，含层次路径）
 hqbuddy -insight -add dq_err -clk aclk -type both     # 添加信号（sample/trigger/both）
+hqbuddy -insight -edit 'init_status[2:1]' -module 'ddrc_operator_axi[1]' -type both
+hqbuddy -insight -edit init_status -type sample   # 只改类型，保留切片
+hqbuddy -insight -del rst_n -module ddrc_demo_top # 同名信号按模块删除
 hqbuddy -insight -del dq_err               # 移除信号
 hqbuddy -insight -add nested_count -module layer_branch[1]   # 参数化模块按实例标签消歧（[1]/[2]…，-ls 可见）
 hqbuddy -insight                           # 查看 HqInsight 工程状态（信号/触发条件）
@@ -345,17 +388,6 @@ RANGE_C 4 6` → `RANGE_C 1 6`、`RISE OR FALL` → `BOTH`）；并集不连续�
 样本数、触发索引（应等于布防偏移）与时间戳连续性判定。VCD 时间轴按采样时钟周期
 标注（自动从 SDC 对齐或 `-sample-period` 指定）；板上构建与当前不一致时会有
 明确警告且时间轴/触发索引可能失真，此时退出码仍为 0（波形可用但带警告）。
-
-### VIO 虚拟 IO（运行时读/驱动设计信号，无需重编译）
-
-```bat
-hqbuddy -vio -gen -in 8 -out 8             # 生成 VIO 探针模块（RTL 实例化 probe_in/probe_out）
-hqbuddy -vio -reg -in cnt:8 -out led:2     # 登记探针（hqvla_vio/probes.json；按名 upsert，重复登记不会清掉已有探针）
-hqbuddy -vio -reg -clear                    # 清空探针表
-hqbuddy -vio -read [-loop N] [-interval s]  # 运行时读输入探针
-hqbuddy -vio -write led=0b10               # 运行时驱动输出探针（整链移位，未赋值的
-                                           # 已登记输出探针会写 0 并打印警告）
-```
 
 改了代码或探针后的重建路径：改了 IP/RTL（逻辑**或属性** keep/HQ_LOC 等，**含 IP 仓库内部 include 的文件**——任何文件清单 staleness 检测都看不住）→ `hqbuddy -insight -refresh` 原地重建 `insight_ip.v` + `hq_import_with_bscan.v`（总是先重新插桩刷新信号库——早期跳过 elaborate 的快路径会静默丢属性改动，3.19.0 起移除；信号选择与触发条件保留，等价 GUI 保存）；增删信号 → `-insight -add/-del`（快速重建，**改过 RTL 属性后先 -refresh 再用**，add/del 同链不刷新信号库也会丢属性）。之后都需 `-insight -run` 重新生成插桩 bitstream 并用 cable.exe 下载（`-run` 只实现现有插桩网表、绝不重新探针插入，网表比源文件旧会警告；已自动关闭流程末尾拉起的 hqdnload 窗口）。注意：插桩探针只能 tap 综合后仍存在的 net——若触发信号被综合吸收，任何触发条件都不会命中（详见 `skills/hqfpga/references/insight.md` 的“插桩探针陷阱”）。
 
@@ -768,15 +800,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-looptdo`/`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出） |
 | `-mcu_build [-p <uvprojx>]`         | 无人值守编译 MCU 固件（Keil UV4；config `mcu_toolchain=gcc` 时走 arm-none-eabi-gcc + Makefile） |
 | `-merge_bin <fpga> <mcu>`           | 合并 FPGA+MCU bin（`-o`/`-model`/`-dl`）                             |
-| `-vla -gen [-name VLA] [-dir <dir>] [-device <part>] [--config x.hqip]` | 调起 VLA IP 生成向导（产出 xsIP_VLA.v/hqip/cfg，自动检测生成完成）；`--config` 从已有 .hqip 契约在隔离目录重生成（-modify 模式，产物配对校验） |
-| `-vla -status [<.hqprj>] [-export]` | 联合 IP 设计发现（清单位流被删时标记；刷新指纹基线缺失时 -hier-build 拒绝）：.hqip 契约解析（LA 深度/窗口/触发位置、VIO 位宽/初值）、RTL 例化端口交叉核对、已验收构建的 insight.check 裁决（has_vio=0 为 FT111526 已知行为，联合 VIO 判据看 .hqip VIO 段）；`-export` 跑原生 `rtl.elaborate -vlas` 产出 vla.cfg/vio.cfg（vio_flag 与 .hqip 互证） |
-| `-vla -build [<.hqprj>]` | 联合实现：复用 A 包分阶段验收机制在主工程上构建（私有目录/@STAGE 标记/产物核对/位流头校验），发布进 OUT_DIR，布线后进程内 `insight.check has_vla` 采集；验收清单落 `hq_run/.build_manifest.json`，`-gui` 以此为准入门槛 |
-| `-vla -gui [<.hqprj>]` | 启动原生联合调试 GUI（`hq_ins --hqprj --hqexe --hqlang --ipmode`，左侧 LA 右侧 VIO）；仅接受清单 hash 校验通过的已验收位流，普通状态查询不弹窗 |
-| `-vla -program [--allow-violation]` | 下载已验收联合位流（清单 hash 门 + 时序门）；下载后自动写 VIO 输出初值（对齐原生 GUI 启动行为，板测：下载后寄存器为 0，GUI 启动即写初值） |
-| `-vla -vio-read [-loop N] [-interval s]` | 实时读联合 VIO 输入探针（`vio_read -bit_length <契约位宽>`；板测校准：读回位序与 RTL 拼接一致） |
-| `-vla -vio-write <probe>=<val>[,...]` | 联合写 VIO 输出（`-is_vla_mode True`，板测：5 位输出 → 15 位 SDR，由生成器内部扩展）；必须覆盖全部输出探针（联合链整链移位，拒绝独立 VIO 的静默清零行为） |
-| `-vla -hier-build --la <信号路径>[hi:lo] [--vio-in <信号路径>[hi:lo]] [--vio-out <顶层wire>] [--period-ns <ns>]` | 复用 `-insight -add/-refresh` 的实际采样时钟和逐实例引线。完整信号路径可精确指定探针，实例路径只有唯一候选时才可简写。切片越界、位宽不符和歧义均在综合前报错。联合 IP 使用 .hqip 中的模块名。端点和周期写入构建清单。 |
-| `-vla -trig <probe> EQ <val>` / `-vla -capture [...]` | 联合 LA 布防与抓波：会话目录 `hqvla_vio/`（重定位 ddf 由 .hqip 契约生成，采样周期从 SDC 对齐），复用 -insight 的三文件布防与全链 VCD 自证（板测：probe0 EQ 0x96 触发@128 精确命中）；overflow 尾窗下触发标记为写出端按布防偏移注入（R4 板测定标），自证结论如实区分标记位置与硬件触发样本位置；采集期间联合 CLI 通过完整 JTAG 命令帧将 VIO 输出置零，完成后重放上次驱动值或契约初值 |
+| `-insight_x <command> [工程.hqprj] [--json]` | 跨层调试。用 ls、plan、build、status、program 管理构建，用 read、write、release、trig、capture 操作探针 |
 | `-edf2v <a.edif> [-o <file>]`       | 第三方 EDIF 网表转 Verilog（`-device` 缺省 SA5Z-50-D0-7F484C，Seal 族；`-o` 目录不存在时自动创建） |
 | `-netlist_build <a.edif> --upc <u> --sdc <s>` | 第三方网表 P&R+出 bin（`-o`/`-device`；缺 `.upc` 报 BIT-11；报告/日志统一落 `netlist_run/`，不散落在 .edif 目录） |
 | `-add <files...> [<.hqprj>]`        | 添加`.v` / `.vh` / `.sv` / `.svh` / `.sdc` / `.upc` / `.f` 文件到工程（`.hqprj` 可省略，自动探测）；按 GUI 序列化规范重排 FILE 区块并校验 |
@@ -809,25 +833,3 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-serv`（交互 REPL）/ `-serv -f <file.tcl>` | 常驻 hqfpga 会话（eval server 单连接生命周期内多命令、状态持久、错误后健康；吞吐 2.7x 于逐条 `-cmd -e`；命令仅限 ASCII，中文内容用 -f + ANSI/GBK 文件） |
 | `-cmd [<file>]`                     | 通过 hqfpga CLI 执行 TCL 脚本（flow 生成的脚本比工程旧时警告重新 `-flow`）；缺省时进入 hqfpga 交互式 CLI |
 | `-regression [--offline] [base_dir]` | 一键回归套件；`--offline` 自包含（%TEMP% 自建迷你工程跑 doctor/filelist/--hook/synopt/bitinfo/-analyze/错误路径 9 项，无需基线目录/板卡）；缺省板卡模式需 r21a 基线（base_dir）
-
-### VLA + VIO 联合在线调试
-
-已有参数可以直接修改 [.hqip 模板](skills/ipcreator/assets/vla_vio.hqip)，并按 [ipcreator 技能中的生成方法](skills/ipcreator/references/vla-vio.md) 无界面生成 IP。
-
-联合模式用同一个 VLA IP 抓取设计波形，并允许通过 VIO 读取状态或驱动调试信号。可按需配置 VIO 输入和输出。跨层次插桩可用 `--la` 选择抓波信号，用 `--vio-in` 选择读回信号，或用 `--vio-out` 驱动指定的顶层连线。
-
-例如，要用 VIO 发复位命令或调整运行参数，可以声明与 `probe_out0` 同宽的顶层 `wire`，接入设计已有的同步和控制逻辑。该连线应由 VIO 独占驱动。如果只需通过 VLA 观察效果，可将 VIO 输入端口数设为 0。完成 `-insight -add/-refresh` 后执行以下命令。
-
-```powershell
-hqbuddy -vla -hier-build --la 'top/u_ctrl/status[7:0]' --vio-out debug_control --period-ns 8 my.hqprj
-hqbuddy -vla -program my.hqprj
-hqbuddy -vla -vio-write probe_out0=0x12 my.hqprj
-hqbuddy -vla -capture -force my.hqprj
-```
-
-联合 CLI 在单 LA、单窗口模式下补齐布防、查询及读波形所用的 JTAG 命令帧，将 VIO 输出置为 0。
-使用 VIO 驱动的调试入口应把全零定义为空闲。需要跨采集保持的状态可由用户逻辑锁存。
-采集完成后 CLI 重放上次驱动值，触发超时或中断时也会尝试恢复。原生 GUI 使用自己的 JTAG 命令。
-CLI 通过最后一次 `-vla -program` 的位流哈希记录校验会话。纯 HqInsight 下载和 `-cable` 编程会使记录失效。
-使用原生 GUI 或外部下载器切换位流后，回到联合 CLI 时重新执行 `-vla -program`。
-记录无法检测绕过 hqbuddy 的下载或同型号换板。纯 HqInsight 的原生 GUI 入口仍可独立使用。

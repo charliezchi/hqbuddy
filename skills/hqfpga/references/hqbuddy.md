@@ -97,7 +97,6 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 - `hqbuddy -edf2v <a.edif> [-o <a.v>] [-device <part>]` — 第三方 EDIF 网表转 XIST 原语 Verilog（门级仿真用）
 - `hqbuddy -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc> [-o <bin>] [-device <part>]` — 第三方网表一键 P&R+位流（缺 .upc 报 BIT-11）
-- `hqbuddy -vla -gen [-name VLA] [-dir <dir>] [-device <part>]` — 调起 VLA IP 生成向导（半自动）
 
 ## 下载与调试
 
@@ -113,13 +112,9 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -insight -selftest` — 确定性回归自测（下载→布防→抓取→校验计数序列）
 - 详见 references/insight.md（探针陷阱/触发语义/板况分相）
 
-## VIO 运行时探针
+## Insight X 跨层联合调试
 
-- `hqbuddy -vio` — 查看探针登记（hqvla_vio/probes.json）
-- `hqbuddy -vio -gen [-module m] [-in w] [-out w]` — 生成 VIO IP 模块（宽度 ≥1；标准实现流程即可，无需插桩）
-- `hqbuddy -vio -reg -in cnt:8 [-in ...] [-out led:2 ...]` / `-reg -clear` — 登记探针（支持逗号分隔多探针）
-- `hqbuddy -vio -read [-loop N] [-interval s]` / `-write <name>=<val>[,...]` — 运行时读/驱动（write 支持逗号分隔多赋值）
-- 与 LA 互斥（一次一个 bit）、编译期 JTAG 槽冲突（PHY-PLA-665）：references/vio.md
+用 `hqbuddy -insight_x ls [过滤词] [工程.hqprj] --json` 查实例路径。按 [Insight X 操作流程](insight_x.md) 规划、构建、下载和抓波。
 
 ## SoC 与杂项
 

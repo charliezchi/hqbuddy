@@ -1,0 +1,32 @@
+# Insight X 跨层联合调试
+
+先用 `hqbuddy -v` 确认版本至少为 3.63.0。若 PATH 仍指向旧版，使用新版可执行文件的完整路径。
+
+需要在 GUI 里继续操作时选原生 `-insight`。需要跨实例采集和接管子模块输入时选 `-insight_x`。从可展开的 RTL 工程开始，避免工程中已有调试核占用 JTAGF。工作目录为工程旁的 `hqins_x/`，不修改源 RTL。
+
+## 先查信号再构建
+
+在唯一工程所在目录运行，或在命令末尾附加工程路径。以下路径和周期仅作示例，按 ls 的完整实例路径及实际时钟约束替换。只选同一采样域、具名连接的信号。接管仅限已确认可控制的完整子模块输入，避免复位、时钟和外部总线。
+
+```powershell
+hqbuddy -insight_x ls --json
+hqbuddy -insight_x plan --clock top/clk --period-ns 10 --watch 'state=top/u_a/state[3:0]' --drive en=top/u_b/en --json
+hqbuddy -insight_x build --json
+hqbuddy -insight_x status --json
+hqbuddy -insight_x program --json
+hqbuddy -insight_x read --json
+```
+
+也可用 `plan --config debug.json`。检查计划中的路径和位宽，再执行构建。信号变动后重新规划、构建和下载。核对时序，切换板卡或外部下载后重新 program。检查每步退出码和 JSON 的 ok，失败查看 code、error 和 log。不要并发操作同一工程。
+
+## 临时接管与恢复
+
+```powershell
+hqbuddy -insight_x capture --force --json
+hqbuddy -insight_x capture --set en=0 --when 'en EQ 0' --timeout 5 --json
+hqbuddy -insight_x read --json
+```
+
+从 result.values 读实际状态，从 result.active 查持续接管。临时赋值在布防前生效，成功或触发超时后恢复原向量。超时返回 trigger_timeout。看 VCD、unknown_samples 和 marker，溢出尾窗的合成标记不能证明真实触发时刻。
+
+持续接管用 `write en=0`，部分写保留其他输出。用 `release en` 释放一路或 `release` 全部释放。进程中止或断线可能阻止恢复，重连后先 read，必要时 release 或重新下载。释放只恢复连接，无法撤销已经发生的状态变化。

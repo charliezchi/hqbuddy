@@ -7,14 +7,14 @@
 | 安装路径和器件 | 将 `meta_file` 里的 `@HQFPGA_ROOT@` 换成 `hqbuddy -root` 返回的路径。从工程查询完整器件料号后填入 `device` |
 | 模块名和文件名 | 改 `output_module`。生成器用 .hqip 的文件基本名作为 .v 的文件基本名。建议模块与文件基本名相同 |
 | LA 宽度、深度和触发前样本 | 改 `probe_port_0:16:Sample and Trigger`、`sample_depth` 和 `trig_pos`。触发前样本数须小于深度 |
-| VIO 驱动宽度和初值 | 同时修改 `probe_out0:5:5'h00` 的端口宽度和初值位宽。用全零表示空闲时，适合 hqbuddy 联合采集期间置零 |
+| VIO 驱动宽度和初值 | 同时修改 `probe_out0:5:5'h00` 的端口宽度和初值位宽。初值应符合设计的安全空闲状态 |
 | 仅保留 VIO 驱动 | 设 `input_count=0`，删除 `probe_in0:9`，保留 `probe_in={}` 空块 |
 
 保留 `generate_net:False` 可生成 Verilog RTL。使用 hqbuddy 联合采集时，保持单 LA、单窗口配置。生成器会回写输出目录中的 .hqip，保留模板原件。
 
 ## 直接调用官方生成器
 
-用当前安装的 `hq_vla_ins.exe -gen`。VLA 的独立生成器使用这套参数，`-modify` 和 hqbuddy 的 `-vla -gen --config` 会打开向导。
+用当前安装的 `hq_vla_ins.exe -gen`。`-modify` 会打开向导。本文只适用于手工生成 IP。跨层调试使用 `hqbuddy -insight_x` 自动生成联合核，工程中请勿预先例化调试 IP。
 
 FT111526 下，Windows 生成器可能在保护段写完前退出，也可能生成明文后仍存活。要把生成与加密分成可验证的两步，先在 .hqip 同目录创建空文件 `.debug.txt`。该文件关闭生成器内置的异步加密，最后仍由同一安装的官方工具生成保护段。
 
