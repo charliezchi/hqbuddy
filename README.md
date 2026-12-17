@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.63.0
+3.64.0
 
 ## 功能特点
 
@@ -391,7 +391,24 @@ RANGE_C 4 6` → `RANGE_C 1 6`、`RISE OR FALL` → `BOTH`）；并集不连续�
 
 改了代码或探针后的重建路径：改了 IP/RTL（逻辑**或属性** keep/HQ_LOC 等，**含 IP 仓库内部 include 的文件**——任何文件清单 staleness 检测都看不住）→ `hqbuddy -insight -refresh` 原地重建 `insight_ip.v` + `hq_import_with_bscan.v`（总是先重新插桩刷新信号库——早期跳过 elaborate 的快路径会静默丢属性改动，3.19.0 起移除；信号选择与触发条件保留，等价 GUI 保存）；增删信号 → `-insight -add/-del`（快速重建，**改过 RTL 属性后先 -refresh 再用**，add/del 同链不刷新信号库也会丢属性）。之后都需 `-insight -run` 重新生成插桩 bitstream 并用 cable.exe 下载（`-run` 只实现现有插桩网表、绝不重新探针插入，网表比源文件旧会警告；已自动关闭流程末尾拉起的 hqdnload 窗口）。注意：插桩探针只能 tap 综合后仍存在的 net——若触发信号被综合吸收，任何触发条件都不会命中（详见 `skills/hqfpga/references/insight.md` 的“插桩探针陷阱”）。
 
-抓取成功后生成 VCD 波形（`hqins_run/hq_import/<top>_insight_0_ww.vcd`），并打印触发时刻各信号的值。用 `hqbuddy -wave` 打开波形（自动定位 HqFPGA 自带的 GTKWave，可指定文件）。
+抓取成功后生成 VCD 波形（`hqins_run/hq_import/<top>_insight_0_ww.vcd`），并打印触发时刻各信号的值。
+
+### HQWave 波形查看（-wave）
+
+在工程目录运行 `hqbuddy -wave`，直接打开最近一次波形。窗口独立运行，命令行可继续抓波，无需连接板卡。**再抓一次后按 Ctrl+L**，即可看到最新结果。
+
+```powershell
+hqbuddy -wave
+hqbuddy -wave demo.hqprj
+hqbuddy -wave --pick
+hqbuddy -wave before.vcd after.vcd
+```
+
+- 可传入工程目录或 `.hqprj`。自动选择按修改时间比较目录下的 VCD、原生 `hqins_run/hq_import/*.vcd` 和 Insight X 的 `hqins_x/run_*/capture_*/signals.vcd`。忽略旧的 `*_flat.vcd`。未找到时弹出选择器。
+- **打开和对照**　拖入 VCD 或按 Ctrl+O 添加标签页。用「最近波形」选择当前搜索目录的历史文件，F5 重读当前文件，Ctrl+W 关闭当前页。鼠标悬停标签可看路径。
+- **读时间**　HQWave 横轴以标记为零点。底栏显示文件起点算起的光标位置、原始时间步长和相对标记的 Δt。例如第 128 拍、周期 40 ns 对应 5.12 μs。溢出尾窗里的标记不能当作硬件触发时刻，Insight X 有对应摘要时会显示「合成标记」。
+- **文件与布局**　保留原始层次和时间戳。对于 HQWave 无法解析的 40 ns 等步长，只在临时副本里规范化单位，实际时间以底栏为准。关闭时按源路径保存布局到 `%LOCALAPPDATA%\hqbuddy\wave`，不在工程里写入副本或启动脚本。
+- **运行环境**　Windows x64，使用所选 HqFPGA 安装内的 HqInsight `hqwave2` 和 Python 3.6 运行库，通过 Windows PowerShell 加载。已验证 FT121326、FT121726。该组件是厂商内部接口，其他版本可能不兼容。已移除 GTKWave 启动流程。
 
 ### 报告摘要（-report）
 
@@ -800,6 +817,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-looptdo`/`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出） |
 | `-mcu_build [-p <uvprojx>]`         | 无人值守编译 MCU 固件（Keil UV4；config `mcu_toolchain=gcc` 时走 arm-none-eabi-gcc + Makefile） |
 | `-merge_bin <fpga> <mcu>`           | 合并 FPGA+MCU bin（`-o`/`-model`/`-dl`）                             |
+| `-wave [工程或目录 / 文件.vcd ...] [--pick]` | 用 HQWave 看最近波形、多标签对照或手动选文件 |
 | `-insight_x <command> [工程.hqprj] [--json]` | 跨层调试。用 ls、plan、build、status、program 管理构建，用 read、write、release、trig、capture 操作探针 |
 | `-edf2v <a.edif> [-o <file>]`       | 第三方 EDIF 网表转 Verilog（`-device` 缺省 SA5Z-50-D0-7F484C，Seal 族；`-o` 目录不存在时自动创建） |
 | `-netlist_build <a.edif> --upc <u> --sdc <s>` | 第三方网表 P&R+出 bin（`-o`/`-device`；缺 `.upc` 报 BIT-11；报告/日志统一落 `netlist_run/`，不散落在 .edif 目录） |

@@ -102,7 +102,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 - `hqbuddy -dl` — GUI 下载器（detached 不阻塞；递归扫描 .bin 按位流头过滤 FPGA bitstream，点击即下载）；带参数透传 hqdnload
 - `hqbuddy -cable [args...]` — 启动 cable.exe，参数透传（`--sealion` 下载前自动校验 `--model` 与板上实测型号一致）
-- `hqbuddy -wave [<file.vcd>]` — GTKWave 打开波形（自动定位最新 insight VCD）
+- `hqbuddy -wave [工程或目录 / 文件.vcd ...]` — 独立 HQWave，默认打开最新原生、Insight X 或目录 VCD。用 `--pick` 手选，Ctrl+L 打开最新，F5 重载。
 
 ## HqInsight 在线逻辑分析仪
 

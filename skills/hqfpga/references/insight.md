@@ -125,7 +125,7 @@ hqbuddy -insight -capture -force         :: 不等触发条件，立即抓（用
 hqbuddy -insight -capture -o hqins_run/hq_import/run1   :: 自定义输出前缀（产 run1_0_ww.vcd）
 ```
 
-成功后输出 `hqins_run/hq_import/<top>_insight_0_ww.vcd`，并打印触发时刻各信号的值摘要。用 `hqbuddy -wave`（缺省自动检测，或指定文件）调起 HqFPGA 自带的 GTKWave 打开波形——信号名自动缩短为最后一层，且自动把所有信号加入波形视图。
+成功后输出 `hqins_run/hq_import/<top>_insight_0_ww.vcd`，并打印触发时刻各信号的值摘要。人工查看用 `hqbuddy -wave` 启动独立 HQWave。多文件对照用 `hqbuddy -wave a.vcd b.vcd`，再次抓波后按 Ctrl+L。保留原始层次，时间按底栏实际步长换算，溢出尾窗的标记不能证明真实触发时刻。
 
 - **多次抓取默认输出同名文件会互相覆盖**：需要保留对比时用 `-o` 区分（或抓后自行改名）。
 - 超时未触发说明条件不满足：换更宽松的条件，或先 `-force` 确认链路本身正常。

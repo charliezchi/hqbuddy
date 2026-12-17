@@ -244,8 +244,7 @@ Tools:
   -dl                                   Open GUI downloader (recursive scan, FPGA bitstreams only, click to download; detached, non-blocking)
   -dl [-f <file>] [args...]             Launch hqdnload downloader (passthrough)
   -cable [args...]                      Launch cable.exe
-  -wave [<file.vcd>]                    Open a captured waveform in GTKWave
-                                        (auto-detects the latest insight VCD)
+  -wave [工程 | 目录 | 文件.vcd ...]     HQWave 查看最近波形或多文件对照，--pick 手动选择
 
 Debug:
   -insight [<.hqprj>]                   HqInsight online logic analyzer (status)
@@ -1419,108 +1418,6 @@ def cmd_cable(args):
         launcher.launch_tool(version, 'cable', args)
 
 
-def cmd_wave(args):
-    """Open a captured VCD waveform in the bundled GTKWave."""
-    version = launcher.require_hqfpga_version()
-    gtkwave = version.get('gtkwave_path')
-    if not gtkwave or not os.path.isfile(gtkwave):
-        print("Error: GTKWave not found in this HqFpga installation "
-              "(build/HqInsight/tools/gtkwave).")
-        sys.exit(1)
-
-    vcd = None
-    if args:
-        vcd = args[0]
-        if not os.path.isfile(vcd):
-            print(f"Error: file not found: {vcd}")
-            sys.exit(1)
-    else:
-        # Auto-detect: newest *insight* VCD under hqins_run, else any *.vcd
-        # (skip our own *_flat.vcd copies)
-        def _is_flat(f: str) -> bool:
-            return f.lower().endswith("_flat.vcd")
-        cands = []
-        for base, _dirs, files in os.walk('.'):
-            # exact path segments: 'hqins_run' in base would also match
-            # look-alike directories (hqins_run_backup etc.)
-            segs = os.path.normpath(base).split(os.sep)
-            if 'hqins_run' in segs and 'hq_import' in segs:
-                for f in files:
-                    if f.endswith('.vcd') and not _is_flat(f):
-                        cands.append(os.path.join(base, f))
-        if not cands:
-            cands = [f for f in os.listdir('.')
-                     if f.lower().endswith('.vcd') and not _is_flat(f)]
-        if not cands:
-            print("Error: no .vcd file found. Pass one explicitly: hqbuddy -wave <file.vcd>")
-            sys.exit(1)
-        cands.sort(key=lambda f: os.path.getmtime(f), reverse=True)
-        vcd = cands[0]
-        print(f"Auto-selected waveform: {vcd}")
-
-    print(f"Opening {vcd} with GTKWave ...")
-    # Already-flattened copies are opened as-is; anything else is copied and
-    # its signal names shortened to the last hierarchy segment.
-    if os.path.basename(vcd).lower().endswith("_flat.vcd"):
-        flat = vcd
-    else:
-        flat = _flatten_vcd(vcd)
-    # Auto-add every signal to the trace via a GTKWave startup script.
-    tcl = _auto_add_tcl(flat)
-    subprocess.Popen([gtkwave, "-S", tcl, flat],
-                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-
-
-def _auto_add_tcl(flat: str) -> str:
-    """Write a GTKWave startup script that appends all VCD signals to the
-    trace, clock_cycle first, trigger_event second, then the rest in their
-    VCD declaration order. Returns the script path."""
-    names = []
-    with open(flat, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if line.startswith("$var"):
-                parts = line.split()
-                if len(parts) >= 6:  # $var type size id name $end
-                    names.append(parts[4])
-    tcl = f"{os.path.splitext(flat)[0]}.tcl"
-    def _key(n: str) -> tuple:
-        return (0, 0) if n == "clock_cycle" else (1, 0) if n == "trigger_event" else (2, 0)
-    ordered = sorted(names, key=_key)
-    sigs = " ".join("{%s}" % n.replace("{", "").replace("}", "") for n in ordered)
-    lines = [f"gtkwave::addSignalsFromList {{{sigs}}}"]
-    if "trigger_event" in names:
-        # Select trigger_event and jump to its first real rising edge: the
-        # initial $dumpvars sample at t=0 counts as an edge, so two skips.
-        lines += ["gtkwave::highlightSignalsFromList {{trigger_event}}",
-                  "gtkwave::findNextEdge",
-                  "gtkwave::findNextEdge"]
-    lines.append("gtkwave::/Time/Zoom/Zoom_Full")
-    with open(tcl, "w", encoding="gbk") as f:
-        f.write("\n".join(lines) + "\n")
-    return tcl
-
-
-def _flatten_vcd(vcd: str) -> str:
-    """Copy the VCD next to the original with signal names shortened to
-    their last hierarchy segment (e.g. 'top/u_inst/foo[3:0]' -> 'foo[3:0]'),
-    so the GTKWave signal list stays readable. Returns the copy path."""
-    stem, ext = os.path.splitext(vcd)
-    flat = f"{stem}_flat{ext}"
-    out = []
-    with open(vcd, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if line.startswith("$var"):
-                parts = line.split()
-                if len(parts) >= 6:  # $var type size id name $end
-                    parts[4] = parts[4].rsplit("/", 1)[-1]
-                    line = " ".join(parts) + "\n"
-            out.append(line)
-    with open(flat, "w", encoding="utf-8") as f:
-        f.write("".join(out))
-    print(f"Shortened signal names -> {flat}")
-    return flat
-
-
 def cmd_config(args):
     """Open config.json in the system editor for manual management."""
     if args:
@@ -1594,6 +1491,11 @@ def main():
     # Explicit HqFPGA GUI launch
     if first == '-hqui':
         cmd_gui(args[1:])
+        return
+
+    if first == '-wave':
+        from .wave import run
+        run(args[1:])
         return
 
     if first == '-insight_x':
@@ -1970,11 +1872,6 @@ def main():
     # Cable
     if first == '-cable':
         cmd_cable(args[1:])
-        return
-
-    # Open captured waveform
-    if first == '-wave':
-        cmd_wave(args[1:])
         return
 
     # HqInsight
