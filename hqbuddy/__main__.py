@@ -176,6 +176,7 @@ Project:
                                         Auto-generate clock constraints SDC (tc.autogen).
                                         BROKEN on FT110126: tc.* is silently empty —
                                         use -analyze clocks.rpt and hand-write instead
+  -rtl [action] [<.hqprj>] [--json]   RTL 层次、参数、宏、时钟域和离线模块框图，详见 -rtl -h
   -analyze [<.hqprj>] [-n N] [-detail] Pre-implementation design analysis: synthesize once
                                         [-toggle_rate X] [-o <dir>]      (no P&R), write clock / fanout /
                                         clock-domain / hierarchy / power / loop reports
@@ -1430,6 +1431,10 @@ def main():
         from .insight_x import run
         run(args[1:])
         return
+
+    if first == '-rtl':
+        from .rtl import run
+        return run(args[1:])
 
     # Help (anywhere: 'hqbuddy -build -h' shows help instead of
     # treating -h as a project path)

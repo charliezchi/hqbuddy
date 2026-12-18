@@ -10,6 +10,7 @@ description: Use when working with XiST HqFpga FPGA development - .hqprj project
 ## 执行途径（按优先级选择）
 
 1. **hqbuddy 封装**（首选，已处理版本解析与路径；完整用法见 references/hqbuddy.md）：
+   - RTL 查询（3.69.1+）：`hqbuddy -rtl tree [工程.hqprj] --json` 取模块引用表，`-rtl params 实例路径 --base hex --json` 查实际值（可选 ascii），`-rtl macros|inactive|clocks|domains --json` 分项取证，批量用 `-rtl all --json`，顶层实例树、分层框图、I/O 和参数用 `-rtl view -o rtl.html`。无工程传 `-f rtl.f -top 顶层 -family SEAL`，按需追加 -I / -D。IP / NETLIST 默认只保留接口层次，all 的 logic 为本层 RTL 逻辑块，检查 warnings 和 unmapped，时钟域仅按局部网表连接汇总，不能据空列表排除时钟或 CDC。
    - `hqbuddy -native [syn|route|bit|status] [<.hqprj>]` — 无 GUI 执行并保存到 hq_run，默认 bit。GUI 接续前等待命令结束。旧结果冲突时核对后再用 -rebuild 归档重建。
    - `hqbuddy -flow [<.hqprj>]` — 生成完整实现流程 TCL（`hq_tcl/run_hqprj.tcl`；**只生成不执行**，再用 `hqbuddy -cmd run_hqprj.tcl` 执行）；`-flow -looptdo` 只生成独立脚本 `hq_tcl/run_looptdo.tcl`
    - 优化扫描（3.66.0）：`-seed_sweep` 与 `-build -looptdo` 统一使用工程级 `hq_opt/`（`summary.json/csv`、`best/`、`.work/runs/<run_id>/`），只验收当前批次产物并原子发布；`-opt status|list|select|clean [--json]` 查看/选择/清理；`-xpn/-xpn2bin/-eco --opt` 使用选定候选 XPN；`-ins`/`-ins_x` 扫描当前仅导出候选
