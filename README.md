@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.66.0
+3.66.1
 
 ## 功能特点
 
@@ -754,7 +754,7 @@ hqbuddy -encrypt top.v -po               :: 只加密 protect begin/end 块
 
 ### 启动 GUI
 
-`-hqui` 启动 HqFPGA GUI（hqui），参数透传；将 `.hqprj` 文件路径作为首个参数传入可直接打开对应工程（注册文件关联后，双击 `.hqprj` 文件也会触发）。无参数运行显示帮助，不再隐式启动 GUI。
+`-hqui` 启动 HqFPGA GUI（hqui），参数透传。通过 hqbuddy 启动时，HQUI 的标准输出和错误日志不再写入终端，hqbuddy 仍会提示启动失败。将 `.hqprj` 文件路径作为首个参数传入可直接打开对应工程（注册文件关联后，双击 `.hqprj` 文件也会触发）。无参数运行显示帮助，不再隐式启动 GUI。
 
 ```bat
 hqbuddy -hqui         # 启动 GUI

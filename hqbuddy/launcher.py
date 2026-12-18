@@ -92,9 +92,17 @@ def launch_tool(version: dict, tool: str, extra_args: list) -> None:
 
     try:
         if tool in ('hqui', 'hqdnload'):
-            # GUI tools: detach so we don't block the terminal
-            creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-            subprocess.Popen(cmd, creationflags=creationflags, close_fds=True)
+            # Electron can reattach to the parent's console after DETACHED_PROCESS.
+            # Give HQUI a hidden console and explicit NUL handles instead.
+            if tool == 'hqui':
+                subprocess.Popen(
+                    cmd, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                )
+            else:
+                creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                subprocess.Popen(cmd, creationflags=creationflags, close_fds=True)
             print(f"Launched {tool} v{version['semver']} (build {version['build']})")
         else:
             # CLI tool: run in foreground, inherit stdin/stdout/stderr
