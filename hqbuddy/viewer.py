@@ -52,13 +52,13 @@ def locate_xpn(xpn_path: str | None, cmd: str, routed: bool = True) -> str:
         Absolute XPN path (exits on error).
     """
     if xpn_path is None:
-        candidates = sorted(glob.glob("*.xpn"))
+        candidates = sorted(glob.glob("*.xpn") + glob.glob("hq_xpn/*.xpn"))
         if not candidates:
-            print(f"Error: no .xpn file in the current directory "
+            print(f"Error: 当前目录和 hq_xpn 下均未找到 XPN "
                   f"(pass one explicitly: hqbuddy {cmd} <file.xpn>)")
             sys.exit(1)
         if len(candidates) > 1:
-            print("Error: multiple .xpn files in cwd, pass one explicitly:")
+            print("Error: 找到多个 XPN，请明确指定文件。")
             for c in candidates:
                 print(f"  {c}")
             sys.exit(1)

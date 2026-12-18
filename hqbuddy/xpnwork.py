@@ -1,0 +1,180 @@
+"""Project-local ownership, history and atomic publication of XPN artifacts."""
+import gzip
+import json
+from pathlib import Path
+import re
+import zlib
+
+from .native import digest, require, write
+from .physical import Index, sha
+
+
+def root_for(path):
+    return path.parent if path.parent.name.lower() == "hq_xpn" else path.parent / "hq_xpn"
+
+
+def read_json(path, default=None):
+    if not path.exists() and default is not None:
+        return default
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(pairs) == len(obj), f"JSON 含重复字段 {path}。")
+        return obj
+    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+
+
+def revision(text):
+    require(isinstance(text, str) and re.fullmatch("[a-f0-9]{64}", text), "历史索引损坏。")
+    return text
+
+
+def commit(changes):
+    """Restore published files if a later rename fails (e.g. a GUI file lock)."""
+    old = {}
+    try:
+        for path, data in changes.items():
+            require(not path.is_symlink(), f"拒绝写入链接 {path}")
+            previous = path.read_bytes() if path.exists() else None
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write(path, data)
+            old[path] = previous
+    except BaseException:
+        for path, data in reversed(old.items()):
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                write(path, data)
+        raise
+
+
+def encode(obj):
+    return json.dumps(obj, ensure_ascii=False, indent=2).encode()
+
+
+class Workspace:
+    def __init__(self, base):
+        self.base = base
+        self.root = root_for(base)
+        self.work = self.root / ".work"
+        self.eco = self.root / (base.stem + "_eco.xpn")
+        require(self.work.resolve() == self.work, "工作目录不支持链接或重定向。")
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.meta = self.work / "manifest.json"
+        self.records = read_json(self.meta, {})
+        self.record = self.records.setdefault(str(base), {})
+        for other, record in self.records.items():
+            if record.get("history") and Path(other) != base:
+                require(not (Path(other).stem.casefold() == base.stem.casefold()),
+                        "不同基线的 ECO 输出重名，请使用独立工作目录。")
+        self.stack = self.record.setdefault("history", [])
+
+    def index(self, path):
+        data = path.read_bytes()
+        # Cache one parsed index for the active design. Never trust it for edits.
+        cache = self.work / "index.gz"
+        key = sha(data)
+        try:
+            if cache.is_file():
+                header, raw = gzip.decompress(cache.read_bytes()).split(b"\n", 1)
+                if header == f"3 {key} {sha(raw)}".encode():
+                    return Index(data, json.loads(raw))
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, EOFError, zlib.error):
+            pass
+        idx = Index(data)
+        raw = json.dumps(idx.info, separators=(",", ":")).encode()
+        write(cache, gzip.compress(f"3 {key} {sha(raw)}\n".encode() + raw, 1))
+        return idx
+
+    def active(self):
+        require(self.base.is_file(), f"缺少基线 {self.base}")
+        if self.stack:
+            require(digest(self.base) == self.record["base_sha256"], "基线变化，拒绝继续 ECO。")
+            require(self.eco.is_file() and digest(self.eco) == self.stack[-1]["after"],
+                    "ECO 文件缺失或已在外部修改。")
+            return self.eco
+        return self.base
+
+    def invalidate(self, source, changes):
+        for name, receipt in list(self.record.get("bins", {}).items()):
+            if receipt["source"] == str(source):
+                path = Path(name)
+                if path == self.root / (source.stem + ".bin") and path.is_file():
+                    require(digest(path) == receipt["sha256"], f"BIN 已被外部修改，拒绝替换 {path}")
+                    changes[path] = None
+                del self.record["bins"][name]
+
+    def publish(self, changes):
+        changes[self.meta] = encode(self.records)
+        commit(changes)
+
+    def export(self, idx, origin, overwrite):
+        same = self.base.exists() and digest(self.base) == idx.key
+        require(same or not self.stack, "存在 ECO 修改，请先回滚或另选 -o 导出。")
+        changes = {}
+        if not same:
+            if self.base.exists():
+                require(overwrite or self.record.get("export_sha256") == digest(self.base),
+                        f"目标未受管理或已被修改，请另选 -o 或显式 --overwrite：{self.base}")
+            self.invalidate(self.base, changes)
+            changes[self.base] = idx.data
+        self.record.update(origin=origin, export_sha256=idx.key)
+        self.publish(changes)
+
+    def save_bin(self, source, dest, data, receipt, overwrite):
+        bins = self.record.setdefault("bins", {})
+        prior = bins.get(str(dest), {})
+        require(self.work not in dest.parents, "请勿覆盖内部工作文件。")
+        if dest.exists():
+            require(overwrite or (prior.get("source") == str(source) and prior.get("sha256") == digest(dest)),
+                    f"BIN 已存在且来源不同或内容被改动，请另选 -o 或显式 --overwrite：{dest}")
+        require(digest(source) == receipt["source_sha256"], "生成期间 XPN 已变化，未发布。")
+        bins[str(dest)] = dict(receipt, source=str(source))
+        self.publish({dest: data})
+
+    def apply(self, before, after, patch):
+        require(digest(self.active()) == before.key, "操作期间输入发生变化。")
+        require(before.key != after.key, "修改没有产生变化。")
+        require(not self.eco.exists() or self.stack, f"目标已有其他文件 {self.eco}")
+        changes = {}
+        if self.stack:
+            changes[self.work / "history" / (before.key + ".gz")] = gzip.compress(before.data, 1)
+        else:
+            self.record["base_sha256"] = before.key
+        self.stack.append(dict(before=before.key, after=after.key, patch=patch))
+        if len(self.stack) > 10:
+            self.stack.pop(0)
+        self.invalidate(self.eco, changes)
+        changes[self.eco] = after.data
+        self.publish(changes)
+        self.prune()
+
+    def rollback(self, all_steps):
+        require(self.stack, "没有可回滚的修改。")
+        self.active()
+        key = self.stack[-1]["before"]
+        if all_steps or key == self.record["base_sha256"]:
+            self.stack.clear()
+            data = None
+        else:
+            data = gzip.decompress((self.work / "history" / (revision(key)+".gz")).read_bytes())
+            require(sha(data) == key, "历史文件校验失败。")
+            self.stack.pop()
+            if not self.stack:
+                self.stack.append(dict(before=self.record["base_sha256"], after=key, patch="checkpoint"))
+        changes = {self.eco: data}
+        self.invalidate(self.eco, changes)
+        self.publish(changes)
+        self.prune()
+        return dict(xpn=str(self.active()), remaining=len(self.stack))
+
+    def prune(self):
+        keep = {h["before"] for r in self.records.values() for h in r.get("history", [])}
+        for path in (self.work / "history").glob("*.gz"):
+            if re.fullmatch("[a-f0-9]{64}", path.stem) and path.stem not in keep:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass

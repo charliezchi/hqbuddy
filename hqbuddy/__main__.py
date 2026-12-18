@@ -19,8 +19,6 @@ from .flow import run_flow, run_flow_bin_only, run_flow_looptdo, _check_bitstrea
 from .flow import _scan_flow_hooks, flow_dir, existing_script, TCL_DIR
 from .flow import run_seed_sweep
 from .syncprj import run_sync_prj, prj_from_header
-from .xpn import run_xpn, run_xpn_inspect
-from .xpn2bin import run_xpn2bin
 from .ffloc import run_ffloc
 from .heatmap import run_heatmap
 from .viewer import run_floorplan, run_routing
@@ -35,7 +33,6 @@ from .pinmap import run_pinmap
 from .autosdc import run_autosdc
 from .bitinfo import run_bitinfo
 from .ipdoc import run_ipdoc
-from .eco import run_eco
 from .gatesim import run_gatesim
 from .serv import run_serv
 from .tinysoc import cmd_tinysoc
@@ -74,22 +71,9 @@ Project:
   -sync_prj [<tcl>] [<.hqprj>]         Reverse-update .hqprj from a -flow TCL (edits in the TCL are
                                         written back to the project; .hqprj defaults to the path in
                                         the TCL header comment, .tcl to <prj_dir>/hq_tcl/run_hqprj.tcl)
-  -xpn [<.hqprj>] [-o <file>] [-no_open]
-                                        Generate XPN from the PRODUCT flow route result
-                                        (hq_run; run -native route first).  -no_open skips
-                                        auto-opening (agent/silent use)
-    -ins [-from_src]                    From the INSIGHT flow result instead (hqins_impl;
-                                        run -insight -run first).  -from_src auto-runs
-                                        that flow when the route result is missing
-                                        (source-to-XPN in one command; needs an existing
-                                        HqInsight project with registered signals)
-  -xpn inspect <file.xpn>              Parse an XPN physical netlist: design/device/
-                                        component stats/IO list (single .xpn in
-                                        cwd auto-detected when file omitted)
-  -xpn2bin [<.xpn>] [-o <file>]        Convert XPN to BIN, then auto-download to board
-                                        (multiple .xpn in cwd: convert all + report,
-                                         then open the GUI downloader)
-    -no_dl                              Only generate BIN, skip download
+  -xpn [工程.hqprj] [-ins|-ins_x]       导出布线网表到 hq_xpn/，--build 可补齐实现
+  -xpn2bin [文件.xpn] [-o 文件.bin]      生成 BIN，显式 --dl 才下载
+  -xpn inspect|find|cell|net|trace|clock|diff|status|bin [--json]
   -heatmap [<.xpn>] [-o <file>]        Routing heatmap: generate the rtheatmap
                                         viewer JSON from a routed XPN and open it
                                         (a single .xpn in cwd is used automatically;
@@ -227,15 +211,13 @@ Tools:
   -simlib [<dir>]                       Compile XiST simulation library
   -bitinfo <file.bin> [...]             Parse XiST FPGA bitstream headers (design/device/date/size;
   -ipdoc <ip> [--list] [--no_open]      Locate & open an IP's UG user manual from the
-  -eco <routed.xpn> --script <eco.tcl>  Batch ECO: xpn.read -> eco.init -> script ->
+  -eco plan|apply|force|query|script|probe|status|verify|diff|bin|rollback [--json]
   -gatesim <routed.xpn> --tb <tb.v>     Gate-level timing sim
   -serv [REPL] | -serv -f <file.tcl>   Resident hqfpga session (eval server, one connection):
                                         state persists across commands; ASCII commands only
                                         (Chinese content: use -f with an ANSI/GBK file): export netlist+SDF,
                                         [--top n] [--sdf-instance p]     vlog+vsim SDF annotate (-sdfmax/min/typ),
                                         [--time dur] [--work dir]        run + SDF error report (needs XiST lib via -simlib)
-                                        [-o <out.xpn>]            xpn.write -> eco.end (script = ECO
-                                        modifications only; no eval server needed)
                                         ipdepot (fuzzy name match; full index in the skill)
                                         glob allowed; read-only, no hqfpga session)
   -cmd [<file>]                         Launch hqfpga CLI (with TCL script, or interactive if omitted)
@@ -782,75 +764,6 @@ def cmd_build_fpga(args):
     from .flow import _run_hqfpga
     _run_hqfpga(version['hqfpga_path'], flow_tcl, work_dir)
     _check_bitstream(work_dir, started)
-
-
-def cmd_xpn(args):
-    """Generate XPN file from routed design.
-
-    All flags (-ins/-no_open/-from_src) are position-independent; a project
-    path may appear anywhere.  Unknown flags are rejected instead of silently
-    dropped (a silently-ignored -ins used to fall back to product-flow mode
-    and mislead the user into debugging the wrong database)."""
-    hqinsight = False
-    open_file = '-no_open' not in args
-    from_src = '-from_src' in args
-    rest = []
-    for a in args:
-        if a == '-ins':
-            hqinsight = True
-        elif a in ('-no_open', '-from_src'):
-            pass
-        else:
-            rest.append(a)
-
-    unknown = [a for a in rest if a.startswith('-') and a != '-o'
-               and not a.startswith('-o')]
-    if unknown:
-        print(f"Error: unknown -xpn option(s): {' '.join(unknown)}")
-        print("  (flags are position-independent; supported: -ins -no_open -from_src -o <file> [<.hqprj>])")
-        sys.exit(1)
-
-    hqprj_path, output_name = _parse_args_with_output(rest)
-    run_xpn(hqprj_path, output_name, hqinsight, open_file=open_file, from_src=from_src)
-
-
-def cmd_xpn2bin(args):
-    """Convert XPN file(s) to BIN file(s)."""
-    xpn_path = None
-    bin_path = None
-    download = True
-
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == '-no_dl':
-            download = False
-            i += 1
-        elif a == '-o':
-            if i + 1 >= len(args):
-                print("Error: -o requires an output name")
-                sys.exit(1)
-            bin_path = args[i + 1]
-            i += 2
-        elif a.startswith('-o'):
-            bin_path = a[2:]
-            i += 1
-        elif a.startswith('-'):
-            print(f"Error: unknown option: {a}")
-            sys.exit(1)
-        elif xpn_path is None:
-            xpn_path = a
-            i += 1
-        else:
-            print(f"Error: unexpected argument: {a}")
-            sys.exit(1)
-
-    if bin_path and not xpn_path:
-        print("Error: -o requires an explicit .xpn file "
-              "(batch mode converts all .xpn with default names)")
-        sys.exit(1)
-
-    run_xpn2bin(xpn_path, bin_path, download)
 
 
 def cmd_heatmap(args):
@@ -1493,6 +1406,11 @@ def main():
         cmd_gui(args[1:])
         return
 
+    if first in ('-xpn', '-xpn2bin', '-eco'):
+        from .xpn import run
+        run(first, args[1:])
+        return
+
     if first == '-wave':
         from .wave import run
         run(args[1:])
@@ -1660,11 +1578,6 @@ def main():
         run_ipdoc(args[1:])
         return
 
-    # Batch ECO on a routed XPN (vendor eco.* family, no eval server)
-    if first == '-eco':
-        run_eco(args[1:])
-        return
-
     # Gate-level timing simulation (SDF annotate via ModelSim)
     if first == '-gatesim':
         run_gatesim(args[1:])
@@ -1752,28 +1665,6 @@ def main():
     # Reverse-update .hqprj from a -flow TCL
     if first == '-sync_prj':
         cmd_sync_prj(args[1:])
-        return
-
-    # XPN (normal and hqinsight modes)
-    if first == '-xpn':
-        if args[1:] and args[1] == 'inspect':
-            if len(args) < 3:
-                print("Usage: hqbuddy -xpn inspect <file.xpn>")
-                print("       (no file: works when exactly one .xpn is in cwd)")
-                cands = sorted(glob.glob("*.xpn"))
-                if len(cands) == 1:
-                    run_xpn_inspect(cands[0])
-                else:
-                    sys.exit(1)
-            else:
-                run_xpn_inspect(args[2])
-            return
-        cmd_xpn(args[1:])
-        return
-
-    # XPN to BIN
-    if first == '-xpn2bin':
-        cmd_xpn2bin(args[1:])
         return
 
     # Routing heatmap viewer JSON from routed XPN

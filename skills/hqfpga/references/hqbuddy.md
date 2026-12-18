@@ -6,7 +6,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 ## 退出码语义（agent 判成败用这个，别靠输出文本）
 
-- 常规约定：`0` = 成功；`1` = 失败（含所有 `Error:` 路径）；`-doctor` 任一 FAIL → 1；批量 `-xpn2bin` 任一失败 → 非零。
+- 常规约定：`0` = 成功；`1` = 失败（含所有 `Error:` 路径）；`-doctor` 任一 FAIL → 1。
 - **`-flow` 的 0 只代表 TCL 生成成功，不代表实现流程跑通**（它根本不执行流程）；`-build` 才带产物校验（无新鲜 .bin/.bit → 非零）。
 - hqfpga 子进程崩溃码（如 4294967295）已被归一化为 1。
 
@@ -65,8 +65,8 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -analyze [<.hqprj>] [-n N] [-detail] [-toggle_rate X] [-o <dir>]` — **实现前设计体检**：综合一次（不 P&R），六类报告落 `<工程根>/analysis/`（clocks/fanout/clkdom/hier/power/loop.rpt，重跑只覆盖本工具 .rpt）+ stdout 摘要。FT110126 实测格式：`nl.clock.detect`/`ta.clock.list` 是返回值式（已 puts 捕获）、扇出排行需先 `nl.flatten -nmnc`、功耗需布线后设计（优雅降级）、`nl.hier.report` 该版本无输出；每段 catch 防护
 - `hqbuddy -autosdc <src.hqprj> [-period ns] [-o out.sdc]` — **FT110126 上不可用**（tc.autogen 批处理会话静默无输出，疑似厂商变更）；用 `-analyze` 的 clocks.rpt 按时钟清单手写 SDC 替代
 - XPN 可视化三件套（均从布线后 XPN，`-no_open` 静默、`-lang chs|eng`）：`-heatmap`（rtheatmap 热力图 JSON，只布局的 XPN 出全零图）、`-floorplan`（ChipEditor 布局图，只需布局）、`-routing`（rtviewer 布线图）；`-ffloc <clk_net> [<.xpn>]` — 导出某时钟域全部 SLICE FF 物理位置（官方 extr_slice_ff_loc 移植）
-- `hqbuddy -xpn [<.hqprj>] [-o <out>] [-no_open] [-ins [-from_src]]` — 生成 XPN 物理网表（普通读 hq_run / `-ins` 读 hqins_impl；两条流的库不通用；`-from_src` 布线结果缺失时自动补跑 insight 实现）；`-xpn inspect [<file.xpn>]` — 解析 XPN 结构摘要（cwd 唯一 .xpn 可省略文件名）
-- `hqbuddy -xpn2bin [<.xpn>] [-o <out>] [-no_dl]` — XPN 转 BIN：单个成功后自动探测板上型号并下载；批量时全部转换后拉起 `-dl`，任一失败退出码非零
+- `hqbuddy -xpn [工程] [-ins|-ins_x] [--build] --json` — 导出到 hq_xpn/。网表分析与修改见 [XPN 与 ECO](xpn.md)。
+- `hqbuddy -xpn2bin [文件.xpn] [-o 文件.bin]` — 只生成。确认需要下载后加 `--dl`。
 - `hqbuddy -bitinfo <file.bin> [...] [--json]` — 纯 Python 解析 XiST 位流头（设计名/器件/架构/日期/大小；与 -dl 同一解析器；只读无会话），下载前核对 bin 身份
 
 ## 管脚工作流
@@ -131,9 +131,9 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -analyze --routed <布线后.xpn>` — 对布线后数据库跑六类分析（功耗真数据、层次报告可用；3 秒级）
 - `hqbuddy -regression --offline` — 自包含离线回归（9 项，免基线/板卡）
 - `hqbuddy -gatesim <routed.xpn> --tb <tb.v>` — 门级时序仿真一键化（XPN→网表+SDF 导出→vsim SDF 注解自动实例探测→gatesim.rpt；TB 需 xsGSR/xsPWR；布线后网表只需 XiST 库，U_PRIM 仅 EDIF 流程需要——FT110126 实测 SDF 注解 0 error）
-- `hqbuddy -eco --query/--force-signal/--set-lut` — ECO 便捷子命令（两阶段查询、SLICE FF 一键钉死 A/B 侧通吃、A6LUT 方程改写；文本级免重布）
+- `hqbuddy -eco plan/apply/force/query/script/probe/status/diff/verify/bin/rollback` — 用 `--xpn` 指定基线，先预览补丁，核对影响后再应用。
 - `hqbuddy -flow/-build --hook STEP="script"` — 官方 ::HQ.DEBUG.STEP.* 阶段钩子注入（26 步白名单；综合/P&R 中途免重跑取现场）
-- `hqbuddy -eco <routed.xpn> --script <eco.tcl> [-o <out.xpn>]` — 批处理 ECO：布线后 XPN 上跑 eco.* 修改并局部重布（脚手架全包，无需 eval server；实测通）
+
 - `hqbuddy -ipdoc <ip> [--list] [--no_open]` — 定位并打开 IP 的 UG 用户手册（ipdepot 模糊匹配；全量索引见 references/ip_doc_index.md）
 - `hqbuddy -tinysoc <sub>` — Tiny_SoC（RISC-V 软核，Seal 5000 全系 SA5Z/SA5T + SL2S/SL2D-25E）嵌入式软件全链：`new`（非交互生成 .hqip+ipgen，外设开关 `--uart0/--gpio/--plic` 等）、`fw <fw.bin|fw.elf>`（固件切 4 个 BIN lane 写回 .hqip 并重生成 IP——改固件=一条命令）、`bin`（仅切分，bin_regen 等价）、`sim --tb <tb.v>`（明文网表导出+ModelSim 网表仿真，TB 内置 UART 帧解码直接回显固件输出）、`list`、`ocd`（OpenOCD 指引+cpu0.yaml 最小替代+适配器要求）、`boardtest --detect|--loopback`（板测封装：detect_model 器件核对；环回小工程 build+下载+串口回显自检，缺省引脚 L23/K26/D19=SA5T-100 D0A2 官方 demo）。new 支持 --prj <proj> 自动挂载，并生成 tinysoc_template.sdc/upc + tinysoc_ports.txt 约束模板（端口从 _DESC.TXT 提取）；-doctor 对含 Tiny_SoC 网表的工程增加预检（sys_clk 约束/TCK≤10MHz/chk_clkio 提醒/uart0_txd 落脚提醒）。**实测定音**：BIN_k=固件每字第 k 字节（$readmemb 8bit/行）；UART0=0x81000000；Config[2:0]=DataLength（实际位=值+1）；波特率=clk/((div+1)*(DL+1))。裸机三坑（SP 初始化/_start 置顶/FIFO 轮询）模板已规避（templates/tinysoc_fw/ + tinysoc_tb.v）。详见 references/tiny_soc.md
 - 安装目录资源地图（eco_editor/xsberteye/MS-MPI/lpp/cmd.xml/错误码目录/原语模板/阶段钩子等未封装资源）：见 references/install_tree.md

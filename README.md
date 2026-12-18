@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.64.0
+3.65.0
 
 ## 功能特点
 
@@ -15,13 +15,13 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **路径解析**：自动将 `$WORK_DIR$` 替换为 `.hqprj` 文件所在目录的绝对路径
 - **Flow TCL 生成**：通过 `hqprj2tcl` 生成实现流程 TCL（只生成不执行，用 `-cmd` 执行），支持 `-looptdo` 与 `-bin_only` 模式
 - **OOC 综合（不插 IO buffer，3.53.0）**：只执行官方流程的综合段并禁止插入 IO 单元（`design.tdomap -no_ioins`），把一个或多个 `.v` 源文件（或整个 `.hqprj`）综合成**单一** Verilog 网表（`-ooc`）；映射前后用 `nl.report` 的 IO 单元计数自证未插入 IO buffer（有插入或无法证明均非零退出），RTL 显式例化的 IO 原语原样保留
-- **XPN 生成**：从布线后的设计生成 XPN 文件（生成后自动打开；`-no_open` 静默）。前置条件：**对应实现流的布线结果必须已存在，且两条流的库不通用**——普通模式读产品流 `hq_run`（先 `-native route`），`-ins` 模式读 insight 流 `hqins_impl`（先 `-insight -run`）；`-ins -from_src` 源码直达：布线结果缺失时自动补跑 insight 实现（一条命令源码到 XPN）
+- **XPN 物理网表**　从普通工程、原生 Insight、Insight X 导出布线结果，按组件、原语、位置或网络查询连接与时钟。
 - **Git 工程定义（3.56.0）**：提交 `hqbuddy.toml` 和项目输入，检出后运行 `hqbuddy -prj apply` 重建本地工程。GUI 运行状态与文件时间戳不进入配置。
 - **工程文件管理**：增删、启停和顶层设置共用工程锁、批量校验与备份。具备配套引擎时，写入前调用官方 Tcl 的 `readOptV3` 核对生效清单。
 - **HqInsight 在线调试**：从零初始化/选信号/插桩/触发/抓波形全 CLI 闭环（`-insight`）；触发支持算术比较、开闭区间范围、边沿（含 BOTH）、NOT 取反与任意 N 条件 AND/OR 链（同信号条件自动折叠）；插桩产物校验；改 RTL/IP 后 `-refresh` 原地重建插桩产物（总是重插桩刷新信号库，RTL 逻辑/属性改动可靠带入；保留信号选择与触发条件，等价 GUI 保存）；`-capture` 支持自定义超时与输出前缀
 - **Insight X**　`-insight_x` 按实例路径选取探针，通过单个 JTAGF 同时抓波、读回和接管输入，支持 JSON 输出。
 - **插桩实现可靠性（3.48.0）**：`-insight -run` 统一新鲜度入口——构建清单对源文件顺序/内容、include、IP 依赖、器件、工具版本、探针选择与采样参数做内容指纹，任一变化自动重插桩再实现；实现走私有构建目录分阶段验收（synth/pack/place/route/bitgen 逐段 `@STAGE` 标记 + 产物核对），全通过才发布到 `hqins_impl`，失败保留上次可用结果与失败现场；位流头与工程比对防旧/伪产物发布；全程不弹下载器窗口（旧官方流程用 `--legacy` 兜底）。`-program` 显式下载已验收位流（清单 hash 校验 + 时序违例门槛 + 编程记录）；`-capture` 校验 TDO 一致性并对 VCD 自证（样本连续、触发位置与布防偏移一致）；采样时钟周期自动从 SDC 对齐到 DDF/.hqins（VCD 时间轴按真实时钟标注，可用 `-sample-period` 显式指定）；探针端点表 `probe_map.json` 固化实例路径/位序/采样域
-- **XPN 转 BIN**：将 XPN 文件通过 `design.bitgen` 转换为 BIN 比特流文件，成功后自动探测板上型号并下载（cable.exe `--Burst`，`-no_dl` 只生成不下载）；不指定 xpn 时批量转换当前目录所有 `.xpn` 并输出结果报告，多个 xpn 时不逐个下载，而是转换完后唤起 `-dl` GUI 下载器
+- **XPN 转 BIN 与 ECO**　默认仅生成位流。支持预览、批量补丁、厂商查询、差异检查和回滚。
 - **布线热力图**：从布线后的 XPN 生成 rtheatmap 查看器的输入 JSON 并自动打开 GUI 热力图（`-heatmap`），等价 GUI 的 Routing Heatmap Viewer（布线资源使用率按 tile/线型展示）；`-no_open` 静默生成（agent 用），`-o` 自定义输出，`-lang chs|eng` 查看器语言
 - **布局图/布线图**：从 XPN 生成官方查看器输入并自动打开 GUI——`-floorplan` 走 `dconv.dev2chipedit`/`dconv.xpn2chipedit` + ChipEditor 布局查看器（读布局信息，无需等布线），`-routing` 走 `rt.genRoutingResult` + rtviewer 布线查看器（逐 net 走线路径，需布线后 XPN）；选项与 `-heatmap` 一致；均为 hqfpga 官方用法（xpn_util.tcl）
 - **时钟域 FF 位置提取**：`-ffloc <clk_net>` 移植官方 `extr_slice_ff_loc`——导出某时钟域全部 SLICE FF 的物理位置清单（`R行C列.FF槽位  驱动信号名`），用于时钟区域/拥塞分析；只读布局数据，与布线无关
@@ -44,7 +44,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 - **下载器**：GUI 递归列出当前目录及子目录的 FPGA bitstream bin（按位流头 `FF 00 + XIST ASCII Bitstream` 识别，MCU 固件、HqInsight module_data 等非 FPGA bin 自动过滤），按目录分组显示（文件夹节点可折叠），列表展示位流头的设计名与器件，点击即用 cable.exe 下载，支持备注（`-dl`，detached 启动不阻塞终端）；带参数时透传 hqdnload
 - **线缆工具**：启动 cable.exe，透传所有参数（`-cable`）
 - **配置管理**：用系统编辑器打开 config.json 管理扫描路径和版本选择（`-cfg`）
-- **自动检测**：`-filelist`、`-flow`、`-xpn`、`-get_device` 可省略 `.hqprj` 路径，自动检测当前目录下的第一个 `.hqprj` 文件
+- **自动检测**：`-filelist`、`-flow`、`-get_device` 可省略 `.hqprj` 路径，自动检测当前目录下的第一个 `.hqprj` 文件
 
 ## 构建
 
@@ -220,45 +220,52 @@ hqbuddy -sync_prj prj/selftest.hqprj                     # 只给工程：TCL �
 
 **语义**：只更新 TCL 实际表达的设置，逐键输出 `[SET]` 变更报告，其余键原样保留；结尾重建 FILE_TIME/FILE_TIME_CST。器件名按 `DIE-速度+封装+温度` 拆回 DIE/SPEEDS/PACKAGES/CONDITION，多条 SDC/UPC 按 `{...}` 列表展开。RTL_11、MAP_1..4、PLACE_2..6、ROUTE_2..4、BGEN_13 等 hqprj2tcl 从不导出的键不在同步范围。已验证 round-trip：`hqprj2tcl` → `-sync_prj` → 再 `hqprj2tcl` 与原 TCL 逐行一致。
 
-### 生成 XPN（普通模式）
+### XPN 导出与生成 BIN
 
-> **三条实现的数据库互不通用（易踩）**：`-native route` 或 GUI 的布线结果在 `hq_run`（`-xpn` 普通模式读它）；`-insight -run` 的布线结果在 `hqins_run/.../hqins_impl`（`-xpn -ins` 读它）；`-seed_sweep -ins` 每个 seed 独立一份在 `seed_sweep_ins/seed<N>/`。布线 dump（`_step_run_route.dump`）是流程持久保留的中间产物——不存在通常意味着该流还没跑到布线，而不是"跑完被清理"。`-xpn -ins -from_src` 可在缺失时自动补跑 insight 实现（源码直达）。
+在只有一个工程的目录，先运行 `hqbuddy -xpn`，再运行 `hqbuddy -xpn2bin`。结果集中放在工程旁的 **`hq_xpn/`**。生成 BIN 默认不操作板卡。多个候选时交互终端可选编号，脚本请明确指定输入。
 
-从 `hq_run/hq_temp/_step_run_route.dump` 生成 XPN 文件。生成完成后会自动打开 XPN 文件。
-
-```bat
-hqbuddy -xpn                               # 自动检测，默认生成 hq.xpn
-hqbuddy -xpn example/ddrc_native_demo.hqprj
-hqbuddy -xpn -o my_design.xpn              # 自动检测，生成 my_design.xpn
-hqbuddy -xpn example/ddrc_native_demo.hqprj -o my_design.xpn
-hqbuddy -xpn -no_open                      # 静默生成，不自动打开（agent 用）
-hqbuddy -xpn -ins -from_src -o exp.xpn     # 源码直达：自动补 insight 实现再导出 XPN
+```powershell
+hqbuddy -xpn                                    # 普通工程，导出后打开 XPN
+hqbuddy -xpn demo.hqprj --build -no_open        # 需要时补齐 -native route
+hqbuddy -xpn -ins                               # 原生 Insight
+hqbuddy -xpn -ins_x                             # 当前验收通过的 Insight X 构建
+hqbuddy -xpn2bin hq_xpn/demo.xpn
+hqbuddy -xpn2bin hq_xpn/demo.xpn --dl           # 明确要求下载
 ```
 
-### 生成 XPN（hqinsight 模式）
+- 普通和原生 Insight 分别使用 `hq_run`、`hqins_run/hq_import/hqins_impl` 的 route dump。Insight X 使用当前构建的顶层布线 XPN。三条路径的默认文件名分别为 `demo.xpn`、`demo_ins.xpn`、`demo_ins_x.xpn`。已有有效探针工程或调试配置时，两种调试流也可加 `--build`。仅有 `hq_tcl` 结果时直接指定其中的布线 XPN。
+- 外部输入的 BIN、ECO 结果默认写到输入文件旁的 `hq_xpn/`，输入已在该目录时直接复用。导出或转换可加 `-o` 指定路径，相对路径从当前目录计算。覆盖未管理或手工改动的输出需显式 `--overwrite`。
+- `hq_xpn/.work/` 保存清单、单份压缩查询索引、有限的回滚记录和最近一次厂商失败日志。每次工具调用使用独立临时目录。修改后会撤下失效的默认 BIN，显式另存的文件由用户管理。请保留基线与工作目录一起使用。
+- 从 XPN 重生成的 BIN 可能省略器件条件后缀，长度与原构建也可能不同。通过头部核对和 bitgen 只能确认可生成位流，不能证明功能、时序或逐字节等价。ECO 下载会使原有联合调试下载记录失效。
 
-从 `hqins_run/hq_import/hqins_impl/hq_temp/_step_run_route.dump` 生成 XPN 文件（需先 `-insight -run`）。生成完成后会自动打开 XPN 文件（`-no_open` 静默）；布线结果缺失时加 `-from_src` 自动补跑 insight 实现流程（等价 `-insight -run`，实现现有插桩网表；需已 `-insight -init/-add` 登记 HqInsight 工程）。
+### Agent 网表分析与 ECO
 
-```bat
-hqbuddy -xpn -ins                          # 自动检测，默认生成 hq_ins.xpn
-hqbuddy -xpn -ins example/ddrc_native_demo.hqprj
-hqbuddy -xpn -ins -o my_ins_design.xpn     # 自动检测，生成 my_ins_design.xpn
-hqbuddy -xpn -ins example/ddrc_native_demo.hqprj -o my_ins_design.xpn
+所有命令可加 `--json`，输出单个对象并关闭自动打开。先检查退出码及 `ok`，成功读 `result`，失败读 `code`、`error`。列表使用 `--limit`、`--offset`，下一页偏移见 `next`。下例假定只有一个基线，否则分析及 ECO 命令加 `--xpn hq_xpn/demo.xpn`。
+
+```powershell
+hqbuddy -xpn inspect hq_xpn/demo.xpn --json
+hqbuddy -xpn find u_ctrl --type FF --limit 10 --json
+hqbuddy -xpn cell 'u_ctrl/state_reg[0]' --json
+hqbuddy -xpn net 'u_ctrl/enable' --json
+hqbuddy -xpn trace 'u_ctrl/enable' --backward --depth 2 --json
+hqbuddy -xpn clock --json
+hqbuddy -eco plan patch.json --json
+hqbuddy -eco apply patch.json --verify --json
+hqbuddy -eco diff --json
+hqbuddy -eco bin --json
+hqbuddy -eco rollback --json
 ```
 
-### XPN 转 BIN
+`patch.json` 示例，使用实际查询得到的完整实例名。建议将 plan 的 `before` 传给 apply 的 `--expect`，避免计划与执行之间的输入变化。
 
-将 `.xpn` 文件转换为 `.bin` 比特流文件。单个 xpn 转换成功后会自动通过 cable.exe 探测板上型号并下载到开发板（`--Burst`），因此使用时需保持开发板连接；`-no_dl` 只生成 bin 不下载。
-
-指定 `.xpn` 时只转换该文件；不指定时批量转换**当前目录下所有** `.xpn`，最后输出每个文件的生成结果报告（任一失败则以非零码退出）。有多个 xpn 时不逐个下载，转换完后会自动唤起 `-dl` GUI 下载器，由你选择要下载的 bin。
-
-```bat
-hqbuddy -xpn2bin                           # 批量转换当前目录所有 .xpn + 报告，完成后唤起 GUI 下载器
-hqbuddy -xpn2bin -no_dl                    # 批量转换，只生成不下载（也不唤起 GUI）
-hqbuddy -xpn2bin debug.xpn                 # 只转换 debug.xpn，默认生成 debug.bin 并自动下载
-hqbuddy -xpn2bin -o my_bitstream.bin debug.xpn   # 自定义输出路径（目录自动创建；-o 需指定 xpn）
-hqbuddy -xpn2bin debug.xpn -no_dl          # 只生成不下载
+```json
+[
+  {"op":"force","instance":"u_ctrl/state_reg[0]","value":1},
+  {"op":"lut","cell":"u_ctrl/decode","slot":"B6LUT","equation":"(B1@B2)"}
+]
 ```
+
+`force` 改变 FF 的 D 输入，时钟、使能和复位继续生效。当前限制在符合空闲资源条件的 SLICEL A/B 槽位。追踪以物理组件为单位，同一个 SLICE 可能打包了互不相关的逻辑。用 `-eco probe` 引出网络时须指定匹配的 `--io-type`，下载前仍须核对板级供电和连接。详细补丁、结构操作及限制见 [XPN 与 ECO 操作指南](skills/hqfpga/references/xpn.md)。
 
 ### 布线热力图
 
@@ -272,7 +279,7 @@ hqbuddy -heatmap -no_open t2.xpn           # 静默生成 JSON，不拉起查看
 hqbuddy -heatmap -lang eng t2.xpn          # 查看器英文界面（缺省 chs）
 ```
 
-典型工作流：`hqbuddy -build` 完成布局布线 → `hqbuddy -xpn` 导出布线后 XPN → `hqbuddy -heatmap hq.xpn`（热力图）/ `-routing hq.xpn`（逐 net 布线图）/ `-floorplan hq.xpn`（布局图）。
+典型工作流　`hqbuddy -native route` → `hqbuddy -xpn -no_open` → `hqbuddy -heatmap hq_xpn/demo.xpn`。布局和布线查看器也可显式传入该文件。
 
 ### 布局图 / 布线图查看器
 
@@ -301,7 +308,7 @@ hqbuddy -ffloc wscanclk                    # 当前目录只有一个 .xpn 时�
 hqbuddy -ffloc wscanclk t2.xpn -o ff1.txt  # 自定义输出路径
 ```
 
-完成后打印摘要（FF 数、slice 数、行列跨度）；时钟 net 名不存在或域内无 SLICE FF 时明确告警（net 名可用 `hqbuddy -xpn inspect` 核对）。多个时钟域就多条命令各跑一次。
+完成后打印摘要（FF 数、slice 数、行列跨度）；时钟 net 名不存在或域内无 SLICE FF 时明确告警（net 名可用 `hqbuddy -xpn clock` 核对）。多个时钟域就多条命令各跑一次。
 
 ### Insight X 独立跨层调试（3.63.0）
 
@@ -790,11 +797,9 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-flow [<file>] -looptdo`           | looptdo 模式：合成后运行`design.looptdo` 搜索优化参数                |
 | `-flow [<file>] -bin_only [<name>]` | bin-only 模式：仅生成`.bin`，不产生中间文件                          |
 | `-sync_prj [<tcl>] [<.hqprj>]`      | 把 `-flow` 生成的 TCL 反向写回 `.hqprj`（tcl 缺省 `<prj_dir>/hq_tcl/run_hqprj.tcl`；prj 缺省取 TCL 头注释源路径，其次 cwd 自动检测） |
-| `-xpn [<file>] [-o <file>]`         | 生成 XPN（普通模式），省略时自动检测，默认生成`hq.xpn`               |
-| `-xpn -ins [<file>] [-o <file>]`    | 生成 XPN（hqinsight 模式），省略时自动检测，默认生成`hq_ins.xpn`     |
-| `-xpn inspect <file.xpn>`           | 解析 XPN 物理网表：设计/器件/comp 统计/IO 列表 |
-| `-xpn2bin [<file>] [-o <file>]`     | 将 XPN 转换为 BIN 并自动下载到开发板；不指定 file 时批量转换当前目录所有 `.xpn` 并输出报告（多个 xpn 时转换完唤起 `-dl` GUI 下载器，不逐个下载） |
-| `-xpn2bin [<file>] -no_dl`          | 只生成 BIN 不下载                                                  |
+| `-xpn [工程] [-ins 或 -ins_x] [--build] [-o 文件.xpn]` | 导出布线 XPN，-no_open 关闭自动打开 |
+| `-xpn status/inspect/find/cell/net/clock/trace/diff` | 查询、追踪及比较物理网表 |
+| `-xpn2bin [文件.xpn] [-o 文件.bin] [--dl]` | 生成 BIN，仅 --dl 下载 |
 | `-heatmap [<.xpn>] [-o <file>]`     | 从布线后 XPN 生成 rtheatmap 查看器 JSON 并自动打开热力图（当前目录唯一 `.xpn` 时可省略；`-no_open` 静默、`-lang chs\|eng`） |
 | `-floorplan [<.xpn>] [-o <prefix>]` | 生成 ChipEditor 输入（cdev/cexpn）并自动打开布局图；只需布局无需布线；选项同 `-heatmap`（`-o` 为输出前缀） |
 | `-routing [<.xpn>] [-o <file>]`     | 生成 rtviewer 布线 JSON（逐 net 走线）并自动打开布线图；需布线后 XPN；选项同 `-heatmap` |
@@ -845,8 +850,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-tinysoc boardtest --detect|--loopback` | 板测封装：detect_model 器件核对；环回小工程（txd=rxd）自动 build+下载+串口回显自检（缺省引脚 L23/K26/D19）。new --prj 自动挂网表并生成 SDC/UPC 约束模板；-doctor 增加 Tiny_SoC 预检 |
 | `-doclist [关键词 ...]` / `-docget <关键词> [-o <dir>]` | 官网技术文档/附件目录与下载（数据源=安装树 DocumentTracker 缓存，GUI 跑一次即刷新；magic 校验，标题命名；Tiny_SoC 附件官网暂缺） |
 | `-pmic <sub> [--port COMn]` | 电源管理芯片控制（串口 115200）：`list` 扫描 COM 口（`BOARD?` 应答识别）、`status` 列出全部通道 v_init/实测电压/电流（`LOAD_CONFIG`）、`set <ch> <volt> [--force]` 设置通道电压（限幅 v_init±10%，写后回读确认，偏差>0.02V 报错退出） |
-| `-eco <routed.xpn> --script <eco.tcl> [-o <out.xpn>]` | 批处理 ECO：对布线后 XPN 执行 eco.* 修改并局部重布（xpn.read→eco.init→脚本→xpn.write→eco.end 全脚手架；脚本只写 ECO 修改；无需 eval server/GUI；FT110126 实测验证） |
-| `-eco --query <xpn> [comp关键字]` / `--force-signal <xpn> <comp> <实例名> <0|1>` / `--set-lut <xpn> <comp> <方程>` | ECO 便捷子命令：comp 索引与 program 明细两阶段查询；SLICE FF 一键钉死（AFFMUX/A*LUT 两处协同，A/B 侧通吃）；宽 LUT 方程改写——全部文本级免重布，改后 `-xpn2bin` 出 bin（--force-signal 输出与实板验证过的手工配方逐字节一致） |
+| `-eco plan/apply/force/query/script/probe/diff/status/verify/bin/rollback` | 基于原始 XPN 的 ECO 操作，支持 --json |
 | `-gatesim <routed.xpn> --tb <tb.v> [--top n] [--sdf-instance p] [--sdfmax|min|typ] [--time dur] [--work dir] [--no_run]` | 门级时序仿真一键化：布线后 XPN → 导出带位置门级网表+SDF → vlog+vsim SDF 注解（自动探测 TB 内 DUT 实例路径）→ SDF error 统计与 gatesim.rpt；TB 需例化 xsGSR/xsPWR（配方见 skill modelsim.md；实测 SDF 注解 0 error） |
 | `-serv`（交互 REPL）/ `-serv -f <file.tcl>` | 常驻 hqfpga 会话（eval server 单连接生命周期内多命令、状态持久、错误后健康；吞吐 2.7x 于逐条 `-cmd -e`；命令仅限 ASCII，中文内容用 -f + ANSI/GBK 文件） |
 | `-cmd [<file>]`                     | 通过 hqfpga CLI 执行 TCL 脚本（flow 生成的脚本比工程旧时警告重新 `-flow`）；缺省时进入 hqfpga 交互式 CLI |

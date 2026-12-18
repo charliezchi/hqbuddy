@@ -77,7 +77,7 @@ def _print_summary(txt_abs: str, clk: str) -> None:
     if n == 0:
         print(f"Warning: 0 FF locations extracted — clock net '{clk}' was "
               f"not found or drives no SLICEL/SLICEM FFs "
-              f"(check the exact net name, e.g. via -xpn inspect).")
+              f"(check the exact net name, e.g. via -xpn clock).")
         return
     rows = [int(re.match(r"R(\d+)C", s).group(1)) for s in locs]
     cols = [int(re.search(r"C(\d+)", s).group(1)) for s in locs]
@@ -121,7 +121,7 @@ def run_ffloc(clk: str, xpn_path: str | None = None,
         print(f"Error: FF location file was not generated: {txt_abs}")
         print(f"  Check the hqfpga output above — common causes:")
         print(f"  - clock net '{clk}' not found in this XPN (verify with:")
-        print(f"      hqbuddy -xpn inspect {os.path.basename(xpn_abs)});")
+        print(f"      hqbuddy -xpn clock --xpn {os.path.basename(xpn_abs)});")
         print(f"  - xpn.read failed (input must be a text-format .xpn, not .cexpn/.edif).")
         sys.exit(1)
 
