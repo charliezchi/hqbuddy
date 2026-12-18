@@ -65,14 +65,16 @@ Global:
 Project:
   -filelist [<.hqprj>] [-o <file>]     Extract FILE_SRC filelist
   -flow [<.hqprj>] [-o <file>]         通过 hqprj2tcl 在 hq_tcl 下生成脚本
-    -looptdo                            Looptdo mode (synthesis + looptdo)
+    -looptdo                            仅生成独立脚本 hq_tcl/run_looptdo.tcl（不综合、不搜索），并打印可执行命令
     --hook STEP="script" [--hook-file f]  Inject official ::HQ.DEBUG.STEP.* debug hooks
     -bin_only [<name>]                  Bin-only mode (synthesis -> bitgen, no intermediate files)
   -sync_prj [<tcl>] [<.hqprj>]         Reverse-update .hqprj from a -flow TCL (edits in the TCL are
                                         written back to the project; .hqprj defaults to the path in
                                         the TCL header comment, .tcl to <prj_dir>/hq_tcl/run_hqprj.tcl)
-  -xpn [工程.hqprj] [-ins|-ins_x]       导出布线网表到 hq_xpn/，--build 可补齐实现
-  -xpn2bin [文件.xpn] [-o 文件.bin]      生成 BIN，显式 --dl 才下载
+  -xpn [工程.hqprj] [-ins|-ins_x] [--opt|--run ID|--candidate ID] [-no_open]
+                                       导出布线网表到 hq_xpn/，--build 可补齐实现；--opt 使用 hq_opt 选定候选
+  -xpn2bin [文件.xpn] [--opt|--run ID|--candidate ID] [-o 文件.bin]
+                                       生成 BIN，显式 --dl 才下载；--opt 使用 hq_opt 选定候选
   -xpn inspect|find|cell|net|trace|clock|diff|status|bin [--json]
   -heatmap [<.xpn>] [-o <file>]        Routing heatmap: generate the rtheatmap
                                         viewer JSON from a routed XPN and open it
@@ -114,6 +116,11 @@ Project:
   -build [<.hqprj>] [-looptdo|-bin_only]
                                         Generate hq_tcl/run_hqprj.tcl AND run the full
                                         FPGA implementation flow
+    -looptdo [-n N] [-j J] [-timeout S] [-max_time S] [-max_attempts N] [-slack ps] [-hold_slack ps]
+      [-ins|-ins_x] [-dl] [--json]      在 hq_opt/ 隔离工作区运行 design.looptdo；-n 为期望合格结果数
+                                        (默认 1)，-j 默认 2，-timeout 单任务秒数，-max_time/-max_attempts 为全局上限；
+                                        输出经统一验收/排名后发布 hq_opt/summary.* 与 best/（Insight/Insight X 分开存放，
+                                        当前仅导出）
   -mcu_build [-p <file.uvprojx>]       Build MCU_Prj firmware via Keil UV4 (headless)
   -mcu_build [MCU_Prj_dir...]          With "mcu_toolchain":"gcc" in config: build via
                                         arm-none-eabi-gcc + MCU_Prj/Makefile, then auto-merge
@@ -187,20 +194,20 @@ Project:
                                         any IO cell was inserted)
   -regression [--offline] [base_dir]   One-command regression suite (--offline skips
                                         board-dependent checks)
-  -seed_sweep [-ins] [-no_dl] [<src.hqprj>] [-n N] [-j J]
-                                       Multi-seed P&R sweep: synthesize once into a shared UDB,
-                                       then N P&R runs (fixed effort, -seed varies) as up to J
-                                       parallel hqfpga processes (default 4); per-seed reports,
-                                       routed XPN and bin in seed_sweep/seed<N>/, summary in
-                                       seed_sweep_summary.csv.
-                                       -ins: sweep the HqInsight-instrumented design (VLA probes;
-                                       refreshes hqins_impl via the official insight flow first),
-                                       output in seed_sweep_ins/
-                                       When done, the -dl downloader GUI opens in the sweep
-                                       dir (previous notes cleared); -no_dl skips the GUI
-                                       launch (agent/script mode; bins under seed_sweep/
-                                       seed<K>/ for direct -cable download).
+  -seed_sweep [<src.hqprj>] [-n N] [-j J] [-ins|-ins_x] [-no_dl] [-dl] [--json]
+                                       统一 hq_opt 工作区的多种子扫描：综合一次存共享 UDB，再以最多 -j
+                                       个并行进程（默认 2）跑 N 个 seed（默认 3，-n 为尝试数量）；
+                                       每个 seed 独立目录 hq_opt/.work/runs/<run_id>/seed/seed<N>/，
+                                       结果原子发布到 hq_opt/summary.{json,csv} 与 best/；
+                                       仅当前批次产物通过 BIN/XPN/时序验收才被推荐，失败/部分失败非零退出。
+                                       -ins 复用已验收的 HqInsight 插桩输入（不覆盖正式调试会话），
+                                       -ins_x 复用当前验收的 Insight X 构建；两者当前仅允许导出候选。
+                                       默认静默且不打开下载器；-no_dl 保留兼容，显式 -dl 才打开下载器 GUI。
   -set_top <name> [<.hqprj>]           Set top module name (project: arg or cwd)
+  -opt status|list|select <candidate>|clean [--dry-run] [<.hqprj>] [--run <run_id>] [--json]
+                                       查看/选择/清理 hq_opt 结果：status 摘要与 best，list 候选清单，
+                                       select 重验哈希/工程/器件后原子发布 best，clean 预览/清理历史批次
+                                       （默认保留最近 5 批，保护选中结果、活动任务和备注；--json 单对象）
   -clean [-force|-f]                    Clean files/dirs listed in templates/clean_list.json
 
 Tools:
@@ -736,8 +743,11 @@ def cmd_copy_prj(args):
 def cmd_build_fpga(args):
     """Run the full FPGA implementation flow (generate run_hqprj.tcl, execute)."""
     looptdo, bin_only, bin_name, filtered = _scan_flow_mode(args)
+    if looptdo:
+        from .opt import command_looptdo_build
+        sys.exit(command_looptdo_build(args))
     filtered, hooks, hook_file = _scan_flow_hooks(filtered)
-    if looptdo and bin_only:
+    if bin_only and looptdo:
         print("Error: -looptdo and -bin_only cannot be used together")
         sys.exit(1)
 
@@ -1593,58 +1603,15 @@ def main():
         run_regression(args[1:])
         return
 
-    # Multi-seed P&R sweep
+    # Multi-seed P&R sweep (unified hq_opt workspace)
     if first == '-seed_sweep':
-        src = None
-        n = 3
-        j = 4
-        ins = False
-        no_dl = False
-        i = 1
-        while i < len(args):
-            if args[i] == '-n':
-                if i + 1 >= len(args):
-                    print("Error: -n requires a value")
-                    sys.exit(1)
-                try:
-                    n = int(args[i + 1])
-                except ValueError:
-                    print(f"Error: -n expects an integer, got: {args[i + 1]}")
-                    sys.exit(1)
-                i += 2
-            elif args[i] == '-j':
-                if i + 1 >= len(args):
-                    print("Error: -j requires a value")
-                    sys.exit(1)
-                try:
-                    j = int(args[i + 1])
-                except ValueError:
-                    print(f"Error: -j expects an integer, got: {args[i + 1]}")
-                    sys.exit(1)
-                i += 2
-            elif args[i] == '-ins':
-                ins = True; i += 1
-            elif args[i] == '-no_dl':
-                no_dl = True; i += 1
-            elif args[i].startswith('-'):
-                print(f"Error: unknown -seed_sweep option: {args[i]}")
-                sys.exit(1)
-            elif src is None:
-                src = args[i]; i += 1
-            else:
-                print(f"Error: unexpected argument: {args[i]}")
-                sys.exit(1)
-        if n < 1 or j < 1:
-            print("Error: -n and -j must be >= 1")
-            sys.exit(1)
-        if src and os.path.isdir(src):
-            matches = sorted(glob.glob(os.path.join(src, "*.hqprj")))
-            if not matches:
-                print(f"Error: no .hqprj found in directory: {src}")
-                sys.exit(1)
-            src = matches[0]
-        run_seed_sweep(_resolve_hqprj(src), n, j, ins, no_dl)
-        return
+        from .opt import command_seed_sweep
+        sys.exit(command_seed_sweep(args[1:]))
+
+    # Unified optimization workspace inspection/selection/cleanup
+    if first == '-opt':
+        from .opt import command_opt
+        sys.exit(command_opt(args[1:]))
 
 
     # Config management

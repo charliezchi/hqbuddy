@@ -6,10 +6,11 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.65.0
+3.66.0
 
 ## 功能特点
 
+- **统一优化扫描工作区 hq_opt（3.66.0）**：`-seed_sweep` 与 `-build -looptdo` 共用工程级 `hq_opt/`（按批次 `run_id` 隔离运行目录、统一候选格式、验收规则、排名和原子发布），只接受当前批次任务的 BIN/XPN/时序报告；`summary.json/csv` 与 `best/` 失败不破坏上次结果，历史批次可预览清理但保护选中结果、活动任务和用户备注；`-opt status/list/select/clean` 提供中文摘要/英文锚点及单对象 `--json` 接口。路径含空格/中文/方括号可用（looptdo 约束自动暂存 ASCII 安全副本）。
 - **电源管理芯片控制（3.58.0）**：`-pmic list/status/set` 通过串口（115200）控制评估板电源管理芯片；`BOARD?` 自动扫描 COM 口，`LOAD_CONFIG` 读取通道元数据（名称/v_init/可采样），`set` 写电压限幅 v_init±10%（`--force` 越过），写后回读确认
 - **提取 filelist**：从 `.hqprj` 工程文件中提取 `FILE_SRC` 源文件列表
 - **路径解析**：自动将 `$WORK_DIR$` 替换为 `.hqprj` 文件所在目录的绝对路径
@@ -168,12 +169,40 @@ hqbuddy -flow example/ddrc_native_demo.hqprj -o my_output.tcl
 hqbuddy -flow -o my_output.tcl             # 自动检测 + 自定义输出（-o 位置无关）
 ```
 
-**looptdo 模式**：移除 packing / placement / routing / bitgen 阶段，改用 `design.looptdo` 随机搜索优化参数（在生成的 TCL 中找不到 `design.flatten` 综合段时会明确报错，不会静默退回普通流程）：
+**looptdo 模式**：移除 packing / placement / routing / bitgen 阶段，改用 `design.looptdo` 随机搜索优化参数（在生成的 TCL 中找不到 `design.flatten` 综合段时会明确报错，不会静默退回普通流程）。
+
+- `-flow -looptdo` **仅生成脚本**，默认写入独立文件 `hq_tcl/run_looptdo.tcl`（不覆盖普通 `run_hqprj.tcl`，显式 `-o` 仍可用），并打印可执行命令；SDC/UPC 会复制到脚本旁的 `looptdo_constraints/` ASCII 安全文件名，避免厂商 `design.looptdo` 对空格/中文/方括号路径的解析问题（原工程约束不改动）。
+- `-build -looptdo` 在 `hq_opt/` 隔离工作区执行搜索并走统一验收/发布流程，不写 `hq_tcl/run_hqprj.tcl` 或普通流程日志。默认 `-n 1`（期望收集的合格结果数）、`-j 2`（并行任务，按内存保守选择）、`-timeout 1800`（单任务秒数），另设 `-max_time`（全局运行秒数上限，默认 3600）与 `-max_attempts`（尝试上限），`-slack`/`-hold_slack` 默认 0；`-ins`/`-ins_x` 当前仅导出候选。已在本机 HqFPGA 3.1.1 FT121726 验证 `-slack/-hold_slack/-timeout/-rundir/-j/-n`；其他版本请以本机 `help design.looptdo` 为准。
 
 ```bat
-hqbuddy -flow -looptdo                     # 自动检测当前目录的 .hqprj
-hqbuddy -flow example/ddrc_native_demo.hqprj -looptdo
+hqbuddy -flow -looptdo                     # 自动检测当前目录的 .hqprj，只生成 run_looptdo.tcl
+hqbuddy -flow example/ddrc_native_demo.hqprj -looptdo -o my_looptdo.tcl
+hqbuddy -build -looptdo -n 1 -j 1 -timeout 90 --json example/ddrc_native_demo.hqprj
 ```
+
+### 统一优化扫描工作区（hq_opt 与 -opt）
+
+`-seed_sweep` 与 `-build -looptdo` 共用工程根目录下唯一的 `hq_opt/`，旧 `seed_sweep/`、`seed_sweep_ins/`、`hq_tcl/looptdo_run/` 保持原样、不自动迁移也不按猜测路径删除；下载器备注 `.hqbuddy_dl_notes.json` 不会被清空。
+
+```text
+hq_opt/
+  summary.csv  summary.json       最近一次完成批次的摘要（CSV 带 BOM，Excel 可直接打开）
+  best/                           当前选定且验收通过的普通候选（<工程名>.bin、<顶层>.xpn、manifest.json）
+  best_insight/ best_insight_x/   Insight / Insight X 候选分开存放，不互相覆盖
+  .work/
+    logs/                         命令调用日志
+    runs/<run_id>/
+      manifest.json               工程绝对路径、来源流、工具版本、输入指纹、命令/随机参数、起止时间
+      logs/                       synth/seed 或 looptdo 子进程日志
+      seed/seed1/...              多种子厂商原始内部文件
+      或 looptdo/t0/...           design.looptdo 任务目录（任务 ID 不当作 seed）
+```
+
+- **验收与排名**：仅有当前 `run_id` 对应任务目录内的产物可用；检查进程返回码、厂商错误/完成标记、BIN 头设计与器件、非空、最终布线 XPN（排除 `aft_pack.xpn`/`aft_place.xpn`，不使用工程 `OUT_DIR` 或其他候选补缺）及时序报告来源。状态分为 `qualified` / `timing_violation` / `timing_unknown` / `incomplete` / `tool_failed`；默认 setup 与 hold 均 ≥ 0 ps 且产物验收通过才推荐，合格集按 setup 降序、hold 降序、候选编号升序选 best。setup/hold 单位为 ps（多路径/多时钟取最差），Fmax 单位 MHz 取自 `fmax.rpt` 仅供参考、缺失为 `null`。
+- **原子发布与失败保护**：摘要与 best 先在 `.work/staging/` 生成再原子替换；失败或部分失败非零退出并保留每项状态；无合格候选时本轮 `best=null` 并在摘要中给出保留的上一轮 best `run_id`（旧 `best/` 不被冒充）。默认自动保留最近 5 个历史批次（保护选中结果、活动任务和备注），`-opt clean --dry-run` 预览清理。
+- **锁与取消**：`hq_opt/.work/opt.lock` 覆盖运行、发布和清理；同工程并发被拒绝，中断/取消会终止本次子进程、清理共享 UDB、释放锁并保留可诊断 manifest/日志。
+- **Agent 接口**：`-opt status|list|select <candidate>|clean` 支持工程路径、`--run <run_id>`、`--keep N`、`--dry-run` 和 `--json`；`--json` 时 stdout 只有一个对象（`ok/code/result/log`，错误含 `error`），工具日志单独保存在 `logs/`。`select` 会重验 BIN/XPN/日志哈希、工程/器件和输入指纹。
+- **Insight / Insight X 与 XPN/ECO**：`-seed_sweep -ins` 只复用已验收的新鲜插桩输入（校验探针映射、插桩网表、DDF 与输入/刷新指纹，不刷新或覆盖正式调试会话）；`-ins_x` 复用当前验收的 Insight X 构建并校验新鲜度、联合 IP 契约与探针映射；两者当前仅允许导出候选，不支持直接 `-insight program/capture` 或 `-insight_x program/read/capture/release`。`-xpn export --opt`（或 `--run ID --candidate ID`）将选定候选导出到工程级 `hq_xpn/` 并在 manifest 记录来源 `run_id`/任务 ID/哈希；`-xpn inspect`/`-xpn2bin`/`-eco` 也可加 `--opt`，不会在 `best/` 或候选目录下嵌套 `hq_xpn/`。`-seed_sweep -ins -ins_x` 等不支持组合在启动前拒绝。
 
 **bin-only 模式**：只生成 `.bin` 比特流，不产生中间文件，可自定义 bin 名称（默认与 `-flow` 一致）。bin 名与工程路径不会混淆：`-bin_only` 后紧跟 `.hqprj` 时按工程路径处理，工程缺省时自动检测：
 
@@ -794,12 +823,12 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-flow [<file>]`                    | 生成`hqprj2tcl` TCL 脚本，省略时自动检测，默认生成 `hq_tcl/run_hqprj.tcl`（-o/路径位置无关；未知 flag 报错） |
 | `-flow [<file>] -o <out>`           | 指定生成的 TCL 文件名                                                  |
 | `-flow/-build --hook STEP=\"script\" [--hook-file f]` | 注入官方 `::HQ.DEBUG.STEP.*` 阶段调试钩子（26 步白名单：Before/AfterAnalyzeHDL、SdbOpt.*、Before/After{Tmap,Pack,Place,Route,Bitgen}…），综合/P&R 中途免重跑取现场；STEP 白名单+花括号配平校验 |
-| `-flow [<file>] -looptdo`           | looptdo 模式：合成后运行`design.looptdo` 搜索优化参数                |
+| `-flow [<file>] -looptdo`           | 仅生成独立脚本 `hq_tcl/run_looptdo.tcl`（不综合/不搜索），打印可执行命令；兼容 `-o`；约束复制到 `looptdo_constraints/` |
 | `-flow [<file>] -bin_only [<name>]` | bin-only 模式：仅生成`.bin`，不产生中间文件                          |
 | `-sync_prj [<tcl>] [<.hqprj>]`      | 把 `-flow` 生成的 TCL 反向写回 `.hqprj`（tcl 缺省 `<prj_dir>/hq_tcl/run_hqprj.tcl`；prj 缺省取 TCL 头注释源路径，其次 cwd 自动检测） |
-| `-xpn [工程] [-ins 或 -ins_x] [--build] [-o 文件.xpn]` | 导出布线 XPN，-no_open 关闭自动打开 |
-| `-xpn status/inspect/find/cell/net/clock/trace/diff` | 查询、追踪及比较物理网表 |
-| `-xpn2bin [文件.xpn] [-o 文件.bin] [--dl]` | 生成 BIN，仅 --dl 下载 |
+| `-xpn [工程] [-ins 或 -ins_x] [--opt\|--run ID\|--candidate ID] [--build] [-o 文件.xpn]` | 导出布线 XPN，`-no_open` 关闭自动打开；`--opt` 使用 hq_opt 选定候选 |
+| `-xpn status/inspect/find/cell/net/clock/trace/diff [--opt\|--run ID\|--candidate ID]` | 查询、追踪及比较物理网表；`--opt` 选取 hq_opt 候选 |
+| `-xpn2bin [文件.xpn] [--opt\|--run ID\|--candidate ID] [-o 文件.bin] [--dl]` | 生成 BIN，仅 `--dl` 下载；`--opt` 选取 hq_opt 候选 |
 | `-heatmap [<.xpn>] [-o <file>]`     | 从布线后 XPN 生成 rtheatmap 查看器 JSON 并自动打开热力图（当前目录唯一 `.xpn` 时可省略；`-no_open` 静默、`-lang chs\|eng`） |
 | `-floorplan [<.xpn>] [-o <prefix>]` | 生成 ChipEditor 输入（cdev/cexpn）并自动打开布局图；只需布局无需布线；选项同 `-heatmap`（`-o` 为输出前缀） |
 | `-routing [<.xpn>] [-o <file>]`     | 生成 rtviewer 布线 JSON（逐 net 走线）并自动打开布线图；需布线后 XPN；选项同 `-heatmap` |
@@ -819,7 +848,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-new_soc <name> [-core cm3\|star] [-preset <ex>]` | 从 Demo 预设生成 SoC 工程（FPGA+MCU 全套）             |
 | `-list_soc`                         | 列出可用 SoC 预设                                                    |
 | `-native [syn\|route\|bit\|status] [<file>] [-rebuild]` | 原生分阶段执行、校验和 GUI 接续，默认执行至 bit，输出到 `hq_run/` |
-| `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-looptdo`/`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出） |
+| `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出）；`-looptdo` 改走 `hq_opt/` 统一搜索与验收（`-n/-j/-timeout/-max_time/-max_attempts/-slack/-hold_slack/-ins/-ins_x/-dl/--json`） |
 | `-mcu_build [-p <uvprojx>]`         | 无人值守编译 MCU 固件（Keil UV4；config `mcu_toolchain=gcc` 时走 arm-none-eabi-gcc + Makefile） |
 | `-merge_bin <fpga> <mcu>`           | 合并 FPGA+MCU bin（`-o`/`-model`/`-dl`）                             |
 | `-wave [工程或目录 / 文件.vcd ...] [--pick]` | 用 HQWave 看最近波形、多标签对照或手动选文件 |
@@ -835,7 +864,8 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-ooc [-top <module>] [-device <part>] [-I <dir>] [-o <file.v\|dir>] [<.hqprj> \| <src.v>...]` | OOC 综合：只跑流程综合段并禁止插入 IO buffer（`design.tdomap -no_ioins`），输出**单一**扁平 Verilog 网表；输入为一个 `.hqprj`（文件表/器件/综合选项取自工程，`-top` 缺省 TOP_MODULE）或一个/多个 `.v`（必须 `-top`，`-device` 缺省取当前目录 `.hqprj`，`-I` 加 include 目录）；输出缺省 `<工程目录\|cwd>/ooc_synth/<top>_rtl.v`（`-o` 给目录或 .v 文件），同目录留 `.rpt` 报告与实际执行的 `.tcl`；映射前/映射后/网表内三处 IO 单元计数相等才 `[OK]`，有插入或无法证明则非零退出 |
 | `-autosdc <src.hqprj> [--detect] [-period ns] [-o out.sdc]` | 时钟约束 SDC：`--detect` 模式（FT110126 可用）综合后 `nl.clock.detect` → 端口时钟出 create_clock 骨架、内部/衍生时钟转注释待人工确认（周期为占位值需复核）；不带 --detect 的 tc.autogen 路径在该版本不可用。
 | `-doctor [<.hqprj>] [--json]`       | 工程体检：源文件/模块重复/时间戳一致性/器件合法性/授权检查（license.query：类型/到期/器件授权，dv_list 合法不等于已授权）/UPC 引脚预检（球号合法性+时钟 P 侧，提前于 build 报错）/HqInsight 状态一次全查 |
-| `-seed_sweep [-ins] [-no_dl] [-n N] [-j J] [<.hqprj>]` | 多种子布局布线扫描：综合一次存共享 UDB，逐 seed 并行重跑 P&R（effort 固定，仅 `-seed` 变化，默认 4 进程并行，`-j 1` 串行），产物按 seed 放在 `seed_sweep/seed<N>/`（bin、布线后 XPN、时序/fmax/布局报告），汇总表写入 `seed_sweep/seed_sweep_summary.csv`（`.hqprj` 缺省时自动探测当前目录/指定目录；工程必须已挂 FILE_TC，缺失时提前报错）；`-ins` 改为扫描 HqInsight 插桩设计（每次先强制重建插桩产物（refresh——覆盖 IP 内部 include 改动与产物缺失导致的 HQINS001）再跑官方 insight 流程刷新 `hqins_impl`，各 seed 位流带 VLA 探针），产物在 `seed_sweep_ins/`；完成后自动清除上一轮下载备注 `.hqbuddy_dl_notes.json` 并在 sweep 目录 detached 拉起 `-dl` 下载 GUI，方便直接挑选 seed 位流下载（`-no_dl` 跳过 GUI 拉起，适合 agent/脚本，各 seed bin 在 `seed_sweep[_ins]/seed<N>/` 直接 `-cable` 下载） |
+| `-seed_sweep [<.hqprj>] [-n N] [-j J] [-ins\|-ins_x] [-no_dl] [-dl] [--json]` | 统一 `hq_opt/` 多种子扫描：综合一次存共享 UDB，再以最多 `-j`（默认 2）并行跑 `-n`（默认 3，尝试数量）个 seed，每 seed 在 `hq_opt/.work/runs/<run_id>/seed/seed<N>/` 独立运行并验收；摘要 `hq_opt/summary.{json,csv}`、`best/`（Insight/Insight X 存 `best_insight*` 仅导出）；默认静默不打开下载器，显式 `-dl` 才打开，`-no_dl` 兼容；`-ins`/`-ins_x` 校验并复用已验收插桩/Insight X 输入而不覆盖正式调试会话；不支持组合提前拒绝 |
+| `-opt status\|list\|select <candidate>\|clean [--dry-run] [--keep N] [--run ID] [--json] [<.hqprj>]` | 查看 `hq_opt` 摘要/best、列出候选、重验哈希/工程/器件后选定候选并原子发布、预览/清理历史批次（保护选中结果、活动任务和备注）；`--json` 输出单个对象 |
 | `-copy_prj <src.hqprj> <dst_dir>`   | 复制工程（源码+约束+.hqprj）到新目录并改写 FILE 路径为 `$WORK_DIR$` 相对引用 |
 | `-set_top <name> [<.hqprj>]`        | 设置顶层模块`TOP_MODULE`（工程可省略，自动探测）                      |
 | `-clean [-force]`                   | 按`clean_list.json` 清理工程目录，`-force` 跳过确认                |
@@ -850,7 +880,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-tinysoc boardtest --detect|--loopback` | 板测封装：detect_model 器件核对；环回小工程（txd=rxd）自动 build+下载+串口回显自检（缺省引脚 L23/K26/D19）。new --prj 自动挂网表并生成 SDC/UPC 约束模板；-doctor 增加 Tiny_SoC 预检 |
 | `-doclist [关键词 ...]` / `-docget <关键词> [-o <dir>]` | 官网技术文档/附件目录与下载（数据源=安装树 DocumentTracker 缓存，GUI 跑一次即刷新；magic 校验，标题命名；Tiny_SoC 附件官网暂缺） |
 | `-pmic <sub> [--port COMn]` | 电源管理芯片控制（串口 115200）：`list` 扫描 COM 口（`BOARD?` 应答识别）、`status` 列出全部通道 v_init/实测电压/电流（`LOAD_CONFIG`）、`set <ch> <volt> [--force]` 设置通道电压（限幅 v_init±10%，写后回读确认，偏差>0.02V 报错退出） |
-| `-eco plan/apply/force/query/script/probe/diff/status/verify/bin/rollback` | 基于原始 XPN 的 ECO 操作，支持 --json |
+| `-eco plan/apply/force/query/script/probe/diff/status/verify/bin/rollback [--xpn f\|--opt\|--run ID\|--candidate ID]` | 基于原始 XPN 的 ECO 操作，支持 --json；可显式使用 hq_opt 选定候选的布线 XPN |
 | `-gatesim <routed.xpn> --tb <tb.v> [--top n] [--sdf-instance p] [--sdfmax|min|typ] [--time dur] [--work dir] [--no_run]` | 门级时序仿真一键化：布线后 XPN → 导出带位置门级网表+SDF → vlog+vsim SDF 注解（自动探测 TB 内 DUT 实例路径）→ SDF error 统计与 gatesim.rpt；TB 需例化 xsGSR/xsPWR（配方见 skill modelsim.md；实测 SDF 注解 0 error） |
 | `-serv`（交互 REPL）/ `-serv -f <file.tcl>` | 常驻 hqfpga 会话（eval server 单连接生命周期内多命令、状态持久、错误后健康；吞吐 2.7x 于逐条 `-cmd -e`；命令仅限 ASCII，中文内容用 -f + ANSI/GBK 文件） |
 | `-cmd [<file>]`                     | 通过 hqfpga CLI 执行 TCL 脚本（flow 生成的脚本比工程旧时警告重新 `-flow`）；缺省时进入 hqfpga 交互式 CLI |

@@ -42,6 +42,9 @@ def parse(mode, argv):
         flow = p.add_mutually_exclusive_group()
         flow.add_argument("-ins", action="store_true", help="原生 Insight")
         flow.add_argument("-ins_x", action="store_true", help="当前 Insight X 构建")
+        p.add_argument("--opt", action="store_true", help="使用 hq_opt 选定/指定批次的候选 XPN")
+        p.add_argument("--run", dest="run_id", help="指定 hq_opt 批次 run_id")
+        p.add_argument("--candidate", help="指定 hq_opt 候选编号")
         p.add_argument("-no_open", "--no-open", action="store_true")
         p.add_argument("-from_src", "--build", action="store_true", help="调用对应实现流程补齐结果")
     elif cmd in ("bin", "status", "inspect") and mode != "-eco":
@@ -54,6 +57,10 @@ def parse(mode, argv):
     if cmd in ("bin", "export"):
         p.add_argument("-o", metavar="输出路径")
         p.add_argument("--overwrite", action="store_true", help="允许覆盖未管理的目标文件")
+    if cmd != "export":
+        p.add_argument("--opt", action="store_true", help="使用 hq_opt 选定 best 的候选 XPN")
+        p.add_argument("--run", dest="run_id", help="指定 hq_opt 批次 run_id")
+        p.add_argument("--candidate", help="指定 hq_opt 候选编号")
     if cmd == "bin":
         dl = p.add_mutually_exclusive_group()
         dl.add_argument("--dl", action="store_true", help="生成后下载到板卡")
@@ -110,16 +117,37 @@ def unique(paths, suffix):
     return paths[0]
 
 
+def _opt_resolve(project, run_id=None, candidate=None):
+    from . import opt
+    try:
+        return opt.resolve_selected_xpn(str(project), run_id=run_id, candidate=candidate)
+    except opt.OptError as exc:
+        raise ValueError(exc.message) from None
+
+
 def select(opts):
+    use_opt = bool(getattr(opts, "opt", False) or getattr(opts, "run_id", None)
+                   or getattr(opts, "candidate", None))
     if opts.command == "export":
         project = Path(opts.project).resolve() if opts.project else unique(Path.cwd().glob("*.hqprj"), ".hqprj")
         require(project.is_file() and project.suffix.lower() == ".hqprj", f"工程无效 {project}")
         opts.project = project
+        if use_opt:
+            require(not (opts.ins or opts.ins_x or opts.build),
+                    "hq_opt 候选导出不能与 -ins/-ins_x/--build 混用。")
+            opts._opt_resolved = _opt_resolve(project, opts.run_id, opts.candidate)
+            dest = Path(opts.o).absolute() if opts.o else project.parent / "hq_xpn" / (project.stem + "_opt.xpn")
+            require(dest.suffix.lower() == ".xpn", "请指定 .xpn 输出文件。")
+            return dest
         suffix = "_ins_x" if opts.ins_x else "_ins" if opts.ins else ""
         dest = Path(opts.o).absolute() if opts.o else project.parent / "hq_xpn" / (project.stem+suffix+".xpn")
         require(dest.suffix.lower() == ".xpn", "请指定 .xpn 输出文件。")
         return dest
-    if opts.path:
+    if use_opt:
+        project = unique(Path.cwd().glob("*.hqprj"), ".hqprj")
+        opts._opt_resolved = _opt_resolve(project, opts.run_id, opts.candidate)
+        path = Path(opts._opt_resolved["path"]).resolve()
+    elif opts.path:
         path = Path(opts.path).resolve()
     else:
         paths = [p for root in (Path.cwd(), Path.cwd()/"hq_xpn") for p in root.glob("*.xpn")
@@ -144,6 +172,32 @@ def export(ws, opts):
     version = launcher.require_hqfpga_version()
     parent = project.parent
     warnings = []
+    if getattr(opts, "_opt_resolved", None):
+        res = opts._opt_resolved
+        source = Path(res["path"]).resolve()
+        origin = dict(res["origin"])
+        origin.update(flow="hq_opt", source=str(source), project=str(project), tool=version["name"])
+        require(source.is_file(), f"未找到 hq_opt 候选 XPN {source}")
+        data = source.read_bytes()
+        require(digest(source) == origin.get("xpn_sha256"), "导出期间候选 XPN 发生变化。")
+        index = Index(data)
+        xpn2bin.routed(index)
+        require(index.info["design"] == prj["top"] and index.info["device"] == prj["die"],
+                "导出网表的顶层或器件与工程不符。")
+        part = device.get_device(str(project))
+        require(part.startswith(f"{prj['die']}-{index.info['speed']}{index.info['package']}"),
+                f"网表速度等级或封装与工程器件不符 {part}。")
+        require(ws.base != source, "不能覆盖实现流程的原始文件。")
+        for run in ("hq_run", "hqins_run", "hqins_x"):
+            require(parent / run not in ws.base.resolve().parents, "请将导出结果放在实现目录之外。")
+        reused = (ws.record.get("origin") == origin and ws.base.is_file()
+                  and ws.record.get("export_sha256") == digest(ws.base))
+        if reused:
+            data = ws.base.read_bytes()
+        else:
+            ws.export(index, origin, opts.overwrite)
+        return dict(xpn=str(ws.base), origin=origin, warnings=warnings, reused=reused,
+                    **index.summary())
     if opts.ins_x:
         root = parent / "hqins_x"
         if opts.build:
@@ -224,8 +278,12 @@ def execute(mode, opts, ws):
             require(prior.get("source") == str(source) and prior.get("sha256") == digest(dest),
                     f"BIN 已存在且来源不同或内容被改动，请另选 -o 或显式 --overwrite：{dest}")
         data, receipt = xpn2bin.bitgen(ws.work, Index(source.read_bytes()))
-        ws.save_bin(source, dest, data, receipt, opts.overwrite)
+        opt_origin = (opts._opt_resolved.get("origin")
+                      if getattr(opts, "_opt_resolved", None) else None)
+        ws.save_bin(source, dest, data, receipt, opts.overwrite, origin=opt_origin)
         result = dict(bin=str(dest), source=str(source), **receipt)
+        if opt_origin:
+            result["origin"] = opt_origin
         if opts.dl:
             result["downloaded"] = xpn2bin.program(dest, receipt)
         return result

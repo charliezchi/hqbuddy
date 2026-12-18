@@ -2003,7 +2003,8 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
     # -run implements the EXISTING hq_import_with_bscan.v; it never re-instruments
     # (R47d: stale netlists are reused silently). Warn when any elaborated source
     # is newer than the netlist — best-effort only (IP-internal includes are not
-    # tracked anywhere); -seed_sweep -ins always refreshes for that reason.
+    # tracked anywhere); -seed_sweep -ins validates freshness instead of
+    # refreshing automatically (reuses the accepted instrumented inputs).
     netlist = os.path.join(proj["hqins_dir"], "hq_import", "hq_import_with_bscan.v")
     flist = os.path.join(proj["hqins_dir"], "hq_srcfile.f")
     if os.path.isfile(netlist) and os.path.isfile(flist):

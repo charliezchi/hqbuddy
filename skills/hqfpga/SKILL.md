@@ -11,7 +11,8 @@ description: Use when working with XiST HqFpga FPGA development - .hqprj project
 
 1. **hqbuddy 封装**（首选，已处理版本解析与路径；完整用法见 references/hqbuddy.md）：
    - `hqbuddy -native [syn|route|bit|status] [<.hqprj>]` — 无 GUI 执行并保存到 hq_run，默认 bit。GUI 接续前等待命令结束。旧结果冲突时核对后再用 -rebuild 归档重建。
-   - `hqbuddy -flow [<.hqprj>]` — 生成完整实现流程 TCL（`hq_tcl/run_hqprj.tcl`；**只生成不执行**，再用 `hqbuddy -cmd run_hqprj.tcl` 执行）
+   - `hqbuddy -flow [<.hqprj>]` — 生成完整实现流程 TCL（`hq_tcl/run_hqprj.tcl`；**只生成不执行**，再用 `hqbuddy -cmd run_hqprj.tcl` 执行）；`-flow -looptdo` 只生成独立脚本 `hq_tcl/run_looptdo.tcl`
+   - 优化扫描（3.66.0）：`-seed_sweep` 与 `-build -looptdo` 统一使用工程级 `hq_opt/`（`summary.json/csv`、`best/`、`.work/runs/<run_id>/`），只验收当前批次产物并原子发布；`-opt status|list|select|clean [--json]` 查看/选择/清理；`-xpn/-xpn2bin/-eco --opt` 使用选定候选 XPN；`-ins`/`-ins_x` 扫描当前仅导出候选
    - Git 工程定义：已有 `hqbuddy.toml` 且没有本地工程时用 `hqbuddy -prj apply` 重建，再用 `-prj check` 官方读回。已有本地工程先 `-prj diff` 核对方向，保留 GUI 修改时才 `-prj export`。不提交运行状态。
    - `hqbuddy -new_prj` / `-add` / `-set_top` / `-get_device` / `-set_device` — 工程创建、源文件/约束管理、顶层与器件设置（**凡是加载或修改 `.hqprj` 的需求都走这里**）
    - `hqbuddy -cmd -e "<tcl>" [-q]` — 执行单条 TCL 命令；`-q` 过滤 banner 和 `Info:` 行

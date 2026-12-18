@@ -10,6 +10,16 @@ from .physical import Index, sha
 
 
 def root_for(path):
+    path = Path(path)
+    if not path.is_absolute():
+        path = path.resolve()
+    # Inputs inside hq_opt/ (best/, .work/runs/) belong to the project:
+    # keep their workspace at the project-level hq_xpn/ — never nest
+    # hq_xpn/ next to best/ or inside every candidate directory.
+    for i in range(len(path.parts) - 1, -1, -1):
+        if path.parts[i].lower() == "hq_opt":
+            project_root = Path(*path.parts[:i]) if i else Path(".")
+            return project_root / "hq_xpn"
     return path.parent if path.parent.name.lower() == "hq_xpn" else path.parent / "hq_xpn"
 
 
@@ -123,7 +133,7 @@ class Workspace:
         self.record.update(origin=origin, export_sha256=idx.key)
         self.publish(changes)
 
-    def save_bin(self, source, dest, data, receipt, overwrite):
+    def save_bin(self, source, dest, data, receipt, overwrite, origin=None):
         bins = self.record.setdefault("bins", {})
         prior = bins.get(str(dest), {})
         require(self.work not in dest.parents, "请勿覆盖内部工作文件。")
@@ -131,7 +141,10 @@ class Workspace:
             require(overwrite or (prior.get("source") == str(source) and prior.get("sha256") == digest(dest)),
                     f"BIN 已存在且来源不同或内容被改动，请另选 -o 或显式 --overwrite：{dest}")
         require(digest(source) == receipt["source_sha256"], "生成期间 XPN 已变化，未发布。")
-        bins[str(dest)] = dict(receipt, source=str(source))
+        entry = dict(receipt, source=str(source))
+        if origin:
+            entry["origin"] = origin
+        bins[str(dest)] = entry
         self.publish({dest: data})
 
     def apply(self, before, after, patch):

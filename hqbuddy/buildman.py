@@ -27,7 +27,7 @@ MANIFEST_NAME = ".build_manifest.json"
 _VOLATILE_KEYS = {"FILE_TIME", "FILE_TIME_CST", "STEP_CURR", "STEP_STATUS"}
 
 # directories never scanned for IP deps (build artifacts, not design inputs)
-_IP_SCAN_SKIP_DIRS = {"hqins_x", "hqins_run", "hq_run", "seed_sweep", "seed_sweep_ins"}
+_IP_SCAN_SKIP_DIRS = {"hqins_x", "hqins_run", "hq_run", "seed_sweep", "seed_sweep_ins", "hq_opt"}
 
 
 def _sha256(path: str) -> str | None:
