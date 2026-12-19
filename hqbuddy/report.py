@@ -339,11 +339,40 @@ def report_diff(dir_a: str, dir_b: str) -> None:
     print("(报告缺失的一侧显示为 None；util 仅列有差异的行)")
 
 
+def routing_report(work, project):
+    logs = [root / "hqfpga.log" for root in locations(work, project)
+            if (root / "hqfpga.log").is_file()]
+    if not logs:
+        raise ValueError("未找到 hqfpga.log")
+    path = max(logs, key=lambda p: p.stat().st_mtime_ns)
+    rounds = []
+    done = False
+    pattern = re.compile(r"Round\s+(\d+)\s*:\s*unrouted nets\s+(\d+)\s*,\s*overused pins\s+(\d+)", re.I)
+    for line in _read(str(path)).splitlines():
+        if "Start routing." in line:
+            rounds, done = [], False
+        elif match := pattern.search(line):
+            index, nets, pins = map(int, match.groups())
+            if done or (rounds and index < rounds[-1]["round"]):
+                rounds, done = [], False
+            rounds.append(dict(round=index, unrouted_nets=nets, overused_pins=pins))
+        elif "Done routing." in line:
+            done = True
+    if not rounds:
+        raise ValueError(f"最新日志的最后一次布线没有可识别的迭代记录，{path}")
+    last = rounds[-1]
+    converged = done and not last["unrouted_nets"] and not last["overused_pins"]
+    return dict(log=str(path), rounds=rounds, done=done,
+                status="converged" if converged else "unconfirmed",
+                **provenance(path.parent, project, {"routing": path}))
+
+
 def run_report(args: list) -> None:
     """Entry point for 'hqbuddy -report [<dir-or-hqprj>] [-paths N]'."""
     clocks_only = args[:1] == ["clocks"]
     io_only = args[:1] == ["io"]
-    if clocks_only or io_only:
+    routing_only = args[:1] == ["routing"]
+    if clocks_only or io_only or routing_only:
         args = args[1:]
     n_paths = 0
     as_json = False
@@ -384,8 +413,8 @@ def run_report(args: list) -> None:
                   + (" (--diff takes two dirs)" if diff_mode else ""))
             sys.exit(1)
     target = targets[0] if targets else None
-    if io_only and (diff_mode or n_paths):
-        print("Error: io 不支持 --diff 或 -paths", file=sys.stderr)
+    if (io_only or routing_only) and (diff_mode or n_paths):
+        print("Error: io 和 routing 不支持 --diff 或 -paths", file=sys.stderr)
         sys.exit(1)
     if diff_mode and (as_json or clocks_only or n_paths):
         print("Error: --diff 不支持 --json、clocks 或 -paths", file=sys.stderr)
@@ -398,6 +427,19 @@ def run_report(args: list) -> None:
             report_diff(*targets)
             return
         work, project = project_context(target or ".")
+        if routing_only:
+            result = routing_report(work, project)
+            if as_json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                print("日志", result["log"], result["freshness"])
+                if result["freshness"] == "stale":
+                    print("Warning: 工程输入比日志新，以下结果仅适用于历史布线")
+                print("轮次  未布线网络  超用引脚")
+                for row in result["rounds"]:
+                    print(f'{row["round"]:4} {row["unrouted_nets"]:11} {row["overused_pins"]:9}')
+                print("已收敛" if result["status"] == "converged" else "未确认收敛")
+            return
         if io_only:
             from .ioreg import io_report
             data = io_report(work, project)

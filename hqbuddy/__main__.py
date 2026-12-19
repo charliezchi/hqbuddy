@@ -273,7 +273,7 @@ Debug:
   -insight -edit <sig> [-type sample|trigger|both] [-module m]
                                         修改已选普通信号的类型或切片
   -insight -del <sig> [-module m]       移除指定模块中的信号
-  -report [clocks|io] [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
+  -report [clocks|io|routing] [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
                                         [--json] machine-readable; [--diff <dirB>] compare two
                                         (-paths N: extract N worst paths from slack report)
   -insight -selftest [-signal s] [-value N]

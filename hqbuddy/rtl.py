@@ -11,7 +11,7 @@ from . import launcher
 from .hqprj_parser import parse_hqprj, _resolve
 from .rtl_graph import annotate
 
-ACTIONS = "tree params resources macros inactive clocks domains view all".split()
+ACTIONS = "tree params deps resources macros inactive clocks domains view all".split()
 BASES = "raw dec hex bin oct ascii".split()
 
 
@@ -95,6 +95,11 @@ def quote(value):
 
 
 def setup(a, *, synthesis=False):
+    top, script, _ = _setup(a, synthesis=synthesis)
+    return top, script
+
+
+def _setup(a, *, synthesis=False):
     inc = []
     sv = ""
     if synthesis and a.f:
@@ -149,9 +154,13 @@ def setup(a, *, synthesis=False):
         io = " -no_ioins" if fields.get("RTL_13", "").lower() == "true" else ""
         cmds += ["design.analyze $files", "design.rtlsyn -top " + quote(top) + keep,
                  "design.tdomap" + io]
-        return top, "\n".join(cmds)
-    cmds += ["rtl.analyze $files", "rtl.elaborate -top " + quote(top)]
-    return top, "\n".join(cmds)
+        return top, "\n".join(cmds), sources
+    cmds.append("rtl.analyze $files")
+    if a.action == "deps":
+        cmds.append("rtl.srcfiles.list -print -o> files.rpt")
+    else:
+        cmds.append("rtl.elaborate -top " + quote(top))
+    return top, "\n".join(cmds), sources
 
 
 def read(path):
@@ -175,6 +184,23 @@ def execute(exe, folder, script, expected):
         from .report import _read
         return _read(str(folder / expected))
     return read(folder / expected)
+
+
+def dependencies(a):
+    top, script, sources = _setup(a)
+    version = launcher.resolve_hqfpga_version()
+    if not version:
+        raise ValueError("未找到 HqFpga")
+    with tempfile.TemporaryDirectory(prefix="hq_deps_") as tmp:
+        listing = execute(version["hqfpga_path"], Path(tmp), script, "files.rpt")
+    inputs = dict.fromkeys(Path(s).resolve() for s in sources)
+    files = dict.fromkeys(Path(s.strip()).resolve() for s in listing.splitlines() if s.strip())
+    if not files:
+        raise ValueError("编译器未返回依赖清单")
+    return {"top": top, "sources": [p.as_posix() for p in inputs],
+            "files": [p.as_posix() for p in files],
+            "additional": [p.as_posix() for p in files if p not in inputs],
+            "unlisted": [p.as_posix() for p in inputs if p not in files]}
 
 
 def boundary(file):
@@ -314,7 +340,9 @@ def print_tree(out, name, label, depth, limit):
 def run(args):
     try:
         a = options(args)
-        if a.action == "resources":
+        if a.action == "deps":
+            out = dependencies(a)
+        elif a.action == "resources":
             from .resources import resources
             out = resources(a)
         else:

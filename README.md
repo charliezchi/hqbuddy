@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.71.0
+3.72.0
 
 ## 功能特点
 
@@ -52,6 +52,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 使用 HqFpga CLI 在临时目录分析当前源码，不依赖 GUI 缓存，不执行布局布线。已实测 3.1.1 FT121726。默认选当前目录唯一的 .hqprj，也可显式传入工程。源码运行时以 `python -m hqbuddy` 替换 `hqbuddy`。
 
 ```powershell
+hqbuddy -rtl deps selftest.hqprj --json
 hqbuddy -rtl tree selftest.hqprj --json
 hqbuddy -rtl params u_controller.u_cmd_fifo --base hex --json
 hqbuddy -rtl macros --json
@@ -481,6 +482,12 @@ hqbuddy -report . -paths 5                 # 另提取余量最小的 5 条时�
 hqbuddy -report <dirA> --diff <dirB>       # 两轮实现报告对比（调参前后）
 hqbuddy -report . --json                   # 机器可读输出（agent/脚本消费）
 ```
+
+### 编译依赖与布线收敛（3.72.0）
+
+`-rtl deps` 在临时目录执行 `rtl.analyze` 和 `rtl.srcfiles.list`，支持工程或 `-f` 清单和 `-I`、`-D`。sources 是显式输入，files 是编译器列出的文件（按首次出现去重），additional 是额外读取的文件，如条件包含的头文件。unlisted 是未列出的显式输入，不能据此删文件。范围覆盖整次分析，不能推断 Top 可达性或直接 include 关系。
+
+`-report routing [工程.hqprj 或目录] --json` 读取最新 hqfpga.log 的最后一次布线，列出每轮未布线网络和超用引脚数量。仅在最后一轮两项均为零且出现 Done routing 时标记 converged。先检查 log 和 freshness，unconfirmed 不代表失败。
 
 ### 时序状态、报告来源和实例资源（3.71.0）
 

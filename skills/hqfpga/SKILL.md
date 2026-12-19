@@ -10,6 +10,7 @@ description: Use when working with XiST HqFpga FPGA development - .hqprj project
 ## 执行途径（按优先级选择）
 
 1. **hqbuddy 封装**（首选，已处理版本解析与路径；完整用法见 references/hqbuddy.md）：
+   - 3.72.0+ 用 `-rtl deps --json` 查本次分析读取的 files，additional 为显式输入之外的文件，unlisted 不能作为删文件依据。用 `-report routing [工程.hqprj 或目录] --json` 读取最新 hqfpga.log 的最后一次布线，列出每轮未布线网络和超用引脚数量。仅在最后一轮两项均为零且出现 Done routing 时标记 converged。先检查 log 和 freshness，unconfirmed 不代表失败。
    - 3.71.0+ 报告诊断：`hqbuddy -report 工程.hqprj -paths 5 --json` 可读路径延迟分解，先查 source / freshness，再看 status.setup 和 status.hold，UNKNOWN 不能视为通过。用 `-report clocks --json` 取多时钟 FMAX。已有层次报告用 `-rtl resources --from-report analysis/hier.rpt --json`，需要重新综合时用 `-rtl resources --sort LUT --json`。resources 含子层，self_resources 仅本层。用 `-report io --json` 查布局 IOREG（null 为未标注），`-rtl view --resources` 临时综合并显示资源，或用 --from-report 复用报告。FSM 硬件位串按 .tostates 顺序，先用 `-fsm list --json` 再用 `-fsm decode 实例 位串 --json`，核对波形和映射来源一致。
    - RTL 查询（3.69.1+）：`hqbuddy -rtl tree [工程.hqprj] --json` 取模块引用表，`-rtl params 实例路径 --base hex --json` 查实际值（可选 ascii），`-rtl macros|inactive|clocks|domains --json` 分项取证，批量用 `-rtl all --json`，顶层实例树、分层框图、I/O 和参数用 `-rtl view -o rtl.html`。无工程传 `-f rtl.f -top 顶层 -family SEAL`，按需追加 -I / -D。IP / NETLIST 默认只保留接口层次，all 的 logic 为本层 RTL 逻辑块，检查 warnings 和 unmapped，时钟域仅按局部网表连接汇总，不能据空列表排除时钟或 CDC。
    - `hqbuddy -native [syn|route|bit|status] [<.hqprj>]` — 无 GUI 执行并保存到 hq_run，默认 bit。GUI 接续前等待命令结束。旧结果冲突时核对后再用 -rebuild 归档重建。
