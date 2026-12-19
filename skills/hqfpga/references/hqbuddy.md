@@ -7,7 +7,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 ## 退出码语义（agent 判成败用这个，别靠输出文本）
 
 - 常规约定：`0` = 成功；`1` = 失败（含所有 `Error:` 路径）；`-doctor` 任一 FAIL → 1。
-- **`-flow` 的 0 只代表 TCL 生成成功，不代表实现流程跑通**（它根本不执行流程）；`-build` 才带产物校验（无新鲜 .bin/.bit → 非零）。
+- `-flow` 成功只表示已生成脚本。普通实现用 `-native` 校验阶段和产物，脚本实现用 `-build` 校验新生成的位流。
 - hqfpga 子进程崩溃码（如 4294967295）已被归一化为 1。
 
 ## 版本与配置
@@ -48,8 +48,8 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 ## 流程执行
 
-- 3.55.0 起，GUI 接续使用 `hqbuddy -native [syn|route|bit|status] [<.hqprj>]`，写入 hq_run。先关闭同工程 GUI，等待命令返回再打开。仅在明确需要重建时用 `-rebuild` 归档现有输出。
-- **agent 默认用 `hqbuddy -build [<.hqprj>]`**：在 hq_tcl 下生成 run_hqprj.tcl 并执行完整实现流程，带产物校验（无新鲜 bin 非零退出）。
+- **普通 FPGA 实现首选 `hqbuddy -native [syn|route|bit|status] [<.hqprj>]`**。默认 bit，按需接续到指定阶段，保存 hq_run 及 GUI 状态。要求 OUT_DIR=hq_run，先关闭同工程 GUI。用 status 核对已有断点，核实旧输出后才用 -rebuild 归档重建。
+- 脚本执行用 `hqbuddy -build [<.hqprj>]`。需要 hook、.synopt.json、-bin_only、SoC 自动合并或 Native 不支持的输出目录时选用。普通脚本产物在 hq_tcl，不提供 Native 断点。不要用它绕过 Native 的锁或断点校验。
 - `hqbuddy -flow [<file>] [-o <out.tcl>]` — **只生成 TCL 不执行**（退出码 0 仅代表生成成功）。要自定义流程时：先生成再改，用 `hqbuddy -cmd run_hqprj.tcl` 执行。
   - `-looptdo`：仅生成独立脚本 `hq_tcl/run_looptdo.tcl`（不综合/不搜索，兼容 `-o`），打印可执行命令；SDC/UPC 复制到 `looptdo_constraints/` ASCII 安全名以支持空格/中文/方括号路径。执行搜索用 `hqbuddy -build -looptdo ...`
   - `-bin_only [<name>]`：精简为只产 .bin

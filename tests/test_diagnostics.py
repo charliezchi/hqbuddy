@@ -1,0 +1,55 @@
+import json
+import os
+
+import pytest
+
+from hqbuddy import report
+
+
+def test_status_gui_header_and_scope(tmp_path, capsys):
+    project = tmp_path / "test.hqprj"
+    project.write_text("TOP_MODULE=top\nFILE_SRC=$WORK_DIR$top.v\n")
+    (tmp_path / "top.v").touch()
+    run = tmp_path / "hq_run"
+    run.mkdir()
+    header = tmp_path / "参数.vh"
+    header.touch()
+    (run / ".dep_inc_V3.flist").write_text("$WORK_DIR$参数.vh\n1723345678\n", encoding="gbk")
+    timing = run / "top_slack.rpt"
+    timing.write_text("#  Analyze/report cross clock domain paths : No\n")
+    os.utime(header, (2000000000, 2000000000))
+    report.run_report(["status", str(project), "--json"])
+    d = json.loads(capsys.readouterr().out)
+    assert d["changed_files"] == [str(header)]
+    assert d["valid_for_current_design"] is False
+    assert d["missing_inputs"] == []
+    assert d["latest_log"] is None and d["routing"] is None
+    assert d["constraint_scope"] == dict(timing_files=[], cross_clock=False, unconstrained_io=None)
+
+
+def test_native_route_and_newer_error(tmp_path, capsys):
+    native = tmp_path / "hq_run" / ".hqbuddy"
+    native.mkdir(parents=True)
+    route = native / "route-123.log"
+    route.write_text("Info: Round  0 : unrouted nets 0 , overused pins 0 .\nInfo: Done routing.\n")
+    os.utime(route, (100, 100))
+    log = tmp_path / "hqfpga.log"
+    log.write_text("# Design Analysis\nERROR(SFE-E-21): C:/my rtl/设计.v(2), syntax error.\n", encoding="gbk")
+    report.run_report(["errors", str(tmp_path), "--json"])
+    d = json.loads(capsys.readouterr().out)
+    assert d["errors"] == [dict(stage="analysis", code="SFE-E-21", file="C:/my rtl/设计.v",
+                                line=2, log_line=2, message="syntax error.")]
+    assert report.routing_report(tmp_path, None)["log"] == str(route)
+    log.write_text("# Routing\n")
+    with pytest.raises(ValueError):
+        report.routing_report(tmp_path, None)
+
+
+def test_incomplete_status(tmp_path, capsys):
+    report.run_report(["status", str(tmp_path), "--json"])
+    d = json.loads(capsys.readouterr().out)
+    assert d["valid_for_current_design"] is None
+    assert d["timing"] == dict(setup="UNKNOWN", hold="UNKNOWN")
+    assert d["device"] is None
+    with pytest.raises(SystemExit):
+        report.run_report(["errors", str(tmp_path)])

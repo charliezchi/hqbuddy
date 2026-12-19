@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 from . import launcher, projectfile
 from .utils import wait_process
+from .artifacts import dependency_paths
 
 STAGES = ("syn", "route", "bit")
 PROCS = ("Synthesis", "Routing", "Bitgen")
@@ -169,11 +170,7 @@ class Native:
         dep = self.run / ".dep_inc_V3.flist"
         if dep.exists():
             files.append(dep)
-            for line in dep.read_bytes().decode("gb18030", "replace").splitlines():
-                # The GUI flist alternates $WORK_DIR$ paths and epoch seconds.
-                item = line.strip()
-                if item and not item.isdecimal():
-                    files.append(self.folder / item.removeprefix("$WORK_DIR$"))
+            files.extend(dependency_paths(dep, self.folder))
         return {str(f): digest(f) for f in files}
 
     def invoke(self, index):

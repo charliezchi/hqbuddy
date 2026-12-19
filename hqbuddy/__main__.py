@@ -64,6 +64,8 @@ Global:
 
 Project:
   -filelist [<.hqprj>] [-o <file>]     Extract FILE_SRC filelist
+  -native [syn|route|bit|status] [<.hqprj>] [-rebuild]
+                                        普通 FPGA 实现首选，默认 bit，要求 OUT_DIR=hq_run
   -flow [<.hqprj>] [-o <file>]         通过 hqprj2tcl 在 hq_tcl 下生成脚本
     -looptdo                            仅生成独立脚本 hq_tcl/run_looptdo.tcl（不综合、不搜索），并打印可执行命令
     --hook STEP="script" [--hook-file f]  Inject official ::HQ.DEBUG.STEP.* debug hooks
@@ -111,11 +113,8 @@ Project:
   -new_soc <name> [-core cm3|star]     Scaffold a full SoC project (FPGA+MCU)
      [-preset <example>] [-dir <p>]      from a demo preset (-list_soc to see)
   -list_soc                            List available SoC presets
-  -native [syn|route|bit|status] [<.hqprj>] [-rebuild]
-                                        后台分阶段执行至指定阶段，默认 bit，结果在 hq_run
   -build [<.hqprj>] [-looptdo|-bin_only]
-                                        Generate hq_tcl/run_hqprj.tcl AND run the full
-                                        FPGA implementation flow
+                                        生成并执行 hq_tcl 脚本，适用于 hook、综合覆盖和 SoC 自动合并
     -looptdo [-n N] [-j J] [-timeout S] [-max_time S] [-max_attempts N] [-slack ps] [-hold_slack ps]
       [-ins|-ins_x] [-dl] [--json]      在 hq_opt/ 隔离工作区运行 design.looptdo；-n 为期望合格结果数
                                         (默认 1)，-j 默认 2，-timeout 单任务秒数，-max_time/-max_attempts 为全局上限；
@@ -273,7 +272,8 @@ Debug:
   -insight -edit <sig> [-type sample|trigger|both] [-module m]
                                         修改已选普通信号的类型或切片
   -insight -del <sig> [-module m]       移除指定模块中的信号
-  -report [clocks|io|routing] [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
+  -status [<dir>|<.hqprj>] [--json]    只读工程状态与报告时效
+  -report [clocks|io|routing|errors] [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
                                         [--json] machine-readable; [--diff <dirB>] compare two
                                         (-paths N: extract N worst paths from slack report)
   -insight -selftest [-signal s] [-value N]
@@ -1748,6 +1748,9 @@ def main():
         return
 
     # Main-flow report digest
+    if first == '-status':
+        run_report(['status', *args[1:]])
+        return
     if first == '-report':
         run_report(args[1:])
         return

@@ -1,7 +1,7 @@
 """Resolve one report directory and describe evidence of stale inputs."""
 from pathlib import Path
 
-from .hqprj_parser import parse_hqprj
+from .hqprj_parser import _resolve, parse_hqprj
 
 
 def project_context(target):
@@ -24,6 +24,19 @@ def locations(root, project):
                                root / "hqins_run/hq_import/hqins_impl"]))
 
 
+def dependency_paths(listing, work_dir):
+    raw = listing.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("gb18030", errors="replace")
+    for line in text.splitlines():
+        item = line.strip()
+        # Only the include list alternates paths and epoch seconds.
+        if item and not (listing.name == ".dep_inc_V3.flist" and item.isdecimal()):
+            yield Path(_resolve(item, str(work_dir)))
+
+
 def provenance(root, project, paths):
     inputs = set()
     if project:
@@ -33,9 +46,7 @@ def provenance(root, project, paths):
         for name in (".dep_inc_V3.flist", ".rtl_all_V3.flist"):
             listing = root / name
             if listing.is_file():
-                for line in listing.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-                    if line.strip():
-                        inputs.add(Path(project["work_dir"]) / line.strip())
+                inputs.update(dependency_paths(listing, project["work_dir"]))
     missing = sorted(str(p) for p in inputs if not p.is_file())
     stamps = {str(p): p.stat().st_mtime_ns for p in inputs if p.is_file()}
     reports = {}
@@ -49,5 +60,7 @@ def provenance(root, project, paths):
         reports[key] = dict(mtime_ns=stamp, changed_files=newer)
     status = ("stale" if changed else "unknown" if missing or not stamps or not reports
               else "no_newer_inputs")
-    return dict(source=str(root), freshness=status, changed_files=sorted(changed),
+    # Timestamps alone cannot prove that all artifacts share a build.
+    return dict(source=str(root), freshness=status,
+                valid_for_current_design=False if changed else None, changed_files=sorted(changed),
                 missing_inputs=missing, artifacts=reports)

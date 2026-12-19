@@ -10,18 +10,19 @@ description: Use when working with XiST HqFpga FPGA development - .hqprj project
 ## 执行途径（按优先级选择）
 
 1. **hqbuddy 封装**（首选，已处理版本解析与路径；完整用法见 references/hqbuddy.md）：
-   - 3.72.0+ 用 `-rtl deps --json` 查本次分析读取的 files，additional 为显式输入之外的文件，unlisted 不能作为删文件依据。用 `-report routing [工程.hqprj 或目录] --json` 读取最新 hqfpga.log 的最后一次布线，列出每轮未布线网络和超用引脚数量。仅在最后一轮两项均为零且出现 Done routing 时标记 converged。先检查 log 和 freshness，unconfirmed 不代表失败。
+   - **普通 FPGA 工程优先 Native**。综合用 `hqbuddy -native syn demo.hqprj`，布局布线用 `-native route`，完整实现用 `-native bit`（默认阶段）。确认 OUT_DIR=hq_run、已关闭同工程 GUI，等待命令返回后再打开。已有断点用 `-native status` 校验。遇到锁、输入变化或旧产物冲突时先核对原因，勿自动切到 -build 或直接 -rebuild。确认需要重建后用 -rebuild 归档旧结果。
+   - 先用 `hqbuddy -h` 确认本机版本支持所需命令。3.73.0+ 可用 `hqbuddy -status 工程.hqprj --json`，时序、布线、最新日志各自核对来源和 freshness。valid_for_current_design 为 null 时无法证明同一次构建。constraint_scope 只描述报告范围。失败时用 `-report errors --json` 从最新日志定位源码，空列表不能判定成功。
+   - 3.72.0+ 用 `-rtl deps --json` 查本次分析读取的 files，additional 为显式输入之外的文件，unlisted 不能作为删文件依据。用 `-report routing [工程.hqprj 或目录] --json` 读取最近一次布线日志的最后一次布线，列出每轮未布线网络和超用引脚数量。仅在最后一轮两项均为零且出现 Done routing 时标记 converged。先检查 log 和 freshness，unconfirmed 不代表失败。
    - 3.71.0+ 报告诊断：`hqbuddy -report 工程.hqprj -paths 5 --json` 可读路径延迟分解，先查 source / freshness，再看 status.setup 和 status.hold，UNKNOWN 不能视为通过。用 `-report clocks --json` 取多时钟 FMAX。已有层次报告用 `-rtl resources --from-report analysis/hier.rpt --json`，需要重新综合时用 `-rtl resources --sort LUT --json`。resources 含子层，self_resources 仅本层。用 `-report io --json` 查布局 IOREG（null 为未标注），`-rtl view --resources` 临时综合并显示资源，或用 --from-report 复用报告。FSM 硬件位串按 .tostates 顺序，先用 `-fsm list --json` 再用 `-fsm decode 实例 位串 --json`，核对波形和映射来源一致。
    - RTL 查询（3.69.1+）：`hqbuddy -rtl tree [工程.hqprj] --json` 取模块引用表，`-rtl params 实例路径 --base hex --json` 查实际值（可选 ascii），`-rtl macros|inactive|clocks|domains --json` 分项取证，批量用 `-rtl all --json`，顶层实例树、分层框图、I/O 和参数用 `-rtl view -o rtl.html`。无工程传 `-f rtl.f -top 顶层 -family SEAL`，按需追加 -I / -D。IP / NETLIST 默认只保留接口层次，all 的 logic 为本层 RTL 逻辑块，检查 warnings 和 unmapped，时钟域仅按局部网表连接汇总，不能据空列表排除时钟或 CDC。
-   - `hqbuddy -native [syn|route|bit|status] [<.hqprj>]` — 无 GUI 执行并保存到 hq_run，默认 bit。GUI 接续前等待命令结束。旧结果冲突时核对后再用 -rebuild 归档重建。
-   - `hqbuddy -flow [<.hqprj>]` — 生成完整实现流程 TCL（`hq_tcl/run_hqprj.tcl`；**只生成不执行**，再用 `hqbuddy -cmd run_hqprj.tcl` 执行）；`-flow -looptdo` 只生成独立脚本 `hq_tcl/run_looptdo.tcl`
+   - 需要可编辑脚本时用 `-flow`，仅生成 hq_tcl/run_hqprj.tcl。需要执行带 hook、.synopt.json 覆盖、-bin_only 的脚本或使用 SoC 自动合并时用 `-build`。Native 不注入这些覆盖。保留用户明确指定的脚本流程。
    - 优化扫描（3.66.0）：`-seed_sweep` 与 `-build -looptdo` 统一使用工程级 `hq_opt/`（`summary.json/csv`、`best/`、`.work/runs/<run_id>/`），只验收当前批次产物并原子发布；`-opt status|list|select|clean [--json]` 查看/选择/清理；`-xpn/-xpn2bin/-eco --opt` 使用选定候选 XPN；`-ins`/`-ins_x` 扫描当前仅导出候选
    - Git 工程定义：已有 `hqbuddy.toml` 且没有本地工程时用 `hqbuddy -prj apply` 重建，再用 `-prj check` 官方读回。已有本地工程先 `-prj diff` 核对方向，保留 GUI 修改时才 `-prj export`。不提交运行状态。
    - `hqbuddy -new_prj` / `-add` / `-set_top` / `-get_device` / `-set_device` — 工程创建、源文件/约束管理、顶层与器件设置（**凡是加载或修改 `.hqprj` 的需求都走这里**）
    - `hqbuddy -cmd -e "<tcl>" [-q]` — 执行单条 TCL 命令；`-q` 过滤 banner 和 `Info:` 行
    - `hqbuddy -cmd <file.tcl>` / `hqbuddy -cmd` — 执行脚本 / 交互式 CLI
 2. **hqfpga.exe 直接调用**：`hqfpga.exe -cmd <script.tcl>`（启动参数见 references/setup.md）
-3. **生成标准流程脚本**：在 hqfpga CLI 中执行 `hqprj2tcl <prj.hqprj> [out.tcl]`，得到官方完整流程 TCL——需要自定义流程时，**先生成再修改**，不要凭空写命令
+3. **脚本定制**：需要修改实现脚本时优先用 `hqbuddy -flow`。仅在无法使用封装时直接调用 `hqprj2tcl <prj.hqprj> [out.tcl]`。
 
 ## 关键命令速查（最低优先级）
 

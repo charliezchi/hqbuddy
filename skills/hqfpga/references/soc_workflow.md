@@ -11,7 +11,7 @@ SA5Z 系列 SoC 器件在 FPGA 逻辑中内嵌 ARM 内核：**SA5Z-30 = Cortex-M
 hqbuddy -list_soc                                # 看有哪些预设
 hqbuddy -new_soc my_app -core cm3 -preset ex4_uart   # 生成完整工程树
 cd my_app\FPGA_Prj\hq_prj
-hqbuddy -build                                   # FPGA 全流程 -> my_app.bin（.hqprj 旁边）
+hqbuddy -build                                   # SoC 自动合并从 hq_tcl/my_app.bin 取位流
 hqbuddy -mcu_build                               # Keil 无人值守编译（工程根目录跑）
                                                  #   编译后自动 merge 出 my_app_merged.bin
 hqbuddy -dl -f my_app\FPGA_Prj\hq_prj\my_app_merged.bin          # 下载到板
@@ -19,7 +19,7 @@ hqbuddy -dl -f my_app\FPGA_Prj\hq_prj\my_app_merged.bin          # 下载到板
 
 手动合并（不编译 MCU 时）：`hqbuddy -merge_bin <fpga.bin> <mcu.bin> [-o out.bin] [-model SA30K|SA50K] [-remap 000] [-dl]`。
 注意：mcu_build 后自动执行的 merge 是**合并但不下板**；`mergeBinFileAndProgram.bat -dl` 或上面 `-dl` 才真正下载。
-`-build` 的 FPGA bin 输出在 `.hqprj` 同目录（CLI 流程不写入 hq_run，那是 GUI 的 OUT_DIR 习惯）。
+SoC 自动合并依赖 `hq_tcl/` 中的位流，保留 `-build`。普通 FPGA 实现优先 Native。若使用 Native 生成 SoC 位流，手动 `-merge_bin` 时明确指定 hq_run 中实际生成的文件。
 -merge_bin 实际支持 `[-remap <3位>]`（README 有载）；mcu_build 自动合并时底层合并工具会回显一个错误的 output 文件名，以 hqbuddy 打印的 `Merged image:` 为准（R28 实测）。
 预设名以 `-list_soc` 实时输出为准（R28 已统一两族命名：ex9_watchdog、ex15_ext_int）。
 

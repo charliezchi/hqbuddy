@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.72.0
+3.73.0
 
 ## 功能特点
 
@@ -155,12 +155,15 @@ hqbuddy -filelist -o filelist.f            # 自动检测 + 自定义输出
 
 ### 选择实现流程
 
+**普通 FPGA 实现首选 Native**。只需综合时用 `-native syn`，需要布线结果时用 `-native route`，生成位流用 `-native bit`。脚本流程保留给需要定制、隔离输出或与既有自动化兼容的任务。两套命令保持原有语义。
+
 | 需求 | 命令 | 工程目录下的输出位置 |
 |---|---|---|
-| 生成可编辑的官方脚本，使用 hook、综合覆盖或参数搜索 | `-flow` 生成，`-build` 生成并执行 | `hq_tcl/` |
-| 后台分阶段执行，保存断点供 GUI 打开后接续 | `-native` | `hq_run/`，同时更新工程和 `hqprjUI.json` |
+| 常规综合、布局布线、生成位流、GUI 接续 | `-native` | `hq_run/`，同时更新工程和 `hqprjUI.json` |
+| 可编辑脚本、hook、综合覆盖、仅生成 BIN、SoC 自动合并 | `-flow` 只生成脚本，`-build` 生成并执行 | `hq_tcl/` |
+| 参数搜索 | `-seed_sweep`、`-build -looptdo` | `hq_opt/` |
 
-两条流程可以在同一工程中分别使用。它们不共享断点。切换流程前先等当前任务结束。`-report hq_tcl` 和 `-report hq_run` 可以分别核对产物，直接在工程目录运行 `-report` 时同类报告优先查找 `hq_tcl`。
+两条流程可以在同一工程中分别使用。它们不共享断点。切换流程前先等当前任务结束。`-report hq_tcl` 和 `-report hq_run` 可以分别核对产物，直接在工程目录运行 `-report` 时按最新报告选择来源目录。Native 校验失败时先检查原因，避免从另一套流程误取旧产物。
 
 ### 原生后台流程（3.55.0）
 
@@ -186,7 +189,7 @@ hqbuddy -native route -rebuild       # 归档旧结果，从综合重新执行�
 
 在工程目录运行 `hqbuddy -cmd run_hqprj.tcl` 或省略 `-sync_prj` 的脚本路径时，优先使用 `hq_tcl/run_hqprj.tcl`，不存在时回退到工程根目录。用 `-cmd ./run_hqprj.tcl` 可明确选择根目录旧脚本。
 
-> `-flow` 只生成 `run_hqprj.tcl`；要**生成并执行**完整实现流程用 `-build`（语法与 `-flow` 完全一致，含 `-looptdo` / `-bin_only [<name>]`）。
+> `-flow` 只生成 `run_hqprj.tcl`；要**生成并执行脚本**用 `-build`（语法与 `-flow` 完全一致，含 `-looptdo` / `-bin_only [<name>]`）。
 
 ```bat
 hqbuddy -flow                              # 自动检测当前目录的 .hqprj
@@ -483,11 +486,26 @@ hqbuddy -report <dirA> --diff <dirB>       # 两轮实现报告对比（调参�
 hqbuddy -report . --json                   # 机器可读输出（agent/脚本消费）
 ```
 
+### 工程状态与错误定位（3.73.0）
+
+以下命令只读，默认检查当前目录，也可指定工程目录或 .hqprj。省略 --json 显示文本。
+
+```bash
+hqbuddy -status demo.hqprj --json
+hqbuddy -report errors demo.hqprj --json
+hqbuddy -report routing demo.hqprj --json
+```
+
+- `-status` 汇总顶层、器件、时序、位流文件、布线和最新日志。分别核对 source、routing.log、latest_log.path 和各自的 freshness。各项可能属于不同构建，位流只列文件，不自动选择下载目标。
+- `-report errors` 按修改时间选取最新 hqfpga.log 或 .hqbuddy 下的 syn、route、bit 阶段日志，提取 ERROR/FATAL、阶段、错误码、日志行和可识别的源码位置。空列表不能证明构建成功。布线查询跳过无关日志，最新布线中断时不会回退到旧成功记录。
+- `-report` 和 `-status` 的 constraint_scope 列出工程启用的时序文件及报告对未约束 I/O、跨时钟路径的分析开关。false 表示该类路径不在分析范围内，null 表示无法确定。不能据此推算未约束端点数或判定 CDC 安全。
+- 工程输入更新时 valid_for_current_design 为 false，其余情况为 null。时间戳无法证明构建一致，即使时序 PASS 也要核对时效。GUI 头文件清单按路径和时间戳配对解析。
+
 ### 编译依赖与布线收敛（3.72.0）
 
 `-rtl deps` 在临时目录执行 `rtl.analyze` 和 `rtl.srcfiles.list`，支持工程或 `-f` 清单和 `-I`、`-D`。sources 是显式输入，files 是编译器列出的文件（按首次出现去重），additional 是额外读取的文件，如条件包含的头文件。unlisted 是未列出的显式输入，不能据此删文件。范围覆盖整次分析，不能推断 Top 可达性或直接 include 关系。
 
-`-report routing [工程.hqprj 或目录] --json` 读取最新 hqfpga.log 的最后一次布线，列出每轮未布线网络和超用引脚数量。仅在最后一轮两项均为零且出现 Done routing 时标记 converged。先检查 log 和 freshness，unconfirmed 不代表失败。
+`-report routing [工程.hqprj 或目录] --json` 读取最近一次布线日志的最后一次布线，列出每轮未布线网络和超用引脚数量。仅在最后一轮两项均为零且出现 Done routing 时标记 converged。先检查 log 和 freshness，unconfirmed 不代表失败。
 
 ### 时序状态、报告来源和实例资源（3.71.0）
 
