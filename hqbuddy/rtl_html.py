@@ -15,6 +15,10 @@ def render(report):
         if blocks > 64 or signals > 180:
             module.update(collapsed=True, logic={}, links=[])
         data["modules"][name] = module
+    if report.get("resource_report"):
+        resources = report["resource_report"]
+        data["usage"] = {"source": resources.get("file", resources["source"]),
+                         "freshness": resources["freshness"], "rows": resources["rows"]}
     # Compute once per distinct raw value using the CLI parser, including wide vectors.
     values = {}
     for module in data["modules"].values():
@@ -87,6 +91,9 @@ button.active{border-color:#6087a9;background:#d8ebfa}.atomic{margin:42px auto;p
 #locator{display:flex;align-items:center;gap:4px;padding-right:6px;border-bottom:1px solid #dae1e5}
 #scope{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #lookup{width:175px}#hits{font:12px Consolas;min-width:42px;text-align:center}
+#res{padding:10px;overflow-wrap:anywhere}#res table{margin:10px 0;table-layout:fixed}
+#res td,#res th{padding:5px}#res td:not(:first-child){text-align:right}
+#res small{color:#546878}#res strong{color:#934607}
 </style>
 <header><b>Block Diagram</b> │ <span id="title"></span></header>
 <main><section><nav><b>设计层次</b><input type="search" id="find" placeholder="筛选实例或模块"><button id="next">展开一级</button><button id="fold">全部折叠</button></nav>
@@ -97,8 +104,8 @@ button.active{border-color:#6087a9;background:#d8ebfa}.atomic{margin:42px auto;p
 <input type="search" id="lookup" placeholder="查找本层模块、逻辑或信号" aria-label="查找当前框图" title="Enter 下一项，Shift+Enter 上一项，Esc 清空">
 <span id="hits" aria-live="polite"></span><button id="back" title="上一项">↑</button><button id="forward" title="下一项">↓</button>
 </div><div id="wire" hidden></div><article id="canvas"><div id="diagram"></div></article></div></section>
-<section><nav><button id="paramsTab">参数 / 单元详情</button><button id="ioTab">I/O</button></nav>
-<div class="panels"><article id="info"></article><article id="io" hidden></article></div></section></main><footer id="path"></footer>
+<section><nav><button id="paramsTab">参数 / 单元详情</button><button id="ioTab">I/O</button><button id="resTab" hidden>资源</button></nav>
+<div class="panels"><article id="info"></article><article id="io" hidden></article><article id="res" hidden></article></div></section></main><footer id="path"></footer>
 <script type="application/json" id="report">__REPORT__</script>
 <script>
 const $=id=>document.getElementById(id), R=JSON.parse($('report').textContent)
@@ -114,12 +121,34 @@ function hasContent(n){
  return m&&!m.boundary&&!m.collapsed&&(Object.keys(m.children).length||Object.keys(m.logic||{}).length)
 }
 let selected=[], limit=300, visible=[]
-function tab(io){
- $('info').hidden=io;$('io').hidden=!io
- $('paramsTab').classList.toggle('active',!io);$('ioTab').classList.toggle('active',io)
+const usage=new Map()
+for(const row of R.usage?.rows||[]){
+ // Flattened names can collide. Never silently pick one of two records.
+ usage.set(row.path,usage.has(row.path)?null:row)
 }
-$('paramsTab').onclick=()=>tab(false)
-$('ioTab').onclick=()=>tab(true)
+$('resTab').hidden=!R.usage
+function tab(id){
+ for(const [key,button] of [['info','paramsTab'],['io','ioTab'],['res','resTab']]){
+  $(key).hidden=id!==key
+  $(button).classList.toggle('active',id===key)
+ }
+}
+$('paramsTab').onclick=()=>tab('info')
+$('ioTab').onclick=()=>tab('io')
+$('resTab').onclick=()=>tab('res')
+function resourcePanel(path,type){
+ const target=[R.top,...path].join('.'), row=usage.get(target)
+ let html='<code>'+esc(target)+'</code>'
+ if(['stale','unknown'].includes(R.usage.freshness))html+='<p><strong>报告可能过期或时效未知</strong></p>'
+ if(!row||row.module.replace(/:\d+$/,'')!==type.replace(/:\d+$/,'')){
+  html+='<p>未找到唯一匹配的综合实例。</p>'
+ }else{
+  html+='<table><tr><th>资源</th><th>含子层</th><th>仅本层</th></tr>'+Object.entries(row.resources).map(([k,n])=>
+   '<tr><td>'+esc(k)+'</td><td>'+n+'</td><td>'+(row.self_resources[k]??'—')+'</td></tr>').join('')+'</table><small>— 表示报告未提供。含子层的数值不可跨层相加。</small>'
+ }
+ $('res').innerHTML=html+'<p><small>'+esc(R.usage.source)+'</small></p>'
+ $('res').scrollTop=0
+}
 function select(path,type){
  selected=path
  $('path').textContent=[R.top,...path].join('.')
@@ -143,7 +172,9 @@ function select(path,type){
  $('ioTab').disabled=false
  $('io').innerHTML='<code>'+esc(type)+'</code>'+(pins.length?'<table><tr><th>端口</th><th>方向</th><th>位宽</th></tr>'+pins.map(([k,[d,w]])=>'<tr><td>'+(clk.has(k)?'<span class="clk">CLK </span>':'')+esc(k)+'</td><td>'+esc(d)+'</td><td>'+w+'</td></tr>').join('')+'</table>':'<p>没有导出的端口。</p>')
  $('io').scrollTop=0
- tab($('ioTab').classList.contains('active'))
+ $('resTab').disabled=false
+ if(R.usage)resourcePanel(path,type)
+ tab($('resTab').classList.contains('active')?'res':$('ioTab').classList.contains('active')?'io':'info')
 }
 function describeLogic(id,group){
  const title=group.line?'RTL · L'+group.line:'RTL · '+id.slice(4)
@@ -151,7 +182,7 @@ function describeLogic(id,group){
  return [title,kinds.length===1?kinds[0][0]+(kinds[0][1]>1?' × '+kinds[0][1]:''):group.cells.length+' 个逻辑单元']
 }
 function showLogic(id,g){
- tab(false);$('ioTab').disabled=true
+ tab('info');$('ioTab').disabled=true;$('resTab').disabled=true
  const [title,sub]=describeLogic(id,g)
  $('path').textContent=[R.top,...scope,id].join('.')
  $('info').innerHTML='<code><b>'+esc(title)+'</b><br>'+esc(sub)+'</code><small>'+esc(g.file?g.file+' : '+g.line:'未导出源位置')+'</small>'+

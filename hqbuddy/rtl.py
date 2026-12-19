@@ -11,7 +11,7 @@ from . import launcher
 from .hqprj_parser import parse_hqprj, _resolve
 from .rtl_graph import annotate
 
-ACTIONS = "tree params macros inactive clocks domains view all".split()
+ACTIONS = "tree params resources macros inactive clocks domains view all".split()
 BASES = "raw dec hex bin oct ascii".split()
 
 
@@ -57,6 +57,9 @@ def options(args):
                usage="hqbuddy -rtl [操作] [实例路径] [工程.hqprj] [选项]",
                description="RTL 查询，位置参数依次为操作、实例路径（params）和可选工程。")
     p.add_argument("items", nargs="*", help=" / ".join(ACTIONS))
+    p.add_argument("--from-report", type=Path, help="读取现有 synthesis_hier.rpt，跳过综合")
+    p.add_argument("--resources", action="store_true", help="view 额外综合并显示实例资源")
+    p.add_argument("--sort", help="resources 按资源列降序排列，例如 LUT")
     p.add_argument("-top")
     p.add_argument("-family")
     p.add_argument("-f", type=Path, help="每行一个源文件，相对文件清单解析")
@@ -71,9 +74,15 @@ def options(args):
     if a.items and a.items[-1].lower().endswith(".hqprj"):
         a.project = Path(a.items.pop()).resolve()
     a.action = a.items.pop(0) if a.items else "tree"
-    a.instance = a.items.pop(0) if a.action == "params" and a.items else ""
+    a.instance = a.items.pop(0) if a.action in ("params", "resources") and a.items else ""
     if a.items or a.action not in ACTIONS or a.depth < 0 or (a.project and a.f):
         raise ValueError("操作、深度或工程输入无效，请查看 -rtl -h")
+    if a.from_report and (a.action not in ("resources", "view") or a.f or a.top or a.family or a.I or a.D):
+        raise ValueError("--from-report 仅用于 resources 或 view，不能改写编译选项")
+    if a.resources and (a.action != "view" or a.from_report or a.f):
+        raise ValueError("--resources 仅用于工程 view，不能与 --from-report 同用")
+    if a.sort and a.action != "resources":
+        raise ValueError("--sort 仅用于 resources")
     if a.o and a.action != "view":
         raise ValueError("-o 仅用于 view，JSON 请重定向标准输出")
     return a
@@ -85,9 +94,11 @@ def quote(value):
     return "{" + value + "}"
 
 
-def setup(a):
+def setup(a, *, synthesis=False):
     inc = []
     sv = ""
+    if synthesis and a.f:
+        raise ValueError("资源统计需要 .hqprj 中的完整器件型号")
     if a.f:
         root = a.f.resolve().parent
         sources = [(root / s.strip()).resolve().as_posix()
@@ -122,6 +133,23 @@ def setup(a):
         if not Path(s).is_file():
             raise ValueError(f"源文件不存在：{s}")
         cmds.append("lappend files " + quote(s))
+    if synthesis:
+        from .device import get_device
+        cmds[0] = "dv.setup " + quote(family) + " " + quote(get_device(str(files[0])))
+        fields = prj["fields"]
+        switches = {1:"infer_ram", 2:"infer_rom", 3:"fsm_opt", 4:"expr_opt",
+                    5:"mux_opt", 6:"dsp_map", 7:"share_opt", 8:"sweep", 10:"infer_srl",
+                    12:"clk_conv", 14:"macro_rebuild", 15:"cut_merge", 16:"data_opt", 17:"merge", 18:"lut_combine_in_report"}
+        for num, name in switches.items():
+            flag = fields.get(f"RTL_{num}", "").lower()
+            if flag in ("true", "false"):
+                cmd = "lo.set" if num == 15 else "lo.slo.set" if num in (8,12,16,17) else "rtl.set"
+                cmds.append(f"{cmd} -{name} " + ("on" if flag == "true" else "off"))
+        keep = " -keep_hier" if fields.get("GLOBAL_5", "").lower() == "true" else ""
+        io = " -no_ioins" if fields.get("RTL_13", "").lower() == "true" else ""
+        cmds += ["design.analyze $files", "design.rtlsyn -top " + quote(top) + keep,
+                 "design.tdomap" + io]
+        return top, "\n".join(cmds)
     cmds += ["rtl.analyze $files", "rtl.elaborate -top " + quote(top)]
     return top, "\n".join(cmds)
 
@@ -143,6 +171,9 @@ def execute(exe, folder, script, expected):
     if (proc.returncode or "HQ_RTL_DONE" not in proc.stdout or
             re.search(r"^ERROR\(", log, re.M) or not (folder / expected).is_file()):
         raise ValueError("RTL 分析失败，请核对工具版本和源码\n" + log[-1800:])
+    if expected.endswith(".rpt"):
+        from .report import _read
+        return _read(str(folder / expected))
     return read(folder / expected)
 
 
@@ -244,6 +275,16 @@ def query(r, a):
         path = a.o or Path("rtl.html")
         if path.suffix.lower() != ".html":
             raise ValueError("视图输出需使用 .html 后缀")
+        if a.resources or a.from_report:
+            from .resources import resources
+            if not a.project:
+                a.project = next(Path.cwd().glob("*.hqprj"))
+            result = resources(a)
+            if result["top"] != r["top"]:
+                raise ValueError("资源报告与当前顶层不一致")
+            if result["freshness"] not in ("generated", "no_newer_inputs"):
+                r["warnings"].append("资源报告可能已过期或无法核实时效")
+            r["resource_report"] = result
         path.write_text(render(r), encoding="utf-8")
         return {"html": str(path.resolve()), "warnings": r["warnings"]}
     out = dict(schema=1, top=r["top"], warnings=r["warnings"], defines=r["defines"])
@@ -273,9 +314,19 @@ def print_tree(out, name, label, depth, limit):
 def run(args):
     try:
         a = options(args)
-        out = query(analyze(a), a)
+        if a.action == "resources":
+            from .resources import resources
+            out = resources(a)
+        else:
+            out = query(analyze(a), a)
         if not a.json and a.action == "tree":
             print_tree(out, out["top"], "顶层", 0, a.depth)
+        elif not a.json and a.action == "resources":
+            if out["freshness"] not in ("generated", "no_newer_inputs"):
+                print("Warning: 资源报告可能过期或无法核实时效。")
+            print("实例（含子层）  " + "  ".join(out["rows"][0]["resources"]))
+            for row in out["rows"]:
+                print(row["path"], "  ".join(map(str, row["resources"].values())))
         elif not a.json and a.action == "params":
             print(out["instance"], out["module"])
             for p in out["params"]:

@@ -99,30 +99,13 @@ def _parse_args(args: list) -> dict:
 
 
 def _read_project(hqprj: str) -> dict:
-    """Parse the fields -analyze needs from the .hqprj."""
-    top = None
-    family = None
-    srcs = []
-    sdc = None
-    work = os.path.dirname(os.path.abspath(hqprj)).replace(os.sep, "/")
-    for ln in open(hqprj, encoding="utf-8", errors="replace"):
-        ln = ln.strip()
-        if ln.startswith("TOP_MODULE="):
-            top = ln.split("=", 1)[1]
-        elif ln.startswith("FAMILY="):
-            family = ln.split("=", 1)[1]
-        elif ln.startswith("FILE_SRC=") and ln != "FILE_SRC=NONE":
-            srcs.append(ln.split("=", 1)[1])
-        elif ln.startswith("FILE_TC=") and ln != "FILE_TC=NONE":
-            sdc = ln.split("=", 1)[1]
-    def resolve(p):
-        return p.replace("$WORK_DIR$", work + "/") if p else p
-    return {"top": top, "family": family, "srcs": [resolve(s) for s in srcs],
-            "sdc": resolve(sdc), "work": work}
+    from .hqprj_parser import parse_hqprj
+    p = parse_hqprj(hqprj)
+    return {"top": p["top"], "family": p["family"], "srcs": p["sources"],
+            "sdc": p["tc"][-1] if p["tc"] else None, "work": p["work_dir"]}
 
 
 def _build_tcl(prj: dict, opt: dict) -> str:
-    vlines = "\n".join(f"lappend vfiles {{{s}}}" for s in prj["srcs"])
     fanout_cmd = f"nl.stat.fanout all -n {opt['n']}"
     if opt["detail"]:
         fanout_cmd += " -detail"
@@ -146,13 +129,9 @@ def _build_tcl(prj: dict, opt: dict) -> str:
         tcl = f"""xpn.read {{{prj['routed_xpn']}}}
 """
     else:
-        tcl = f"""set vfiles {{}}
-{vlines}
-dv.setup -synlib_only {prj['family'] or 'SEAL'}
-if {{[catch {{
-design.analyze $vfiles
-design.rtlsyn -top {prj['top']}
-}} emsg]}} {{ puts "SYNTH-ERROR: $emsg" }}
+        tcl = f"""if {{[catch {{
+{prj["synthesis"]}
+}} emsg]}} {{ puts "SYNTH-ERROR: $emsg"; exit 1 }}
 {sdc_line}
 if {{[catch {{nl.flatten -nmnc}} e]}} {{ puts "FLATTEN-WARN: $e" }}
 """
@@ -195,11 +174,11 @@ def _run(hqfpga_path: str, tcl_text: str, work: str) -> str:
             os.unlink(tf.name)
         except OSError:
             pass
-    if "SYNTH-ERROR:" in (proc.stdout or ""):
+    if proc.returncode or "SYNTH-ERROR:" in (proc.stdout or ""):
         # design.rtlsyn failed (empty emsg happens): every section would only
         # print confusing FOBJ003 "Top view is NULL" — fail fast instead
-        tail = "\n".join((proc.stdout or "").splitlines()[-12:])
-        print(f"Error: 综合（design.rtlsyn）失败，hqfpga 输出尾部：\n{tail}")
+        tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-12:])
+        print(f"Error: 设计分析失败，hqfpga 输出尾部：\n{tail}")
         sys.exit(1)
     return proc.stdout or ""
 
@@ -374,6 +353,12 @@ def run_analyze(args: list) -> None:
     out_dir = os.path.abspath(opt["outdir"] or os.path.join(prj["work"], "analysis"))
 
     version = launcher.require_hqfpga_version()
+    from .rtl import options, setup
+    try:
+        _, prj["synthesis"] = setup(options(["resources", hqprj]), synthesis=True)
+    except (OSError, ValueError) as exc:
+        print(f"Error: 无法配置综合，{exc}")
+        sys.exit(1)
     tcl = _build_tcl(prj, opt)
 
     print(f"Analyzing: {hqprj}")
@@ -383,7 +368,8 @@ def run_analyze(args: list) -> None:
     print("  (综合中，无 P&R —— 请稍候)")
     sys.stdout.flush()
     started = time.time()
-    out = _run(version["hqfpga_path"], tcl, prj["work"])
+    with tempfile.TemporaryDirectory(prefix="hq_analyze_") as temp:
+        out = _run(version["hqfpga_path"], tcl, temp)
     elapsed = time.time() - started
     secs = _write_reports(out_dir, out)
 

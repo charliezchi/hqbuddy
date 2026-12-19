@@ -533,8 +533,8 @@ def _print_timing(timing: dict) -> None:
     if setup is None and hold is None:
         print("[WARN] 时序状态未知（未解析到 slack 报告）——实现成功但未验证时序。")
         return
-    violated = not (timing.get("setup_met", True) and timing.get("hold_met", True))
-    tag = "VIOLATED" if violated else "MET"
+    checks = [timing.get("setup_met"), timing.get("hold_met")]
+    tag = "VIOLATED" if False in checks else "MET" if all(checks) else "UNKNOWN"
     print(f"Timing [{tag}]: setup WNS {setup} ps, hold WNS {hold} ps "
           f"({timing.get('paths', '?')} paths, {timing.get('src') or '?'})")
     if timing.get("fmax"):

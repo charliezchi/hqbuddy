@@ -176,6 +176,7 @@ Project:
                                         Auto-generate clock constraints SDC (tc.autogen).
                                         BROKEN on FT110126: tc.* is silently empty —
                                         use -analyze clocks.rpt and hand-write instead
+  -fsm list|show|decode [实例] [编码]    查询状态机重编码，支持 --project 和 --json
   -rtl [action] [<.hqprj>] [--json]   RTL 层次、参数、宏、时钟域和离线模块框图，详见 -rtl -h
   -analyze [<.hqprj>] [-n N] [-detail] Pre-implementation design analysis: synthesize once
                                         [-toggle_rate X] [-o <dir>]      (no P&R), write clock / fanout /
@@ -272,7 +273,7 @@ Debug:
   -insight -edit <sig> [-type sample|trigger|both] [-module m]
                                         修改已选普通信号的类型或切片
   -insight -del <sig> [-module m]       移除指定模块中的信号
-  -report [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
+  -report [clocks|io] [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
                                         [--json] machine-readable; [--diff <dirB>] compare two
                                         (-paths N: extract N worst paths from slack report)
   -insight -selftest [-signal s] [-value N]
@@ -1431,6 +1432,10 @@ def main():
         from .insight_x import run
         run(args[1:])
         return
+
+    if first == '-fsm':
+        from .fsm import run
+        return run(args[1:])
 
     if first == '-rtl':
         from .rtl import run

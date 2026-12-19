@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.69.1
+3.71.0
 
 ## 功能特点
 
@@ -476,11 +476,49 @@ hqbuddy -wave before.vcd after.vcd
 实现流程跑完后一条命令拿结果摘要（agent 必用；省去 grep 原始 .rpt）：
 
 ```bat
-hqbuddy -report [<dir>|<.hqprj>]           # Fmax（各时钟）/WNS（MET/VIOLATED）/资源利用率/bit 文件
-hqbuddy -report . -paths 5                 # 另提取最差 5 条违例时序路径（源自 slack 报告）
+hqbuddy -report [<dir>|<.hqprj>]           # Fmax（各时钟）/WNS（PASS/FAIL/UNKNOWN）/资源利用率/bit 文件
+hqbuddy -report . -paths 5                 # 另提取余量最小的 5 条时序路径（源自 slack 报告）
 hqbuddy -report <dirA> --diff <dirB>       # 两轮实现报告对比（调参前后）
 hqbuddy -report . --json                   # 机器可读输出（agent/脚本消费）
 ```
+
+### 时序状态、报告来源和实例资源（3.71.0）
+
+```powershell
+hqbuddy -report clocks demo.hqprj --json
+hqbuddy -report demo.hqprj -paths 5 --json
+hqbuddy -rtl resources demo.hqprj --sort LUT --json
+hqbuddy -rtl resources u_core.u_fifo demo.hqprj --json
+hqbuddy -rtl resources --from-report hq_run/synthesis_hier.rpt demo.hqprj --json
+hqbuddy -rtl resources --from-report analysis/hier.rpt --json
+```
+
+- `-report` 支持 GBK 中文建立 / 保持报告。JSON 中 `status.setup` 和 `status.hold` 分别为 PASS、FAIL 或 UNKNOWN。缺失项的 met 字段为 null，两项均缺失时 wns 为 null。状态只描述报告中的路径，不代表约束完整。FMAX 保留最慢时钟在首项，同时列出报告提供的其他时钟。频率不能代替时序余量。
+- 从工程输出目录、hq_tcl、hq_run、工程根目录及 Insight 实现目录选择最近写入时序或资源报告的一个目录，不跨目录拼接。用 `source`、`files`、`other_sources` 和 `artifacts` 核对来源。可直接传报告目录。按工程文件、启用的源文件与约束、可用的 GUI 依赖清单检查时间戳。输入更新为 stale，缺输入或无法核实为 unknown，否则为 no_newer_inputs。同目录仍可能混有多轮构建，时间戳不保证源码一致。Agent 应先查 freshness 再引用结论。
+- `-rtl resources` 要求完整器件型号，临时综合并映射，不跑布局布线。读取工程综合选项，支持 -I 和 -D。默认返回全部实例，按报告路径可查一个实例，支持 --sort LUT 等动态列名。resources 含子层资源，请勿跨层直接求和。self_resources 为本层独占值，原报告没有该列时为空。综合优化可能改变实例名和层次。--from-report 只读取已有层次报告，可附工程检查顶层及时效。普通 -rtl all 不附带综合。
+
+### 框图资源、路径延迟与 IOREG
+
+```powershell
+hqbuddy -rtl view demo.hqprj --resources -o resources.html
+hqbuddy -rtl view demo.hqprj --from-report analysis/hier.rpt -o resources.html
+hqbuddy -report demo.hqprj -paths 5 --json
+hqbuddy -report io demo.hqprj --json
+```
+
+- 普通 view 不额外综合。--resources 增加一次临时综合映射，--from-report 复用现有报告，二者互斥。右侧资源标签按实例完整路径和模块名匹配。顶层不符会报错，无法唯一匹配的实例不填零。资源只对应源码模块，不分摊给图中的逻辑块。
+- -paths 按余量从小到大排列。报告有明细时提供起止时钟、数据路径、时钟到 Q、单元与布线延迟、逻辑级数、时钟偏差。wire_pct 为布线延迟除以数据路径延迟的百分比。时间统一为 ps，缺少的明细不推断。
+- -report io 按修改时间查找可解析的 _place.xml、_place.rpt 或 res_place.rpt，读取实际管脚、方向、标准、Bank、VCCIO 和输入 / 输出 / 三态寄存器标记。空白用 null 表示未标注，不等同于未使用。核对 file、freshness 和 skipped 后再判断当前实现。
+
+### FSM 状态机编码映射
+
+```powershell
+hqbuddy -fsm list --project demo.hqprj --json
+hqbuddy -fsm show u_core/state_reg --project demo.hqprj
+hqbuddy -fsm decode u_core 11 --project demo.hqprj --json
+```
+
+默认从当前目录查询，--project 可指定目录或 .hqprj。选择最近修改的 org_vs_imp.fsmap，按 .tostates 列出的寄存器从左到右拼接硬件位串（保留前导零），按 .fromstates 顺序返回原始编码列表。原始和硬件位宽可不同。同一实例多个状态机时请用 list 返回的完整名称。没有映射文件时不自动启动综合。解码历史波形前请确认文件属于对应位流，不能由此推断 RTL 枚举名称。
 
 ### 查看/修改器件
 
@@ -885,7 +923,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-disable <files...> [<.hqprj>]` / `-enable <files...>` | 禁用/启用文件（GUI 交替方案：`FILE_*_DISABLED` 行与启用行按位置交错，禁用文件保留 FILE_TIME；全部源文件禁用时按 GUI 行为输出 `FILE_SRC=NONE` 并清空 `TOP_MODULE`） |
 | `-refresh_time [<.hqprj>]`          | 重建 `FILE_TIME`/`FILE_TIME_CST` 时间戳条目（修复数目不一致）：值取各文件真实 mtime；保留 `FILE_*_DISABLED` 禁用项及其时间戳；按 GUI 序列化规范重排 FILE 区块 |
 | `-synopt [<src.hqprj>] [-set k=<value>] [-show] [-clear]` | 工程级综合选项覆盖（infer_ram/fsm_opt 等开关；`fsm_encoding=auto\|onehot\|binary\|gray\|johnson` → `fsm.set -encoding`；`postsyn_areaopt=tiny..extreme\|none\|auto` → 综合后自动跑 `postsyn.areaopt`；cdc_sync=on\|off\|<N>` → 综合后自动 `lo.cdc_sync_reg.insert`（⚠️ FT110126 实测：无跨域目标时静默无效果，含真实跨域时**使构建崩溃**——不可用，RTL 手写同步链）；路径可省略自动探测、flag 位置无关；-flow/-build 全模式（及 `-ooc` 的 `.hqprj` 输入）自动注入生成的 TCL，postsyn 段注入 design.rtlsyn 之后） |
-| `-analyze [<.hqprj>] [--routed <布线后.xpn>] [-n N] [-detail] [-toggle_rate X] [-o <dir>]` | 设计分析（实现前体检）：综合一次（不 P&R），报告落 `<工程根>/analysis/`（clocks/fanout/clkdom/hier/power/loop.rpt，重跑清空重建）并打印摘要；`--routed <布线后.xpn>` 对布线后数据库分析（功耗出真数据、层次报告可用，3 秒级）；`-n` 扇出排行条数（缺省 20），`-detail` 扇出与时钟域附逐 net 明细，`-o` 自定义报告目录（重跑只覆盖本工具的 .rpt，目录内其他文件保留）；功耗需布线后数据、层次报告在本版本无输出（均优雅降级并在摘要注明）；源文件缺失/综合失败提前明确报错 |
+| `-analyze [<.hqprj>] [--routed <布线后.xpn>] [-n N] [-detail] [-toggle_rate X] [-o <dir>]` | 设计分析（实现前体检）：综合一次（不 P&R），报告落 `<工程根>/analysis/`（clocks/fanout/clkdom/hier/power/loop.rpt，重跑清空重建）并打印摘要；`--routed <布线后.xpn>` 对布线后数据库分析（功耗出真数据、层次报告可用，3 秒级）；`-n` 扇出排行条数（缺省 20），`-detail` 扇出与时钟域附逐 net 明细，`-o` 自定义报告目录（重跑只覆盖本工具的 .rpt，目录内其他文件保留）；综合模式使用工程器件和 design.tdomap 生成层次报告，功耗需布线后数据；源文件缺失/综合失败提前明确报错 |
 | `-ooc [-top <module>] [-device <part>] [-I <dir>] [-o <file.v\|dir>] [<.hqprj> \| <src.v>...]` | OOC 综合：只跑流程综合段并禁止插入 IO buffer（`design.tdomap -no_ioins`），输出**单一**扁平 Verilog 网表；输入为一个 `.hqprj`（文件表/器件/综合选项取自工程，`-top` 缺省 TOP_MODULE）或一个/多个 `.v`（必须 `-top`，`-device` 缺省取当前目录 `.hqprj`，`-I` 加 include 目录）；输出缺省 `<工程目录\|cwd>/ooc_synth/<top>_rtl.v`（`-o` 给目录或 .v 文件），同目录留 `.rpt` 报告与实际执行的 `.tcl`；映射前/映射后/网表内三处 IO 单元计数相等才 `[OK]`，有插入或无法证明则非零退出 |
 | `-autosdc <src.hqprj> [--detect] [-period ns] [-o out.sdc]` | 时钟约束 SDC：`--detect` 模式（FT110126 可用）综合后 `nl.clock.detect` → 端口时钟出 create_clock 骨架、内部/衍生时钟转注释待人工确认（周期为占位值需复核）；不带 --detect 的 tc.autogen 路径在该版本不可用。
 | `-doctor [<.hqprj>] [--json]`       | 工程体检：源文件/模块重复/时间戳一致性/器件合法性/授权检查（license.query：类型/到期/器件授权，dv_list 合法不等于已授权）/UPC 引脚预检（球号合法性+时钟 P 侧，提前于 build 报错）/HqInsight 状态一次全查 |
