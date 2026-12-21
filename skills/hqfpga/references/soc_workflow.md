@@ -127,4 +127,4 @@ SK7Z 工程布局为 `FPGA_Prj/<name>.hqprj`（`rtl/`、`constraint/`、`ipcore_
 - 改 MCU 代码：编辑 `MCU_Prj/User/*.c` 后 `hqbuddy -soc build mcu --project <DIR>`，再 `hqbuddy -soc status` / `hqbuddy -soc merge`；修改头文件/链接脚本/工具版本会按摘要传播失效。
 - 改管脚：编辑 `constrain/*.upc`（`phycst.pin.set {NET} PIN -attr "IO_TYPE=..."`）；`-soc doctor --for fpga/merge` 检查实现/cable 工具，普通 `-doctor` 仍可检查引脚预检/授权等。
 - 换内核 IP 配置：ARM STAR/cortexM3 内核 IP 的静默再生成仍不受厂商 `CM33_Creator` 支持，需按其 `--modify <hqip>` GUI 流程生成并核对新端口；Tiny_SoC `.hqip` 修改外设开关或固件后可用 `-soc fw`/`build all` 重生成网表。
-- 迁移说明与逐项验收证据见仓库 `specs/soc/acceptance-report.md` 与 `specs/soc/install.md`。
+- 旧工程先在副本中补齐 GCC Makefile、启动文件和链接脚本，再执行 `hqbuddy -soc build mcu` 验证迁移。

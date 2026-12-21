@@ -33,7 +33,7 @@ MANAGED_LAYOUT = {
 }
 MARKER_NAME = ".hqbuddy-component.json"
 
-# Package metadata (versions/digests from specs/soc/install.md; verified when
+# Pinned xPack release versions and SHA-256 digests (verified when
 # installing).  xPack packages are distributed over HTTPS with release .sha.
 PACKAGES = {
     "arm": {

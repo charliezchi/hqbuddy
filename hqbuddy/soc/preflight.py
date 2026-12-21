@@ -209,7 +209,7 @@ def collect_checks(project: Optional[project_mod.Project], purpose: str = "all",
                     f"capability_{cap_stage}", f"能力 {cap_stage} ({spec.id})", False,
                     required=True, code="UNSUPPORTED", status="unsupported",
                     reason=f"目标 {spec.id} 的 {cap_stage} 能力未开放或不受支持",
-                    fix="查阅 specs/soc/design.md 的已验证能力范围与验收证据",
+                    fix="请查看 README 的 SoC 工程章节，选择该器件支持的操作",
                     recheck=f"hqbuddy -soc list --target {spec.id}"))
                 return checks
             if status == "experimental":

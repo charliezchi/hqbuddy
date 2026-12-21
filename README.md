@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.74.0
+3.74.1
 
 ## 功能特点
 
@@ -732,7 +732,7 @@ hqbuddy -new_prj my_project -device SA5T-100-D0-7F676CI
 | `sk7z80` | SK7Z-80 / STAR Cortex-M33 / `SHARK` | 从所选 HqFpga 安装的 `SK7Z-80_XIST_STAR_demo_*.zip` 导入，或用 `--demo` 指定 | `ex4_uart` 已适配 GCC；`build mcu`、官方加密 `xsSTAR.vp` 模型 `sim --mode smoke`；FPGA 实现/合并/下载未开放（`UNSUPPORTED`）；固件预载无公开接口时返回 `PRELOAD_UNAVAILABLE` |
 | `tinysoc` | 智多晶 RISC-V 软核（Seal 5000 全系 + SL2S-22E/25E/SL2S-25E/SL2D-25E） | 内置 UART 样例与 `.hqip`/约束模板 | `new`、`build mcu/all`（固件→四路切分→写入 IP 再生成网表→FPGA 实现，不走 ARM cable 合并）、`bin`、`fw`、`sim` 网表仿真、`ocd`、`boardtest` |
 
-**工具链（自动发现与一次安装）**：`hqbuddy -soc setup arm|tinysoc|all [--install] [--offline DIR]` 只使用纯 Python 实现，自动安装到 `build.py` 部署的 `hqbuddy.exe` 同级的 `%APPDATA%\hqbuddy\toolchains\`（ARM GCC、RISC-V GCC、共享 GNU Make 按组件/版本隔离），不修改全局 PATH。任意能够调用 `hqbuddy` 的工程都会自动找到已安装工具，无需配置 PATH。查找优先级为：`config.json` 显式路径（`arm_gcc`、`riscv_gcc`、`make_path`、`modelsim`、`openocd`，显式路径失效会报错并指出配置键）→ 已验证托管版本 → 外部 PATH（排除当前工程/目录内同名程序陷阱）。Tiny_SoC 官方 `toolchain.zip`/`build_tools.zip` 可用 `--vendor --offline <目录>` 从已核验离线包安装（不会自动 HTTP 下载执行）；`openocd.zip` 解压到托管 `openocd-xist/` 供 `-soc ocd` 使用，`bin_regen.zip` 仅作格式对照。安装支持离线、SHA-256 校验、暂存试编译、失败保留旧版本、重复运行复用与回滚。完整说明见 `specs/soc/install.md`。
+**工具链（自动发现与一次安装）**：`hqbuddy -soc setup arm|tinysoc|all [--install] [--offline DIR]` 只使用纯 Python 实现，自动安装到 `build.py` 部署的 `hqbuddy.exe` 同级的 `%APPDATA%\hqbuddy\toolchains\`（ARM GCC、RISC-V GCC、共享 GNU Make 按组件/版本隔离），不修改全局 PATH。任意能够调用 `hqbuddy` 的工程都会自动找到已安装工具，无需配置 PATH。查找优先级为：`config.json` 显式路径（`arm_gcc`、`riscv_gcc`、`make_path`、`modelsim`、`openocd`，显式路径失效会报错并指出配置键）→ 已验证托管版本 → 外部 PATH（排除当前工程/目录内同名程序陷阱）。Tiny_SoC 官方 `toolchain.zip`/`build_tools.zip` 可用 `--vendor --offline <目录>` 从已核验离线包安装（不会自动 HTTP 下载执行）；`openocd.zip` 解压到托管 `openocd-xist/` 供 `-soc ocd` 使用，`bin_regen.zip` 仅作格式对照。xPack 包安装前会比对固定的 SHA-256。使用厂商离线包前，请先通过可信渠道核验文件摘要。仅检测可运行 `hqbuddy -soc setup all`，离线安装示例为 `hqbuddy -soc setup tinysoc --install --vendor --offline D:\TinySoCPackages`。
 
 **工程创建与开发流程**：
 
@@ -792,7 +792,7 @@ hqbuddy -soc boardtest --loopback --device SA5T-100-D0A2 --download  :: 下载�
 | `-tinysoc new ...` | `hqbuddy -soc new ... --target tinysoc` |
 | `-tinysoc bin\|fw\|sim\|list\|ocd\|boardtest ...` | `hqbuddy -soc bin\|fw\|sim\|ocd\|boardtest ... --project <工程目录>`（`list` 用 `-soc list --target tinysoc`） |
 
-旧工程不会被自动改写：先在副本中补齐 GCC Makefile/启动文件/链接脚本，再以 `soc.json` 或旧布局只读发现；详细验收与迁移记录见仓库本地 `specs/soc/acceptance-report.md`。
+旧工程不会被自动改写：先在副本中补齐 GCC Makefile/启动文件/链接脚本，再以 `soc.json` 或旧布局只读发现。在副本中运行 `hqbuddy -soc doctor --for mcu` 检查依赖，再执行 `hqbuddy -soc build mcu` 验证迁移结果。
 
 ### 添加、移除和启停工程文件
 

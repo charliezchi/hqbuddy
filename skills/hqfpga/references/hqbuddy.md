@@ -121,7 +121,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 ## SoC 与杂项
 
-- `hqbuddy -soc <sub> [options]` — 统一 SoC 命令族（ARM SA5Z-30 / SA5Z-50 / SK7Z-80 与 Tiny_SoC）：`list`、`doctor`、`new`、`status`、`build [fpga|mcu|all]`、`merge`、`sim [--mode smoke|firmware]`、`setup arm|tinysoc|all`，以及 Tiny_SoC 的 `bin/fw/ocd/boardtest`。所有子命令支持 `--json`（单对象），项目命令支持 `--project DIR`；退出码 0/2/3/4/5/6。固件只用 GCC，托管工具链位于 `%APPDATA%\hqbuddy\toolchains`；工程由 `soc.json` 版本化相对路径清单标识，旧工程只读发现。详见 `references/soc_workflow.md` 与 `specs/soc/install.md`
+- `hqbuddy -soc <sub> [options]` — 统一 SoC 命令族（ARM SA5Z-30 / SA5Z-50 / SK7Z-80 与 Tiny_SoC）：`list`、`doctor`、`new`、`status`、`build [fpga|mcu|all]`、`merge`、`sim [--mode smoke|firmware]`、`setup arm|tinysoc|all`，以及 Tiny_SoC 的 `bin/fw/ocd/boardtest`。所有子命令支持 `--json`（单对象），项目命令支持 `--project DIR`；退出码 0/2/3/4/5/6。固件只用 GCC，托管工具链位于 `%APPDATA%\hqbuddy\toolchains`；工程由 `soc.json` 版本化相对路径清单标识，旧工程只读发现。详见 [SoC 工作流](soc_workflow.md)。
 - `hqbuddy -encrypt [<files...>] [-d dir] [-m m] [-po]` — 加密 HDL 源文件（输出 encrypted/）
 - `hqbuddy -regression [--offline] [base_dir]` — 一键回归套件（触发捕获+错误路径+冒烟；--offline 跳过板卡项）
 - `hqbuddy`（无参数）— 启动 HqFPGA GUI；`hqbuddy <file>.hqprj` — GUI 打开工程
