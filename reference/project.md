@@ -1,16 +1,6 @@
 # Project management and device data
 
 
-### FSM 状态机编码映射
-
-```powershell
-hqbuddy -fsm list --project demo.hqprj --json
-hqbuddy -fsm show u_core/state_reg --project demo.hqprj
-hqbuddy -fsm decode u_core 11 --project demo.hqprj --json
-```
-
-默认从当前目录查询，--project 可指定目录或 .hqprj。选择最近修改的 org_vs_imp.fsmap，按 .tostates 列出的寄存器从左到右拼接硬件位串（保留前导零），按 .fromstates 顺序返回原始编码列表。原始和硬件位宽可不同。同一实例多个状态机时请用 list 返回的完整名称。没有映射文件时不自动启动综合。解码历史波形前请确认文件属于对应位流，不能由此推断 RTL 枚举名称。
-
 ### 查看/修改器件
 
 查看 `.hqprj` 当前使用的器件型号（格式：DIE-SPEED-PACKAGE-CONDITION）。

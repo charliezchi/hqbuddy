@@ -147,6 +147,19 @@ hqbuddy -sync_prj prj/selftest.hqprj                     # 只给工程：TCL �
 
 典型工作流　`hqbuddy -native route` → `hqbuddy -xpn -no_open` → `hqbuddy -heatmap hq_xpn/demo.xpn`。布局和布线查看器也可显式传入该文件。
 
+### 布线热力图
+
+从**布线后**的 `.xpn` 物理网表生成 rtheatmap 查看器的输入 JSON（等价 GUI 打开 Routing Heatmap Viewer 时写入 `hq_temp/.rt_heatmap.json` 的过程），并自动拉起 `build/rtheatmap/rtheatmap.exe -w <json> -l <lang>` 打开热力图窗口。输入 XPN 必须含布线信息（每个 signal 带 `route` 段，即 `-xpn` 从布线后设计导出的、或流程 `xpn.write` 在 route 之后写的网表）——只有布局没有布线的 XPN 会生成全零热力图（命令会预先检测并警告）。生成完成后打印器件/线型/使用率摘要；`.cexpn`（流程内部二进制网表）不能作为输入。
+
+```bat
+hqbuddy -heatmap t2.xpn                    # 生成 t2_heatmap.json 并打开热力图
+hqbuddy -heatmap                           # 当前目录只有一个 .xpn 时自动使用
+hqbuddy -heatmap -o my.json t2.xpn         # 自定义输出 JSON 路径
+hqbuddy -heatmap -no_open t2.xpn           # 静默生成 JSON，不拉起查看器（agent 用）
+hqbuddy -heatmap -lang eng t2.xpn          # 查看器英文界面（缺省 chs）
+```
+
+
 ### 布局图 / 布线图查看器
 
 与 `-heatmap` 同族的官方查看器流程（hqfpga 官方脚本 xpn_util.tcl 的 `gui_show_floorplan`/`gui_show_routing`），输入同样从**布线后** `.xpn` 生成，产物持久保留在 XPN 旁（官方脚本用完即删，hqbuddy 保留以便随时重开）：
@@ -175,57 +188,3 @@ hqbuddy -ffloc wscanclk t2.xpn -o ff1.txt  # 自定义输出路径
 ```
 
 完成后打印摘要（FF 数、slice 数、行列跨度）；时钟 net 名不存在或域内无 SLICE FF 时明确告警（net 名可用 `hqbuddy -xpn clock` 核对）。多个时钟域就多条命令各跑一次。
-
-### 清理工程目录
-
-按 `templates/clean_list.json` 中的清单清理脚本所在目录下的中间文件与空文件夹（保留 `.hqprj`）。清理前会二次确认，`-force` 跳过确认：
-
-```bat
-hqbuddy -clean
-hqbuddy -clean -force
-```
-
-### 生成 IP 默认配置文件
-
-从 IP meta XML 生成默认配置的 `.hqip` 文件。不带参数时，按当前工程的器件（或 `-device` 指定的器件）列出当前版本支持的所有 IP，交互式选择（支持模糊搜索 IP 名 / 变体 / 描述）：
-
-```bat
-hqbuddy -gen_hqip                          :: 交互选择 IP，按当前工程器件筛选
-hqbuddy -gen_hqip -device SL2-12E-8F256    :: 交互选择 IP，显式指定器件
-hqbuddy -gen_hqip <meta.xml>               :: 直接指定 xml 生成
-```
-
-默认值按目标器件解析，包括 meta XML 中引用 `ip_device` 的条件。生成的 `.hqip` 输出到 `ipcore_dir/<IP_NAME>/xsIP_<IP_NAME>.hqip`，可用 `hqbuddy -ipgen` 生成网表。界面开发和验收流程见[新版 IP Creator 指引](../skills/ipcreator/references/ui-development.md)。
-
-### 生成 IP 网表
-
-根据 `.hqip` 文件（INI 格式）中的 `meta_file` 定位对应的 ipgen 工具并生成 IP 网表。省略路径时自动使用当前目录下找到的第一个 `.hqip`。
-
-```bat
-hqbuddy -ipgen                                      # 自动检测 .hqip
-hqbuddy -ipgen my_ip.hqip
-hqbuddy -ipgen my_ip.hqip -lang chs
-```
-
-### 更新工程 IP 网表
-
-找到工程中的所有 `.hqip` 文件，逐一重新生成网表：
-
-```bat
-hqbuddy -update_ip
-```
-
-注意：`-update_ip` / `-ipgen` 支持 desc 使用 `INDEPENDENT_EXE=` 的 IP（如 CM33）的工具定位，但 CM33/STAR 内核 IP 的静默再生成不被 `CM33_Creator.exe` 支持——改其 `.hqip` 参数（如开启 AHB Master）需用 `CM33_Creator.exe --modify <hqip>` 打开 GUI 点「确定」生成，且成品输出在 `%TEMP%\<随机名>\` staging 目录，需手工拷回 `ipcore_dir/STAR_Processor/`（弹窗提示"生成成功"不代表拷回成功）。详见 hqfpga skill 的 `references/soc_workflow.md`。
-
-### 加密 HDL 源代码
-
-调用当前所选版本自带的 `hq_ipencrypt.exe` 加密 `.v` / `.vh` 源文件（密钥文件自动定位，无需指定）：
-
-```bat
-hqbuddy -encrypt                         :: 缺省处理当前目录所有 .v/.vh/.f（.f 走 -l 分支）
-hqbuddy -encrypt top.v core.v            :: 加密多个文件，输出到 encrypted/
-hqbuddy -encrypt filelist.f -d out       :: 支持 .f filelist，-d 指定输出目录（自动创建）
-hqbuddy -encrypt top.v -m aes128-cbc     :: 指定算法（缺省 aes256-cbc）
-hqbuddy -encrypt top.v -po               :: 只加密 protect begin/end 块
-```
-
