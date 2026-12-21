@@ -190,6 +190,41 @@ class Project:
                 return None
         return None
 
+    @property
+    def device(self) -> Optional[str]:
+        return (self.data.get("device") or "").strip() or None
+
+    def tiny_device(self) -> Optional[str]:
+        """Device for the Tiny_SoC target: manifest, else .hqip device key."""
+        if self.target_id != "tinysoc":
+            return None
+        if self.device:
+            return self.device
+        hqip = self.hqip
+        if hqip:
+            from . import tiny as tiny_mod
+            return tiny_mod.read_hqip_value(hqip, "device") or None
+        return None
+
+    def tiny_sim_library(self) -> Optional[str]:
+        """ModelSim sim library bound to the Tiny_SoC target device.
+
+        The FPGA family is resolved per device (SEAL for SA5Z/SA5T,
+        SEALION for SL2...); the CPU soft-core itself is family-independent.
+        Returns None when the device cannot be resolved (caller reports the
+        precise error).
+        """
+        if self.target_id != "tinysoc":
+            return None
+        dev = self.tiny_device()
+        if not dev:
+            return None
+        from . import targets as targets_mod
+        try:
+            return targets_mod.sim_library_for_tiny_device(dev)
+        except SocError:
+            return None
+
     def fpga_bin_path(self) -> Optional[str]:
         """Scripted -build output path: hq_tcl/<工程名>.bin (R06)."""
         if not self.hqprj:

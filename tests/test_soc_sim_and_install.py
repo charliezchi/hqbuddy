@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 from soc_test_utils import isolated_env, minimal_sk7z_zip, run_soc, REPO_ROOT
 from hqbuddy.soc import artifacts, preflight, presets, project as project_mod
 from hqbuddy.soc import runner as runner_mod, sim_arm, simenv, targets, tools
+from hqbuddy.soc import toolchain, tools as tools_mod
 from hqbuddy.soc.errors import SocError
 
 
@@ -309,3 +311,191 @@ def test_safe_extract_zip_handles_long_toolchain_paths(tmp_path):
         assert extracted.read_bytes() == b"content-long"
     finally:
         toolchain._rmtree(str(dest))
+
+
+def _make_zip(path, entries):
+    import zipfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return path
+
+
+def _marker_map(root):
+    return {str(p.relative_to(root)): p.read_bytes()
+            for p in root.rglob(".hqbuddy-component.json")}
+
+
+def test_vendor_trust_gate_blocks_unverified_archive(tmp_path):
+    """R2-05: no trusted digest => refuse before extraction; wrong/wrong-explicit
+    digests => CHECKSUM_FAILED; correct explicit/trust-file digest passes the
+    gate (then fails later on the fake exe content, proving it went past trust)."""
+    import hashlib
+    from hqbuddy.soc import toolchain
+    offline = tmp_path / "offline"
+    root = tmp_path / "root"
+    zp = _make_zip(offline / "toolchain.zip",
+                   {"bin/riscv-none-embed-gcc.exe": b"fake"})
+    sha = hashlib.sha256(zp.read_bytes()).hexdigest()
+
+    def attempt(**kw):
+        with pytest.raises(SocError) as ei:
+            toolchain.install_vendor_component("riscv", offline=str(offline),
+                                               root=str(root), **kw)
+        return ei.value.code
+
+    assert attempt() == "CHECKSUM_FAILED"          # builtin anchor mismatch
+    assert attempt(expect_sha256="0" * 64) == "CHECKSUM_FAILED"
+    assert attempt(expect_sha256=sha) == "TOOL_FAILED"   # past trust, bad exe
+    (offline / "trusted_sha256.json").write_text(
+        '{"toolchain.zip": "%s"}' % sha, encoding="utf-8")
+    assert attempt() == "TOOL_FAILED"                    # trust file accepted
+    # No half-installed version may be visible
+    assert list(root.rglob(".hqbuddy-component.json")) == []
+
+
+def test_install_failure_injection_keeps_existing_version(tmp_path, monkeypatch):
+    """R2-07: download interruption / timeout / checksum / ENOSPC / permission /
+    corrupt zip / publish failure must keep the previous managed version usable
+    and must not leave a recognisable half-install."""
+    from hqbuddy.soc import toolchain
+    root = tmp_path / "root"
+    pkg = tools_mod.PACKAGES["make"]
+    stem = pkg["stem"]
+    offline = tmp_path / "offline"
+    # Build a WORKING existing version dir for make (marker + exe stub).
+    # Use a distinct version name so the "existing version" is not the same
+    # directory the new install would publish into (upgrade-failure scenario).
+    ver_dir = root / "make" / "4.0.0-old"
+    (ver_dir / "bin").mkdir(parents=True)
+    (ver_dir / "bin" / "make.exe").write_bytes(b"existing make")
+    marker = {
+        "schema": 1, "component": "make", "package": pkg["name"],
+        "version": pkg["version"], "stem": stem, "sha256": pkg["sha256"],
+        "source": "offline:test", "exe": "bin/make.exe",
+    }
+    import json as _json
+    (ver_dir / toolchain.tools_mod.MARKER_NAME).write_text(
+        _json.dumps(marker), encoding="utf-8")
+    before = _marker_map(root)
+
+    class Boom(Exception):
+        pass
+
+    # 1) download interruption: _download raises mid-stream, partial file removed
+    def fake_download_interrupt(url, dest, digest, timeout=60):
+        Path(dest).write_bytes(b"partial")
+        raise IOError("connection reset")
+    monkeypatch.setattr(toolchain, "_download", fake_download_interrupt)
+    with pytest.raises(SocError) as ei:
+        toolchain.install_component("make", root=str(root))
+    assert ei.value.code == "INSTALL_FAILED"
+    assert _marker_map(root) == before
+    assert list(root.rglob(".staging/**/*.zip")) == []
+
+    # 2) checksum mismatch: correct filename, wrong bytes
+    offline.mkdir(exist_ok=True)
+    _make_zip(offline / (stem + ".zip"), {"bin/make.exe": b"not-the-real-zip"})
+    monkeypatch.setattr(toolchain, "_download", None)  # ensure offline path used
+    with pytest.raises(SocError) as ei:
+        toolchain.install_component("make", root=str(root), offline=str(offline))
+    assert ei.value.code == "CHECKSUM_FAILED"
+    assert _marker_map(root) == before
+
+    # 3) ENOSPC during extraction
+    real_extract = toolchain.safe_extract_zip
+    def enospc_extract(zip_path, dest_dir):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(toolchain, "safe_extract_zip", enospc_extract)
+    real_zip = _make_zip(offline / (stem + ".zip"), {"bin/make.exe": b"x"})
+    monkeypatch.setattr(hashlib, "sha256", lambda *a, **k: type("D", (), {
+        "update": lambda self, c: None,
+        "hexdigest": lambda self: pkg["sha256"]})())
+    with pytest.raises(SocError) as ei:
+        toolchain.install_component("make", root=str(root), offline=str(offline))
+    assert ei.value.code == "INSTALL_FAILED"
+    assert "磁盘" in ei.value.next or "权限" in ei.value.next
+    assert _marker_map(root) == before
+    monkeypatch.setattr(toolchain, "safe_extract_zip", real_extract)
+    monkeypatch.setattr(hashlib, "sha256", hashlib.sha256)
+
+    # 4) permission error while publishing the new version: old version kept.
+    # Prevent the reuse fast-path from finding the pre-created old version, so
+    # the code actually reaches staging -> probe -> publish.
+    monkeypatch.setattr(toolchain, "_find_existing_managed",
+                        lambda *a, **k: None)
+    # The stub make.exe must pass probe (report GNU Make), then _publish_dir
+    # raises PermissionError, mapped to INSTALL_PERMISSION_DENIED.
+    def publish_boom(stage_dir, final_dir, root_arg, key):
+        raise PermissionError(13, "Access is denied")
+    real_probe_make = tools_mod.probe_make
+    def fake_probe_make(exe, *, runner=None, timeout=30):
+        return {"ok": True, "key": "make", "exe": str(exe),
+                "bin_dir": str(Path(exe).parent), "version": "GNU Make 4.4.1",
+                "prefix": "", "reason_code": "", "message": ""}
+    monkeypatch.setattr(toolchain, "_publish_dir", publish_boom)
+    monkeypatch.setattr(toolchain.tools_mod, "probe_make", fake_probe_make)
+    monkeypatch.setattr(hashlib, "sha256", lambda *a, **k: type("D", (), {
+        "update": lambda self, c: None,
+        "hexdigest": lambda self: pkg["sha256"]})())
+    with pytest.raises(SocError) as ei:
+        toolchain.install_component("make", root=str(root), offline=str(offline))
+    assert ei.value.code == "INSTALL_PERMISSION_DENIED"
+    assert _marker_map(root) == before
+    monkeypatch.setattr(hashlib, "sha256", hashlib.sha256)
+    monkeypatch.setattr(toolchain.tools_mod, "probe_make", real_probe_make)
+
+    # 5) corrupt zip: verify failure, old version untouched
+    (offline / (stem + ".zip")).write_bytes(b"corrupt" * 100)
+    with pytest.raises(SocError) as ei:
+        toolchain.install_component("make", root=str(root), offline=str(offline))
+    assert ei.value.code == "VERIFY_FAILED"
+    assert _marker_map(root) == before
+
+
+def test_install_stale_lock_recovered(tmp_path):
+    """R2-07: a killed installer leaves .locks behind; the next install must
+    recover the stale lock and succeed entering instead of waiting 180s."""
+    import hashlib
+    from hqbuddy.soc import toolchain
+    root = tmp_path / "root"
+    lock = root / ".locks" / "riscv.lock"
+    lock.mkdir(parents=True)
+    (lock / "owner").write_text("999999", encoding="utf-8")  # dead pid
+    offline = tmp_path / "offline"
+    offline.mkdir()
+    # minimal zip whose digest we pass explicitly so the trust gate passes;
+    # the fake exe then fails probing -> VERIFY_FAILED proves the install ran
+    zp = offline / "toolchain.zip"
+    import zipfile
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr("bin/riscv-none-embed-gcc.exe", b"fake")
+    sha = hashlib.sha256(zp.read_bytes()).hexdigest()
+    with pytest.raises(SocError) as ei:
+        toolchain.install_vendor_component("riscv", offline=str(offline),
+                                           root=str(root), expect_sha256=sha)
+    assert ei.value.code == "TOOL_FAILED"  # past trust gate, bad exe content
+    assert not lock.exists()  # stale lock recovered, then normal __exit__ cleaned
+
+
+def test_setup_install_failure_reports_and_keeps_done_components(tmp_path, monkeypatch):
+    """R2-07: setup_components reports install_failed with fix and exit 4 while
+    keeping already-installed components; no silent 0."""
+    from hqbuddy.soc import toolchain
+    root = tmp_path / "root"
+    calls = []
+
+    def fake_install(key, **kw):
+        calls.append(key)
+        if key == "arm":
+            return {"key": key, "ok": True, "reused": False, "dir": str(root / key)}
+        raise SocError("CHECKSUM_FAILED", "bad zip", stage="install", next="修复")
+    monkeypatch.setattr(toolchain, "install_component", fake_install)
+    with pytest.raises(SocError) as ei:
+        toolchain.setup_components("all", install=True, root=str(root))
+    assert ei.value.code == "CHECKSUM_FAILED"
+    assert calls == ["arm", "riscv"]  # arm installed, riscv failed, make skipped
+    events = ei.value.details.get("events") or []
+    assert any(ev.get("type") == "install_failed" and ev.get("component") == "riscv"
+               for ev in events)

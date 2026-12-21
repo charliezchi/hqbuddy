@@ -11,13 +11,16 @@ Tiny_SoC = 32bit RISC-V（RV32-[I]，5 级流水，~1K LUT，~120MHz@Seal5000）
 
 1. **创建工程**：`hqbuddy -soc new demo --target tinysoc --device SL2S-25E --ram-size 65536 --uart0 --gpio --plic`。
    - `--device` 支持短名（`SL2S-25E` 自动补全为 `SL2S-25E-8U213C`）或完整 `DIE-SPEEDPACKAGE-CONDITION` 型号；`--ram-size` 为合法档位 `4096 8192 16384 32768 65536 73728 81920 98304 131072 262144 524288`。
+   - **器件→FPGA 家族自动解析（3.74.2 起）**：SA5Z/SA5T（Seal 5000）→ `FAMILY=SEAL`、仿真库 `XiST_SEAL`；SL2 系列（Sealion 2000）→ `FAMILY=SEALION`、仿真库 `XiST_SEALION`。解析优先查所选 HqFpga 的 `dv_list.xml` 器件库，未知/不支持（如 SHARK SL3/SK7Z）直接报错，不猜家族；`.hqprj`/`dv.setup`/`doctor`/网表导出/`-L` 全链一致。例如 `--device SA5Z-30-D1-8U213C` 生成 `FAMILY=SEAL`。
    - 外设开关：`--uart0/--uart1/--spi0/--spi1/--i2c0/--i2c1/--timer0/--timer1/--gpio/--plic/--clint/--usr-axi0/--usr-axi1/--apb0..4/--ddr-axi`（默认 uart0=TRUE，其余 FALSE；writing 到工程 `.hqip` 的 `USER_PORT_SEL.*`）。
-   - 工程目录内含 `soc.json`、`MCU_Prj/{main.c,link.ld,Makefile}`、`FPGA_Prj/hq_prj/ipcore_dir/Tiny_SoC/xsIP_Tiny_SoC.hqip`、`FPGA_Prj/hq_prj/constrain/tinysoc.{sdc,upc}` 模板与 `hqprj`（TOP=xsIP_Tiny_SoC，FAMILY=SEALION，器件字段由 `--device` 解析）。仅查看/创建无需 MCU 编译器。
+   - 工程目录内含 `soc.json`、`MCU_Prj/{main.c,link.ld,Makefile}`、`FPGA_Prj/hq_prj/ipcore_dir/Tiny_SoC/xsIP_Tiny_SoC.hqip`、`FPGA_Prj/hq_prj/constrain/tinysoc.{sdc,upc}` 模板与 `hqprj`（TOP=xsIP_Tiny_SoC，FAMILY 按器件解析）。仅查看/创建无需 MCU 编译器。
    - **挂接既有工程**：加 `--prj <existing.hqprj>` 时，先在新工程暂存目录运行官方 `ipgen` 生成 `xsIP_Tiny_SoC.v`，发布后把网表与 `.hqip` 复制到既有工程 `ipcore_dir/Tiny_SoC/`、约束模板复制到 `constrain/`（不覆盖已有），并调用 `-add` 将网表以相对路径登记到既有 `.hqprj`。
 2. **固件编译**：`hqbuddy -soc build mcu --project demo --json`。使用托管 RISC-V GCC（xPack `riscv-none-elf-gcc` 或官方 `toolchain.zip` 的 `riscv-none-embed-gcc`，实际前缀由探测决定）与共享 GNU Make；模板 `-march=rv32i -mabi=ilp32 -nostdlib -nostartfiles -O2`，链接到 OnChipRAM 基址 `0xF0000000`，产物 `MCU_Prj/build/fw.elf`、`fw.bin`（`-B` 强制重建）。工具链缺失时 `doctor --target tinysoc --for mcu` 与 `build mcu` 返回相同缺项/修复建议；不需要 ARM GCC、OpenOCD 或仿真器。
-3. **固化固件并重生成 IP**：`hqbuddy -soc fw --project demo [fw.bin|fw.elf] [--ram-size N]`，或直接 `hqbuddy -soc build all --project demo`。`build all` 顺序固定为：固件（mcu）→ 四路切分写入 `.hqip` → `ipgen` 重生成网表（embed）→ FPGA 实现（fpga，脚本 `-build`）；禁止调用 ARM merge。`fw` 对固件超容量/空文件拒绝，失败回滚 `.hqip`/旧网表并保留上次成功状态；`.hqip` 中 `BIN0..3_PATH` 一律写成纯正斜杠绝对路径。
+3. **固化固件并重生成 IP**：`hqbuddy -soc fw --project demo [fw.bin|fw.elf] [--ram-size N]`，或直接 `hqbuddy -soc build all --project demo`。`build all` 顺序固定为：固件（mcu）→ 四路切分写入 `.hqip` → `ipgen` 重生成网表（embed）→ FPGA 实现（fpga，脚本 `-build`）；禁止调用 ARM merge。`fw` 对固件超容量/空文件拒绝，失败回滚 `.hqip`/旧网表并保留上次成功状态（**ipgen 失败绝不会留下半写网表**）；`.hqip` 中 `BIN0..3_PATH` 一律写成纯正斜杠绝对路径。embed 成功记录同时保存固件摘要与 MCU 树输入摘要；MCU 源码变化后旧网表标记 `stale`，`sim --mode firmware` 拒绝验证并提示先重新固化。
 4. **四路 BIN 独立切分**：`hqbuddy -soc bin fw.bin -o rom --ram-size 65536`（bin_regen 等价，不需要 HqFpga），格式见 §3。
-5. **网表仿真**：`hqbuddy -soc sim --project demo --mode firmware --tb <tb.v> --expect "Hello TinySoC!" --time 2ms --timeout 300 --json`（或 `--fw` 指定固件，会先固化）。流程：在临时目录用 HqFpga 重综合导出明文网表 `sim_plain.v`（可选 `--sdf`）→ ModelSim `vlib/vlog/vsim`（`-L XiST_SEALION`，不再使用旧库 `XiST_SEAL`；使用临时 `work` 与复制的本地 `modelsim.ini`，不修改工程/安装树）→ TB 内置 UART 帧解码 → 以 `UART RX decoded` 字节连续匹配 `--expect`，错期望返回退出码 5 `UART_MISMATCH`。`smoke` 模式禁止 `--fw/--expect`。默认固件模板输出 `Hello TinySoC!\r\nhqbuddy sim OK\r\n`。
+5. **网表仿真**：`hqbuddy -soc sim --project demo --mode firmware --tb <tb.v> --expect "Hello TinySoC!" --time 2ms --timeout 300 --json`（或 `--fw` 指定固件，会先固化）。流程：在临时目录用 HqFpga 重综合导出明文网表 `sim_plain.v`（可选 `--sdf`）→ ModelSim `vlib/vlog/vsim`（`-L` 按器件家族自动选择 `XiST_SEAL`/`XiST_SEALION`；使用独立运行目录与复制的本地 `modelsim.ini`，不修改工程/安装树）→ TB 内置 UART 帧解码 → 以 `UART RX decoded` 字节连续匹配 `--expect`，错期望返回退出码 5 `UART_MISMATCH`。`smoke` 模式禁止 `--fw/--expect`。默认固件模板输出 `Hello TinySoC!\r\nhqbuddy sim OK\r\n`。
+   - **`--work` 只是指定工作根目录**（3.74.2 起）：每次仿真在其下创建独立 `sim_<时间戳>_<随机>` 运行目录，成功/失败/超时后清理该运行目录；**绝不删除或覆盖用户已有的 `work` 库、`modelsim.ini`、do 脚本或日志**，支持同根并发与重复运行。
+   - **firmware_verified 的证据链**：embed 阶段新鲜（MCU 树摘要匹配）+ 本次仿真日志中仅 `UART RX decoded: 0xNN` 协议行进入解码、与 `--expect` 连续匹配 + 结果附 `firmware_evidence{fw_sha256, netlist_sha256}`。自定义 TB 任意打印期望文本无法伪造验证（解码只认协议行）。
 6. **在线调试**：`hqbuddy -soc ocd` 探测官方或配置 OpenOCD 并打印软 JTAG 指引（见 §6；官方 `openocd.zip` 解压到 `%APPDATA%\hqbuddy\toolchains\openocd-xist\<版本>\`）。
 7. **板测封装**：`hqbuddy -soc boardtest --detect` 调用 `cable --detect_model` 并核对型号/封装；`--loopback --device <part> [--tx --rx --clk --model --port --baud --download]` 创建 `txd=rxd` 环回小工程、构建位流、**仅显式 `--download` 才调用 cable 下载**并做串口回显自检（缺 pyserial 仅警告）。验收仅用命令替身，不连接真实硬件。
 
@@ -75,7 +78,7 @@ meta_file=hqfpga/build/ipcreator/sup_files/ipdepot/Tiny_SoC/Tiny_SoC/Tiny_SOC.xm
 **为什么不能直接仿加密网表**：ipgen 产出的 `xsIP_Tiny_SoC.v` 是 P1735 加密网表，`vlog` 能解但 **`vopt` 不能**（3300 个 "in protected region"，-novopt 也被 2020.4 判错）。正解 = HqFpga 重综合导出明文网表（`-soc sim` 自动在临时目录做）：
 
 ```
-dv.setup SEALION SL2S-25E-8U213C     # 注意 SL2 系列家族名是 SEALION（SEAL 会报 DVST005）
+dv.setup SEALION SL2S-25E-8U213C     # 注意 SL2 系列家族名是 SEALION（SEAL 会报 DVST005）；SA5Z/SA5T 用 SEAL
 design.analyze {xsIP_Tiny_SoC.v}     # hqfpga 原生解密
 design.rtlsyn -top xsIP_Tiny_SoC
 design.tdomap -no_ioins
@@ -84,7 +87,7 @@ nl.write {sim_plain.v}               # 明文 + 可选 nl.write {...} -sdf
 
 仿真要点（模板 `templates/tinysoc_tb.v` 全含）：
 - 必须例化 **`xsGSR xsGSR_INST(.GSR(1'b1))` + `xsPWR xsPWR_INST(.PUR(1'b1))`**，否则 vopt 报 "Failed to find xsGSR_INST"（寄存器不初始化）。
-- 库：**`-L XiST_SEALION`**（SL2S/Seal 2000 家族原语如 `xsMUX2PFU`/`xsRAM16X4D` 在 XiST_SEALION；3.74.0 起使用家族正确库，旧文档中的 `XiST_SEAL` 已修正；由 `hqbuddy -simlib` 严格编译并写 `XiST_simlib.json` 记录）。
+- 库：**按器件家族 `-L XiST_SEAL`（SA5Z/SA5T）或 `-L XiST_SEALION`（SL2 系列）**（`hqbuddy -soc sim` 自动解析；SL2S/Seal 2000 家族原语如 `xsMUX2PFU`/`xsRAM16X4D` 在 XiST_SEALION；由 `hqbuddy -simlib` 严格编译并写 `XiST_simlib.json` 记录）。
 - TB 内置 UART 帧解码，位宽参数 `TB_BITP`（vsim `-gTB_BITP=<ns>` 覆盖；缺省 2240ns = 50MHz/div13/8bit）；L210 TB 顶层 `tb_tinysoc`。
 - 明文网表是扁平的，内部信号可层次引用调试，如 `dut.\Tiny_Soc_v1_inst/axi_core_cpu/IBusSimplePlugin_fetchPc_pcReg `（VexRiscv PC）——PC 轨迹是判断"固件是否在跑"的第一手段。
 - 性能参考：uncached AXI 取指，~6 拍/指令（0.5 DMIPS/MHz 量级），ms 级仿真只能跑千级指令——长程序请缩小 delay 循环。
@@ -115,8 +118,8 @@ nl.write {sim_plain.v}               # 明文 + 可选 nl.write {...} -sdf
 
 ## 11. 工具链与已知边界（3.74.0 更新）
 
-- **工具链**：`hqbuddy -soc setup tinysoc --install` 默认安装 xPack `riscv-none-elf-gcc` 15.2.0-1 与共享 GNU Make 到 `%APPDATA%\hqbuddy\toolchains\`；也可 `--vendor --offline <目录>` 从官方 `toolchain.zip`/`build_tools.zip`（已核对：`toolchain.zip` 内含 `riscv-none-embed-gcc` 8.3.0 与 binutils；`build_tools.zip` 仅 busybox make/sh 等）解析验证后安装到 `riscv-gcc/vendor-8.3.0`，探测实际前缀并用于模板 Makefile；`doctor --target tinysoc --for mcu` 仅检查 RISC-V 构建依赖，不要求 ARM/OpenOCD/仿真器。
+- **工具链**：`hqbuddy -soc setup tinysoc --install` 默认安装 xPack `riscv-none-elf-gcc` 15.2.0-1 与共享 GNU Make 到 `%APPDATA%\hqbuddy\toolchains\`；也可 `--vendor --offline <目录>` 从官方 `toolchain.zip`/`build_tools.zip` 安装（3.74.2 起执行包内程序前强制可信校验：内置已核验摘要清单命中、或 `--expect-sha256 <hex>`、或离线目录 `trusted_sha256.json`；否则 `UNTRUSTED_PACKAGE`/`CHECKSUM_FAILED` 拒绝且不留半安装版本）。探测实际前缀（`riscv-none-elf-`/`riscv-none-embed-`）并用于模板 Makefile；`doctor --target tinysoc --for mcu` 仅检查 RISC-V 构建依赖，不要求 ARM/OpenOCD/仿真器。
 - IP 生成内部 rtlsyn 约 40s/次；改固件 = `hqbuddy -soc fw --project <DIR>` 一条命令重生成。
 - ipgen 收尾清理临时目录偶发 `WinError 32`（杀软/索引服务瞬时锁文件）→ 退出码 1 但产物已生成；重跑即可。另有僵留 hqfpga 进程持锁导致批量 ipgen 连环失败——先结束残留 hqfpga 进程。
 - 官方附件核对（2025-01-06 目录文件，3.74.0 实测 SHA-256）：`bin_regen.zip` 1,499B / `build_tools.zip` 2,283,340B / `openocd.zip` 8,136,512B / `toolchain.zip` 384,206,533B；HTTP 源不自动下载执行，安装器只接受本地已核验离线包。
-- `sim` 目前使用 `-L XiST_SEALION` 的 ModelSim 网表仿真，不涉及 STAR 加密模型；`boardtest` 下载必须显式 `--download`，验收仅用替身。
+- `sim` 使用按器件家族解析的 `-L XiST_SEAL`（SA5Z/SA5T）或 `-L XiST_SEALION`（SL2 系列）ModelSim 网表仿真，不涉及 STAR 加密模型；`boardtest` 下载必须显式 `--download`，验收仅用替身。

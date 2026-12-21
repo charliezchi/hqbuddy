@@ -445,8 +445,11 @@ def _tiny_device_fields(device: str) -> dict:
         raise SocError("BAD_ARGUMENT",
                        f"器件型号需为 DIE-SPEEDPACKAGE-CONDITION 形式，例如 SL2S-25E-8U213C，实际 '{device}'",
                        stage="create")
-    up = device.upper()
-    family = "SEALION" if up.startswith("SL2") else "SEAL"
+    # P0 round 2: resolve the FPGA family through the shared Tiny_SoC family
+    # resolver (device database first, explicit prefix map fallback) instead of
+    # a hard-coded SL2->SEALION rule, so project creation, dv.setup, doctor and
+    # simulation all agree on the family for every supported device.
+    family = targets_mod.family_for_tiny_device(device)
     return {"FAMILY": family, "DIE": m.group("die"), "PACKAGES": m.group("package"),
             "SPEEDS": m.group("speed"), "CONDITION": m.group("condition")}
 

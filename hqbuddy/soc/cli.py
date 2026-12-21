@@ -121,8 +121,11 @@ def build_parser() -> _Parser:
     p.add_argument("--install", action="store_true", help="安装缺失组件到共享 toolchains 目录")
     p.add_argument("--offline", metavar="DIR", help="仅从离线 ZIP 目录安装")
     p.add_argument("--vendor", action="store_true",
-                   help="Tiny_SoC: 从 --offline 目录的官方 toolchain.zip/build_tools.zip 安装（不自动 HTTP 下载）")
+                   help="Tiny_SoC: 从 --offline 目录的官方 toolchain.zip/build_tools.zip"
+                        " 安装（不自动 HTTP 下载）")
     p.add_argument("--root", metavar="DIR", help="显式指定工具链根目录（默认 APPDATA/hqbuddy/toolchains）")
+    p.add_argument("--expect-sha256", metavar="HEX", dest="expect_sha256",
+                   help="--vendor 安装时显式信任该官方 ZIP 的 SHA-256（不信任时拒绝执行包内程序）")
 
     p = sub.add_parser("bin", help="Tiny_SoC 固件切分 4 路 BIN（bin_regen 等价）")
     _add_common(p, project=True)
@@ -185,6 +188,10 @@ def _make_result(command: str, data: dict, *, default_mode: Optional[str] = None
 
 def _emit_error(command: str, exc: SocError, json_mode: bool) -> int:
     res = exc.to_result(command)
+    # install failures carry actionable component-level failures in the
+    # events list; keep them for tooling instead of dropping to a bare code.
+    if command == "setup" and exc.details.get("events"):
+        res.details = {**(res.details or {}), "events": exc.details["events"]}
     if json_mode:
         res.emit_json()
     else:
@@ -479,7 +486,8 @@ def dispatch(ns, raw_argv: list) -> tuple[dict, Optional[str]]:
         cfg = config_mod.load_config()
         data = toolchain_mod.setup_components(
             ns.target, install=ns.install, offline=ns.offline, root=ns.root,
-            runner=runner_mod.get_runner(), vendor=ns.vendor)
+            runner=runner_mod.get_runner(), vendor=ns.vendor,
+            expect_sha256=ns.expect_sha256)
         data["message"] = ("工具链检测完成" if not ns.install else
                            ("工具链安装/复检完成" if data.get("ok") else "工具链安装/复检未通过"))
         if not data.get("ok"):
@@ -546,6 +554,15 @@ def soc_main(argv: list[str]) -> int:
             data.pop("json", None)
         if json_mode or getattr(ns, "json", False):
             res = _make_result(cmd_name, data)
+            obj = res.to_dict()
+            promoted = {}
+            for k in ("device", "fpga_family", "sim_library", "firmware_verified",
+                      "firmware_evidence"):
+                if k in data:
+                    promoted[k] = data[k]
+            if promoted:
+                obj["details"] = {**(obj.get("details") or {}), **promoted}
+            res.details = obj.get("details", {})
             res.emit_json()
             return res.exit_code
         # Human rendering

@@ -245,6 +245,64 @@ def target_stage_capability(spec: TargetSpec, stage: str) -> str:
     return spec.capabilities.get(stage, UNSUPPORTED)
 
 
+# ---------------------------------------------------------------------------
+# Tiny_SoC per-device family resolution (P0 round 2)
+# ---------------------------------------------------------------------------
+
+# CPU soft-core families must not be hard-bound to the target table: Tiny_SoC
+# is deployed on both SEAL (SA5Z/SA5T) and SEALION (SL2...) FPGAs.  These are
+# the only two FPGA families the official Tiny_SoC IP supports today; anything
+# else is rejected instead of guessed (R03: unknown family is an error).
+TINY_SUPPORTED_FAMILIES = {
+    "SEAL": "XiST_SEAL",
+    "SEALION": "XiST_SEALION",
+}
+
+
+def family_for_tiny_device(device: str) -> str:
+    """Resolve the HqFpga family token for a Tiny_SoC target device.
+
+    Priority: the installed HqFpga device database (dv_list.xml, same data
+    every other command uses) -> explicit prefix map for parts the database
+    may not cover -> error.  ``SHARK``/unknown prefixes are rejected.
+    """
+    dev = normalize_device_part(device or "").upper()
+    if not dev:
+        raise SocError("BAD_ARGUMENT", "Tiny_SoC 器件型号为空", stage="create")
+    try:
+        from ... import device as device_mod
+        fam = device_mod.get_family_for_device(dev)
+        if fam and fam.upper() in TINY_SUPPORTED_FAMILIES:
+            return fam.upper()
+        if fam:
+            raise SocError(
+                "UNKNOWN_TARGET",
+                f"Tiny_SoC 不支持器件 '{device}'（器件库家族 {fam} 不在 "
+                f"SEAL/SEALION 支持范围内）",
+                stage="project")
+    except ImportError:
+        pass
+    # Device database unavailable: fall back to an explicit prefix map so
+    # unsupported prefixes (SHARK/SL3/...) still fail instead of guessing.
+    if dev.startswith(("SA5Z", "SA5T")):
+        return "SEAL"
+    if dev.startswith("SL2"):
+        return "SEALION"
+    raise SocError(
+        "UNKNOWN_TARGET",
+        f"无法确定 Tiny_SoC 器件 '{device}' 的 FPGA 家族（支持 SA5Z/SA5T → SEAL、"
+        f"SL2 系列 → SEALION）",
+        stage="project",
+        next="使用完整 DIE-SPEEDPACKAGE-CONDITION 型号，例如 SL2S-25E-8U213C 或 "
+             "SA5Z-30-D1-8U213C")
+
+
+def sim_library_for_tiny_device(device: str) -> str:
+    """ModelSim library for a Tiny_SoC target device (family must be resolved)."""
+    fam = family_for_tiny_device(device)
+    return TINY_SUPPORTED_FAMILIES[fam]
+
+
 def project_root_from_hqprj(hqprj: str) -> str:
     """Return the SoC project root for a .hqprj in either known layout."""
     d = os.path.dirname(os.path.abspath(hqprj))

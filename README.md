@@ -6,7 +6,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.74.1
+3.74.2
 
 ## 功能特点
 
@@ -732,7 +732,9 @@ hqbuddy -new_prj my_project -device SA5T-100-D0-7F676CI
 | `sk7z80` | SK7Z-80 / STAR Cortex-M33 / `SHARK` | 从所选 HqFpga 安装的 `SK7Z-80_XIST_STAR_demo_*.zip` 导入，或用 `--demo` 指定 | `ex4_uart` 已适配 GCC；`build mcu`、官方加密 `xsSTAR.vp` 模型 `sim --mode smoke`；FPGA 实现/合并/下载未开放（`UNSUPPORTED`）；固件预载无公开接口时返回 `PRELOAD_UNAVAILABLE` |
 | `tinysoc` | 智多晶 RISC-V 软核（Seal 5000 全系 + SL2S-22E/25E/SL2S-25E/SL2D-25E） | 内置 UART 样例与 `.hqip`/约束模板 | `new`、`build mcu/all`（固件→四路切分→写入 IP 再生成网表→FPGA 实现，不走 ARM cable 合并）、`bin`、`fw`、`sim` 网表仿真、`ocd`、`boardtest` |
 
-**工具链（自动发现与一次安装）**：`hqbuddy -soc setup arm|tinysoc|all [--install] [--offline DIR]` 只使用纯 Python 实现，自动安装到 `build.py` 部署的 `hqbuddy.exe` 同级的 `%APPDATA%\hqbuddy\toolchains\`（ARM GCC、RISC-V GCC、共享 GNU Make 按组件/版本隔离），不修改全局 PATH。任意能够调用 `hqbuddy` 的工程都会自动找到已安装工具，无需配置 PATH。查找优先级为：`config.json` 显式路径（`arm_gcc`、`riscv_gcc`、`make_path`、`modelsim`、`openocd`，显式路径失效会报错并指出配置键）→ 已验证托管版本 → 外部 PATH（排除当前工程/目录内同名程序陷阱）。Tiny_SoC 官方 `toolchain.zip`/`build_tools.zip` 可用 `--vendor --offline <目录>` 从已核验离线包安装（不会自动 HTTP 下载执行）；`openocd.zip` 解压到托管 `openocd-xist/` 供 `-soc ocd` 使用，`bin_regen.zip` 仅作格式对照。xPack 包安装前会比对固定的 SHA-256。使用厂商离线包前，请先通过可信渠道核验文件摘要。仅检测可运行 `hqbuddy -soc setup all`，离线安装示例为 `hqbuddy -soc setup tinysoc --install --vendor --offline D:\TinySoCPackages`。
+**工具链（自动发现与一次安装）**：`hqbuddy -soc setup arm|tinysoc|all [--install] [--offline DIR] [--vendor] [--expect-sha256 HEX] [--root DIR]` 只使用纯 Python 实现，自动安装到 `build.py` 部署的 `hqbuddy.exe` 同级的 `%APPDATA%\hqbuddy\toolchains\`（ARM GCC、RISC-V GCC、共享 GNU Make 按组件/版本隔离），不修改全局 PATH。任意能够调用 `hqbuddy` 的工程都会自动找到已安装工具，无需配置 PATH。查找优先级为：`config.json` 显式路径（`arm_gcc`、`riscv_gcc`、`make_path`、`modelsim`、`openocd`，显式路径失效会报错并指出配置键）→ 已验证托管版本 → 外部 PATH（排除当前工程/目录内同名程序陷阱）。xPack 在线包使用固定版本并比对发布 SHA-256，校验通过前不解压、不执行包内程序。
+
+Tiny_SoC 官方 `toolchain.zip`/`build_tools.zip` 用 `--vendor --offline <目录>` 安装（不自动 HTTP 下载执行）。**执行解压出的程序之前必须先通过可信校验**（3.74.2 起）：内置已核验摘要清单命中即安装；否则用 `--expect-sha256 <hex>` 显式信任本次安装，或在离线目录放 `trusted_sha256.json`（如 `{"toolchain.zip": "<hex>", "build_tools.zip": "<hex>"}`）；两种都没有时返回 `UNTRUSTED_PACKAGE`/`CHECKSUM_FAILED` 且不会生成半安装版本。`openocd.zip` 解压到托管 `openocd-xist/` 供 `-soc ocd` 使用，`bin_regen.zip` 仅作格式对照。仅检测运行 `hqbuddy -soc setup all`；离线安装示例：`hqbuddy -soc setup tinysoc --install --vendor --offline D:\TinySoCPackages`。
 
 **工程创建与开发流程**：
 
@@ -763,11 +765,14 @@ hqbuddy -soc sim --project demo80 --mode smoke --time 201us --timeout 300 --json
 
 :: 6) Tiny_SoC 工程（独立 RISC-V UART 样例；--gpio/--plic 等外设开关写入 .hqip）
 hqbuddy -soc new demo --target tinysoc --device SL2S-25E --ram-size 65536 --uart0
+hqbuddy -soc new demo30tiny --target tinysoc --device SA5Z-30-D1-8U213C --ram-size 65536 --uart0
 hqbuddy -soc new demo --target tinysoc --device SL2S-25E --gpio --plic --prj existing.hqprj
 hqbuddy -soc build all --project demo --json
 hqbuddy -soc bin fw.bin -o rom --ram-size 65536
 hqbuddy -soc fw --project demo --ram-size 65536
-hqbuddy -soc sim --project demo --mode firmware --tb tb.v --expect "Hello TinySoC!" --time 2ms --json
+:: --work 仅指定工作根目录；每次仿真在其下建独立 sim_<时间戳>_<随机> 运行目录，
+:: 不删除/覆盖用户已有的 work 库、modelsim.ini、脚本与日志
+hqbuddy -soc sim --project demo --mode firmware --tb tb.v --expect "Hello TinySoC!" --time 2ms --work D:\simwork --json
 hqbuddy -soc ocd
 hqbuddy -soc boardtest --detect
 hqbuddy -soc boardtest --loopback --device SA5T-100-D0A2 --download  :: 下载须显式 --download
@@ -1012,7 +1017,7 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-simlib [<dir>]`                   | 严格按家族编译 XiST 仿真库（SEAL/SEALION/SHARK）并写 `XiST_simlib.json`，失败保留旧库；省略时自动检测 HqFPGA 根目录 |
 | `-bitinfo <file.bin> [...] [--json]` | 解析 XiST FPGA 位流头：设计名/器件/架构/日期/大小（纯 Python，与 -dl 下载器同一解析器；glob 可用，只读无会话）。下载前核对 bin 身份 |
 | `-ipdoc <ip> [--list] [--no_open]` | 定位并打开 IP 的 UG 用户手册 PDF（ipdepot 模糊匹配；84 IP/97 手册全量索引在 skill ip_doc_index.md；只读无会话） |
-| `-soc bin|fw|sim|ocd|boardtest` | Tiny_SoC 子命令：`bin` 四路 BIN 切分（bin_regen 等价、超容量拒绝）；`fw` 写入 `.hqip` 并重生成网表；`sim` 明文网表导出+ModelSim 网表仿真（UART 解码匹配 `--expect`）；`ocd` OpenOCD 软 JTAG 指引；`boardtest --detect/--loopback` 板测封装（下载须显式 `--download`） |
+| `-soc bin|fw|sim|ocd|boardtest` | Tiny_SoC 子命令：`bin` 四路 BIN 切分（bin_regen 等价、超容量拒绝）；`fw` 写入 `.hqip` 并重生成网表（ipgen 失败回滚，绝不留半写网表；源码变化后旧网表拒绝 firmware 验证）；`sim` 明文网表导出+ModelSim 网表仿真（`-L` 按器件家族自动选 `XiST_SEAL`/`XiST_SEALION`；`--work` 仅指定工作根目录，每次运行建独立运行目录，不删除/覆盖用户已有 work 库/ini/脚本/日志；UART 解码只认 `UART RX decoded` 协议行，匹配 `--expect` 并附 `firmware_evidence`）；`ocd` OpenOCD 软 JTAG 指引；`boardtest --detect/--loopback` 板测封装（下载须显式 `--download`） |
 | `-doclist [关键词 ...]` / `-docget <关键词> [-o <dir>]` | 官网技术文档/附件目录与下载（数据源=安装树 DocumentTracker 缓存，GUI 跑一次即刷新；magic 校验，标题命名；Tiny_SoC 附件官网暂缺） |
 | `-pmic <sub> [--port COMn]` | 电源管理芯片控制（串口 115200）：`list` 扫描 COM 口（`BOARD?` 应答识别）、`status` 列出全部通道 v_init/实测电压/电流（`LOAD_CONFIG`）、`set <ch> <volt> [--force]` 设置通道电压（限幅 v_init±10%，写后回读确认，偏差>0.02V 报错退出） |
 | `-eco plan/apply/force/query/script/probe/diff/status/verify/bin/rollback [--xpn f\|--opt\|--run ID\|--candidate ID]` | 基于原始 XPN 的 ECO 操作，支持 --json；可显式使用 hq_opt 选定候选的布线 XPN |
