@@ -4,9 +4,10 @@
 
 An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA development loop from project creation to bitstream download: project management, full CLI implementation flow, SoC co-development (FPGA + MCU), on-chip debugging (native HqInsight and cross-hierarchy Insight X), IP & netlist tooling, and report analysis — with a built-in AI-agent skill that lets AI assistants operate the whole flow autonomously.
 
+<!-- hqbuddy-version -->
 ## 当前版本
 
-3.74.3
+3.75.0
 
 ## 功能特点
 
