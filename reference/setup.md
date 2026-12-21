@@ -34,7 +34,7 @@ hqbuddy -root
 ```
 
 - `-root` 成功时 stdout 只有一行实际安装根路径；失败返回非零，stderr 给出英文原因与 `Next:` 修复命令。
-- 有界自动发现顺序：固定选择（`selected_path` 精确路径，其次旧 `selected_build`）→ 显式 `scan_path` 列表（每个根只扫描一层 `hqv*_xist_*_win64`）→ 系统线索（PATH 中真实 `hqfpga.exe` 反推目录、本机固定磁盘根、少量常见一级父目录）。不递归全盘、不访问默认网络盘、不执行候选工具；当前目录中的同名程序不会被当作可信安装。
+- 有界自动发现顺序：固定选择（`selected_path` 精确路径，其次旧 `selected_build`）→ 显式 `scan_path` 列表（每个根只扫描一层 `hqv*_xist_*_win64`）→ 系统线索（PATH 中的安装根或其 build/win_x64/bin 目录、全部本机固定磁盘根、少量常见一级父目录）。同一优先级内选最新有效版本。扫描列表按来源优先级列出并去重。不递归全盘、不访问默认网络盘、不执行候选工具；当前目录中的同名程序不会被当作可信安装。
 - 固定项失效（路径不存在或缺 `hqfpga.exe`，或同名 build 多路径）不会静默换版本，返回非零并提示用 `-cfg` 命令修复。
 
 常用配置命令（`show/scan/add/remove/use/auto` 支持 `--json`，输出单个 JSON 对象）：

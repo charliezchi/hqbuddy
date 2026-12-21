@@ -203,6 +203,13 @@ def route_help(argv: list[str]) -> tuple[int, str] | None:
         if len(argv) == 1:
             return 0, main_help()
         return lookup_help(argv[1])
+    if not first.startswith("-") and first.lower().endswith(".hqprj"):
+        for token in argv[1:]:
+            if token == "--":
+                break
+            if token in ("-h", "--help"):
+                return 0, command_help(BY_NAME["-hqui"])
+        return None
     entry = BY_NAME.get(first)
     if entry is None:
         return None

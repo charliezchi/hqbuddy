@@ -55,7 +55,7 @@ def run_build_selector() -> "str | None":
     def row(v):
         if v is _LATEST:
             marker = ">" if not current_path and not current_build else " "
-            return f"{marker} [latest]  Auto-select newest version"
+            return f"{marker} [latest]  Auto-select (configured roots first)"
         selected = (current_path and v["path"] == current_path) or (
             current_build and v["build"] == current_build
         )
@@ -74,7 +74,7 @@ def run_build_selector() -> "str | None":
         return None
     if idx == 0:
         _select_latest()
-        print("Selected: latest version (auto)")
+        print("Selected: automatic (configured roots first)")
         return None
     ver = full_versions[idx - 1]
     _select_path(ver["path"], ver["build"])

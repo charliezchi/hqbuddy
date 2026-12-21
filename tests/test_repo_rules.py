@@ -77,7 +77,12 @@ def test_cli_returns_nonzero_with_location(tmp_path):
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", *args], cwd=str(repo), capture_output=True, text=True, check=check
+        ["git", *args],
+        cwd=str(repo),
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=check,
     )
 
 
@@ -233,3 +238,30 @@ def test_hook_staged_language_checks_add_rename_delete(tmp_path):
 def test_scan_text_categories(bad_line, expected):
     issues = check_language.scan_text(bad_line)
     assert issues and issues[0][1] == expected
+
+
+def test_unicode_names_and_index_renames(tmp_path):
+    repo = _make_repo(tmp_path)
+    name = CJK_ZHONG + " sample.py"
+    _git(repo, "config", "core.quotePath", "true")
+    (repo / name).write_text("# " + CJK_NOTE, encoding="utf8")
+    _git(repo, "add", name)
+    assert check_language.scan_repo(repo)["violations"][0]["path"] == name
+    (repo / name).write_text("# clean", encoding="utf8")
+    assert check_language.scan_staged(repo)["violations"][0]["path"] == name
+    assert _commit(repo).returncode != 0
+    _git(repo, "add", name)
+    assert _commit(repo).returncode == 0
+    renamed = CJK_WEN + ".py"
+    _git(repo, "mv", name, renamed)
+    assert check_language.scan_staged(repo)["counts"]["code"] == 1
+    _git(repo, "rm", "-f", renamed)
+    assert not check_language.scan_staged(repo)["violations"]
+
+
+def test_extension_b_and_utf16_are_not_skipped():
+    assert check_language.scan_text(chr(0x20000))
+    assert check_language.scan_text(chr(92) + "U00020000")
+    for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+        issues, kind = check_language.scan_bytes("code.py", ("# " + CJK_NOTE).encode(encoding))
+        assert kind == "code" and issues

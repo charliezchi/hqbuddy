@@ -1,4 +1,4 @@
-<!-- 来源：hqbuddy 仓库 README 与公开参考蒸馏（hqbuddy 用法参考）。对齐版本：hqbuddy 4.0.0 -->
+<!-- 来源：hqbuddy 仓库 README 与公开参考蒸馏（hqbuddy 用法参考）。对齐版本：hqbuddy 4.0.1 -->
 
 # hqbuddy 用法参考
 
@@ -18,7 +18,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 - 多版本 HqFpga 并存时，hqbuddy 使用统一选择规则：
   - 固定项优先：`selected_path`（精确安装目录）高于旧 `selected_build`；固定项失效或同名 build 多路径时**不会静默切换版本**，返回非零并提示修复。
-  - 其次查显式 `scan_path` 列表（每个根一层 `hqv*_xist_*_win64`），无可用项时做有界系统线索发现（PATH 中真实 `hqfpga.exe` 反推目录、本机固定磁盘根、少量常见一级父目录）。不递归全盘、不访问默认网络盘、不执行候选工具。
+  - 其次查显式 `scan_path` 列表（每个根一层 `hqv*_xist_*_win64`），无可用项时做有界系统线索发现（PATH 中的安装根或其 build/win_x64/bin 目录、全部本机固定磁盘根、少量常见一级父目录）。同一优先级内选最新有效版本。扫描列表按来源优先级列出并去重。不递归全盘、不访问默认网络盘、不执行候选工具。
 - 配置文件仍为 `%APPDATA%\hqbuddy\config.json`；`scan_path`、旧 `scan_roots`、`selected_build`、SoC 工具路径（`arm_gcc`/`riscv_gcc`/`make_path`/`modelsim`/`openocd`）与未知键继续兼容。新增 `selected_path` 字段；只读操作不改写文件，显式写入时迁移 `scan_roots` → `scan_path`，`auto` 只清除 `selected_path`/`selected_build`。
 - **agent 无需手改 JSON**：用 `hqbuddy -cfg` 命令管理：
   ```bat

@@ -350,3 +350,20 @@ def test_h08_plain_output_readable_without_ansi_or_truncation(tmp_path):
     )
     assert narrow.returncode == 0 and narrow.stdout == normal
     assert b"capture" in normal
+
+
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_project_help_skips_gui(tmp_path, monkeypatch, capsys, flag):
+    from hqbuddy import __main__ as cli
+
+    project = tmp_path / "demo.HQPRJ"
+    project.touch()
+    calls = []
+    monkeypatch.setattr(cli, "cmd_gui", calls.append)
+    monkeypatch.setattr(sys, "argv", ["hqbuddy", str(project), flag])
+    cli.main()
+    assert not calls
+    assert "Usage:" in capsys.readouterr().out
+    monkeypatch.setattr(sys, "argv", ["hqbuddy", str(project)])
+    cli.main()
+    assert calls == [[str(project)]]

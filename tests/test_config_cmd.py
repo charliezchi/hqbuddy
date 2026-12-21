@@ -763,3 +763,68 @@ def test_c18_real_discovery_with_isolated_user_config(tmp_path):
     assert data["selection"]["path"] == first
     assert data["selection"]["mode"] == "auto"
     assert not (tmp_path / "appdata" / "hqbuddy" / "config.json").exists()
+
+
+def test_explicit_roots_outrank_newer_system_candidates(tmp_path, monkeypatch):
+    from hqbuddy import scanner
+
+    old = make_install(tmp_path / "custom", "hqv3_xist_3.0.0_FT010125_win64")
+    new = make_install(tmp_path / "system")
+    monkeypatch.setattr(scanner, "_fixed_drive_roots", lambda: [new.parent])
+    monkeypatch.setattr(scanner, "_common_parent_dirs", lambda: [])
+    monkeypatch.setattr(scanner, "_path_derived_roots", lambda: [])
+    cfg = {"scan_path": [str(old.parent)]}
+    result = scanner.resolve_selection(cfg)
+    assert [v["path"] for v in result["candidates"]] == [str(old), str(new)]
+    assert result["selection"]["path"] == str(old)
+    pinned = scanner.resolve_selection(dict(cfg, selected_path=str(new)))
+    assert pinned["selection"]["path"] == str(new)
+    assert len(pinned["candidates"]) == 2
+    (old / "build/win_x64/bin/hqfpga.exe").unlink()
+    assert scanner.resolve_selection(cfg)["selection"]["path"] == str(new)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 MULTI_SZ")
+def test_windows_multiple_drives(monkeypatch):
+    import ctypes
+
+    from hqbuddy import scanner
+
+    roots = ["C:/", "D:/", "E:/"]
+    drives = [str(Path(r)) for r in roots]
+    data = chr(0).join(drives) + chr(0) * 2
+
+    def fill(size, buf):
+        buf[: len(data)] = data
+        return len(data) - 1
+
+    api = ctypes.windll.kernel32
+    monkeypatch.setattr(api, "GetLogicalDriveStringsW", fill)
+    monkeypatch.setattr(api, "GetDriveTypeW", lambda d: 4 if d == drives[2] else 3)
+    monkeypatch.setenv("SystemDrive", "D:")
+    assert scanner._fixed_drive_roots() == [Path("D:/"), Path("C:/")]
+
+
+def test_path_only_direct_candidate(tmp_path, monkeypatch):
+    from hqbuddy import scanner
+
+    install = make_install(tmp_path / "nested" / "parent")
+    monkeypatch.setattr(scanner, "_fixed_drive_roots", lambda: [])
+    monkeypatch.setattr(scanner, "_common_parent_dirs", lambda: [])
+    monkeypatch.setenv("PATH", os.pathsep.join(map(str, [install / "build/win_x64/bin", install])))
+    result = scanner.resolve_selection({})
+    assert result["selection"]["path"] == str(install)
+    assert result["selection"]["source"] == "path"
+    assert len(result["candidates"]) == 1
+
+
+def test_path_skips_network_and_invalid_hints(tmp_path, monkeypatch):
+    from hqbuddy import scanner
+
+    missing = make_install(tmp_path, hqfpga=False)
+    unc = r"\\example.invalid\share\hqv3_xist_3.1.1_FT122026_win64"
+    monkeypatch.setenv("PATH", os.pathsep.join([unc, str(missing)]))
+    monkeypatch.setattr(scanner, "_fixed_drive_roots", lambda: [])
+    monkeypatch.setattr(scanner, "_common_parent_dirs", lambda: [])
+    assert scanner._path_derived_roots() == [missing]
+    assert not scanner.discover({})["candidates"]

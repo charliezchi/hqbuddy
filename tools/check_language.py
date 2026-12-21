@@ -33,6 +33,10 @@ _CJK_RANGES = (
     (0xFE30, 0xFE4F),
     (0xFF01, 0xFF60),
     (0xFFE0, 0xFFE6),
+    (0x20000, 0x2A6DF),
+    (0x2A700, 0x2EE5F),
+    (0x2F800, 0x2FA1F),
+    (0x30000, 0x3347F),
 )
 CJK_CLASS = "".join(chr(lo) + "-" + chr(hi) for lo, hi in _CJK_RANGES)
 CJK_RE = re.compile("[" + CJK_CLASS + "]")
@@ -105,12 +109,16 @@ def classify(path: str) -> str:
 def scan_bytes(path: str, data: bytes) -> tuple[list[tuple[int, str, str]], str]:
     """Scan raw bytes; return issues and the classification used."""
     kind = classify(path)
-    if kind == "binary" or b"\x00" in data[:8192]:
+    if kind == "binary":
         return [], "binary"
+    if b"\x00" in data:
+        return [(0, "encoding", "NUL bytes in text; UTF-8 required")], kind
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         return [(0, "encoding", f"not valid UTF-8 ({exc.reason})")], "code"
+    if chr(0xFFFD) in text:
+        return [(0, "encoding", "Unicode replacement character in text")], kind
     if kind == "doc":
         return [], "doc"
     return scan_text(text), "code"
@@ -122,8 +130,6 @@ def scan_files(root: Path, paths: list[str]) -> dict:
     counts = {"code": 0, "doc": 0, "binary": 0}
     for rel in paths:
         full = root / rel
-        if not full.is_file():
-            continue
         data = full.read_bytes()
         issues, kind = scan_bytes(rel, data)
         counts[kind] = counts.get(kind, 0) + 1
@@ -139,16 +145,16 @@ def scan_files(root: Path, paths: list[str]) -> dict:
     return {"violations": violations, "counts": counts}
 
 
-def _git(root: Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=str(root), capture_output=True)
-    return proc.stdout.decode("utf-8", "replace")
+def _git_paths(root: Path, *args: str) -> list[str]:
+    """Read NUL-delimited names without Git quoting or whitespace loss."""
+    raw = subprocess.check_output(["git", *args, "-z"], cwd=root)
+    return [os.fsdecode(name) for name in raw.split(b"\0") if name]
 
 
 def tracked_files(root: Path) -> list[str]:
-    proc = subprocess.run(
-        ["git", "ls-files", "-co", "--exclude-standard"], cwd=str(root), capture_output=True
-    )
-    return [p for p in proc.stdout.decode("utf-8", "replace").splitlines() if p]
+    paths = _git_paths(root, "ls-files", "-co", "--exclude-standard")
+    deleted = set(_git_paths(root, "ls-files", "--deleted"))
+    return [path for path in paths if path not in deleted]
 
 
 def scan_repo(root: Path) -> dict:
@@ -158,17 +164,12 @@ def scan_repo(root: Path) -> dict:
 
 def scan_staged(root: Path) -> dict:
     """Scan only content staged in the Git index (added/copied/modified/renamed)."""
-    names = _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMR").splitlines()
+    names = _git_paths(root, "diff", "--cached", "--name-only", "--diff-filter=ACMR")
     violations: list[dict] = []
     counts = {"code": 0, "doc": 0, "binary": 0}
     for rel in names:
-        rel = rel.strip()
-        if not rel:
-            continue
-        proc = subprocess.run(["git", "show", ":" + rel], cwd=str(root), capture_output=True)
-        if proc.returncode != 0:
-            continue
-        issues, kind = scan_bytes(rel, proc.stdout)
+        data = subprocess.check_output(["git", "show", ":" + rel], cwd=root)
+        issues, kind = scan_bytes(rel, data)
         counts[kind] = counts.get(kind, 0) + 1
         for lineno, category, detail in issues:
             violations.append(

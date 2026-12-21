@@ -70,7 +70,13 @@ def _version_dict(dir_path: str, dir_name: str, source: str) -> Optional[dict]:
 
 def _sort_candidates(versions: list[dict]) -> list[dict]:
     by_path = sorted(versions, key=lambda item: os.path.normcase(os.path.normpath(item["path"])))
-    return sorted(by_path, key=version_sort_key, reverse=True)
+    # Preserve all candidates for scan/use, but rank configured roots above
+    # automatic discovery even when the latter finds a newer build.
+    return sorted(
+        by_path,
+        key=lambda item: (item["source"] == "scan_path", version_sort_key(item)),
+        reverse=True,
+    )
 
 
 def find_versions_in_root(root_dir: str, source: str = "scan_path") -> list[dict]:
@@ -132,9 +138,13 @@ def _fixed_drive_roots() -> list[Path]:
         kernel32 = ctypes.windll.kernel32
         buffer = ctypes.create_unicode_buffer(512)
         length = kernel32.GetLogicalDriveStringsW(len(buffer), buffer)
-        if not length:
+        if length >= len(buffer):
+            buffer = ctypes.create_unicode_buffer(length)
+            length = kernel32.GetLogicalDriveStringsW(len(buffer), buffer)
+        if not length or length >= len(buffer):
             return []
-        drives = [part for part in buffer.value.split("\x00") if part]
+        # MULTI_SZ contains embedded NULs. The .value accessor stops at the first.
+        drives = [part for part in buffer[:length].split("\x00") if part]
         fixed = []
         for drive in drives:
             if kernel32.GetDriveTypeW(drive) == 3:  # DRIVE_FIXED
@@ -170,40 +180,27 @@ def _common_parent_dirs() -> list[Path]:
     return roots
 
 
+def _local_hint(path: Path) -> bool:
+    """Reject network hints before probing the filesystem."""
+    if not path.is_absolute() or path.drive.startswith("\\\\") or str(path).startswith("//"):
+        return False
+    if sys.platform == "win32":
+        import ctypes
+
+        return ctypes.windll.kernel32.GetDriveTypeW(path.anchor) == 3
+    return True
+
+
 def _path_derived_roots() -> list[Path]:
-    """Derive install roots from real HqFpga executables listed in PATH."""
-    roots: list[Path] = []
-    seen = set()
+    """Extract version directory hints; validate files inside the bounded worker."""
+    roots: dict[str, Path] = {}
     for raw in os.environ.get("PATH", "").split(os.pathsep):
-        entry = raw.strip().strip('"')
-        if not entry:
-            continue
-        candidate = Path(entry)
-        if not candidate.is_absolute():
-            continue
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        possible = []
-        if (
-            resolved.name.lower() == "bin"
-            and resolved.parent.name.lower() == "win_x64"
-            and resolved.parent.parent.name.lower() == "build"
-        ):
-            possible.append(resolved.parent.parent.parent)
-        if (resolved / "build" / "win_x64" / "bin" / "hqfpga.exe").is_file():
-            possible.append(resolved)
-        for root in possible:
-            if parse_version_info(root.name) is None:
-                continue
-            if not (root / "build" / "win_x64" / "bin" / "hqfpga.exe").is_file():
-                continue
-            key = os.path.normcase(os.path.normpath(str(root)))
-            if key not in seen:
-                seen.add(key)
-                roots.append(root)
-    return roots
+        candidate = Path(os.path.normpath(raw.strip().strip('"')))
+        if tuple(part.lower() for part in candidate.parts[-3:]) == ("build", "win_x64", "bin"):
+            candidate = candidate.parents[2]
+        if parse_version_info(candidate.name) and _local_hint(candidate):
+            roots.setdefault(os.path.normcase(str(candidate)), candidate)
+    return list(roots.values())
 
 
 def _scan_root_bounded(
@@ -215,7 +212,14 @@ def _scan_root_bounded(
 
     def worker() -> None:
         try:
-            versions.extend(find_versions_in_root(root, source=source))
+            if source in ("path", "selected_path"):
+                item = candidate_from_dir(root, source)
+                if item and (source == "selected_path" or item["has_hqfpga"]):
+                    versions.append(item)
+            elif not os.path.isdir(root):
+                raise NotADirectoryError(root)
+            else:
+                versions.extend(find_versions_in_root(root, source=source))
         except BaseException as exc:  # bounded diagnostics; never crash discovery
             errors.append(exc)
 
@@ -226,6 +230,8 @@ def _scan_root_bounded(
         return [], "scan timed out after %.1fs" % timeout
     if errors:
         exc = errors[0]
+        if isinstance(exc, NotADirectoryError):
+            return [], "not a directory"
         return [], "cannot scan directory: %s" % exc
     return versions, None
 
@@ -244,7 +250,7 @@ def discover(
     candidates: dict[str, dict] = {}
     warnings: list[str] = []
     sources: list[dict] = []
-    scanned_roots: set[str] = set()
+    scanned_roots: set[tuple[str, bool]] = set()
     roots: list[tuple[str, str, bool]] = []
 
     for raw_root in cfg.get("scan_path") or []:
@@ -262,15 +268,17 @@ def discover(
         for root in _fixed_drive_roots():
             roots.append((str(root), "fixed-drive", False))
         for root in _common_parent_dirs():
-            roots.append((str(root), "common-dir", False))
+            if _local_hint(Path(root)):
+                roots.append((str(root), "common-dir", False))
 
     for root, source, explicit in roots:
-        key = os.path.normcase(os.path.normpath(root))
+        key = (os.path.normcase(os.path.normpath(root)), source == "path")
         if key in scanned_roots:
             continue
         scanned_roots.add(key)
         record: dict[str, Any] = {"kind": source, "root": root, "status": "ok", "count": 0}
-        if not os.path.isdir(root):
+        versions, error = _scan_root_bounded(root, source, timeout)
+        if error == "not a directory":
             if explicit:
                 record["status"] = "missing"
                 warnings.append("scan_path root is not a directory: %s" % root)
@@ -278,7 +286,6 @@ def discover(
                 record["status"] = "missing"
             sources.append(record)
             continue
-        versions, error = _scan_root_bounded(root, source, timeout)
         if error:
             record["status"] = "timeout" if "timed out" in error else "error"
             record["warning"] = error
@@ -335,8 +342,13 @@ def resolve_selection(
     }
 
     if fixed_path:
-        candidate = candidate_from_dir(fixed_path, source="selected_path")
-        if candidate is not None:
+        fixed, error = _scan_root_bounded(fixed_path, "selected_path", timeout)
+        if error:
+            warnings.append(f"{fixed_path}: {error}")
+        candidate = fixed[0] if fixed else None
+        if candidate is not None and not any(
+            os.path.normcase(c["path"]) == os.path.normcase(candidate["path"]) for c in candidates
+        ):
             candidates.append(candidate)
             candidates = _sort_candidates(candidates)
         if candidate is not None and candidate["has_hqfpga"]:

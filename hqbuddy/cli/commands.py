@@ -129,6 +129,8 @@ COMMANDS: list[dict[str, Any]] = [
             "--json                 Emit one JSON object on stdout",
         ],
         details=(
+            "Automatic selection prefers configured roots over local PATH entries, fixed drives "
+            "and common directories. The newest valid version wins within each tier.\n"
             "New commands exit 0 on success, 2 on argument errors or ambiguity, "
             "3 on missing install or invalid fixed selection, 4 on config read/write failure."
         ),
@@ -158,7 +160,7 @@ COMMANDS: list[dict[str, Any]] = [
     _cmd(
         "-build_sel",
         "setup",
-        "Interactively select the HqFpga version (search + latest).",
+        "Interactively select the HqFpga version (search + automatic selection).",
         "hqbuddy -build_sel",
         details="Persists the same exact-path selection used by -cfg use; [latest] clears it.",
         examples=["hqbuddy -build_sel"],
