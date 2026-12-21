@@ -162,10 +162,10 @@ def run_offline() -> None:
     ok = rc != 0 and "unknown -analyze option" in out
     results.append(_check("unknown flag rejected", ok, out.strip()[:60]))
 
-    # 10. -tinysoc bin: firmware 4-lane split (bin_regen equivalent)
+    # 10. -soc bin: Tiny_SoC firmware 4-lane split (bin_regen equivalent)
     fw = os.path.join(work, "fw_test.bin")
     open(fw, "wb").write(bytes((i * 7 + 3) & 0xFF for i in range(1000)))
-    rc, out = _run(["hqbuddy", "-tinysoc", "bin", fw, "-o",
+    rc, out = _run(["hqbuddy", "-soc", "bin", fw, "-o",
                     os.path.join(work, "rom"), "--ram-size", "4096"])
     lanes = [os.path.join(work, "rom", f"fw{k}.bin") for k in range(4)]
     ok = rc == 0 and all(os.path.isfile(p) for p in lanes)

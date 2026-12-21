@@ -101,8 +101,11 @@ if {$legacy_exists == 0} {
 
 # -----------------------------
 # 4. 逐家族：存在则删除重建，创建并编译
+#    注意：任一模型编译失败都视为失败（不得静默跳过吞错）。
+#    正式入口 hqbuddy -simlib 使用等价的严格 Python/Tcl 流程并写入编库记录。
 # -----------------------------
 set failed_count 0
+set failed_files {}
 foreach dir $families {
     set lib_name "XiST_[string toupper $dir]"
     set abs_dir [file join $xist_dir $dir]
@@ -147,8 +150,9 @@ foreach dir $families {
                 # FT110526 起部分模型（如 shark xsMIPI_CTRL.v）含 SystemVerilog
                 # 语法，按 .v 编译报错时改用 -sv 重试
                 if {[catch {vlog +define+SIM -sv -work $lib_name $vfile} err2]} {
-                    puts "  WARNING: compile failed (also tried -sv), file skipped: $vfile"
+                    puts "SIMLIB_FAILED_FILE $vfile"
                     puts "    $err2"
+                    lappend failed_files $vfile
                     incr failed_count
                 } else {
                     puts "  compiled with -sv (SystemVerilog syntax)"
@@ -159,7 +163,8 @@ foreach dir $families {
 }
 
 if {$failed_count > 0} {
-    puts "WARNING: $failed_count file(s) failed to compile and were skipped."
+    puts "ERROR: $failed_count file(s) failed to compile: $failed_files"
+    error "XiST simulation library compilation failed"
 }
 
 puts "XiST family libraries compilation completed (XiST_SEAL / XiST_SEALION / XiST_SHARK)."

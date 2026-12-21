@@ -6,10 +6,11 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 
 ## 当前版本
 
-3.73.0
+3.74.0
 
 ## 功能特点
 
+- **统一 SoC 命令族 `-soc`（3.74.0）**：统一管理 SA5Z-30（Cortex-M3）、SA5Z-50（Cortex-M33 STAR）、SK7Z-80（STAR Cortex-M33 / SHARK）与 Tiny_SoC（智多晶 RISC-V 软核）；固件构建仅使用 GCC（`arm-none-eabi-gcc` / RISC-V GCC + GNU Make），彻底移除 Keil 探测与构建分支。提供 `-soc list|doctor|new|status|build|merge|sim|setup` 及 Tiny_SoC 的 `bin|fw|ocd|boardtest`，统一 JSON/退出码契约、可替换运行器、项目清单与旧工程只读发现、阶段输入摘要与新鲜度校验、项目写锁、原子产物发布、工具链隔离与共享托管（`%APPDATA%\hqbuddy\toolchains`）。3.74.0 起删除历史 `-list_soc/-new_soc/-mcu_build/-merge_bin/-tinysoc` 入口（迁移表见下文『SoC 工程』章节）。SK7Z-80 仅使用 HqFpga 官方加密模型 `xsSTAR.vp` 及 `XiST_SHARK` 冒烟；固件预载无公开可验证接口时明确返回 `PRELOAD_UNAVAILABLE`。
 - **统一优化扫描工作区 hq_opt（3.66.0）**：`-seed_sweep` 与 `-build -looptdo` 共用工程级 `hq_opt/`（按批次 `run_id` 隔离运行目录、统一候选格式、验收规则、排名和原子发布），只接受当前批次任务的 BIN/XPN/时序报告；`summary.json/csv` 与 `best/` 失败不破坏上次结果，历史批次可预览清理但保护选中结果、活动任务和用户备注；`-opt status/list/select/clean` 提供中文摘要/英文锚点及单对象 `--json` 接口。路径含空格/中文/方括号可用（looptdo 约束自动暂存 ASCII 安全副本）。
 - **电源管理芯片控制（3.58.0）**：`-pmic list/status/set` 通过串口（115200）控制评估板电源管理芯片；`BOARD?` 自动扫描 COM 口，`LOAD_CONFIG` 读取通道元数据（名称/v_init/可采样），`set` 写电压限幅 v_init±10%（`--force` 越过），写后回读确认
 - **提取 filelist**：从 `.hqprj` 工程文件中提取 `FILE_SRC` 源文件列表
@@ -160,7 +161,7 @@ hqbuddy -filelist -o filelist.f            # 自动检测 + 自定义输出
 | 需求 | 命令 | 工程目录下的输出位置 |
 |---|---|---|
 | 常规综合、布局布线、生成位流、GUI 接续 | `-native` | `hq_run/`，同时更新工程和 `hqprjUI.json` |
-| 可编辑脚本、hook、综合覆盖、仅生成 BIN、SoC 自动合并 | `-flow` 只生成脚本，`-build` 生成并执行 | `hq_tcl/` |
+| 可编辑脚本、hook、综合覆盖、仅生成 BIN | `-flow` 只生成脚本，`-build` 生成并执行 | `hq_tcl/` |
 | 参数搜索 | `-seed_sweep`、`-build -looptdo` | `hq_opt/` |
 
 两条流程可以在同一工程中分别使用。它们不共享断点。切换流程前先等当前任务结束。`-report hq_tcl` 和 `-report hq_run` 可以分别核对产物，直接在工程目录运行 `-report` 时按最新报告选择来源目录。Native 校验失败时先检查原因，避免从另一套流程误取旧产物。
@@ -630,16 +631,16 @@ N 端：IO_TYPE 是差分标准（`…D_R`、`…D`、LVDS/TMDS/PPDS/RSDS 系列
 
 ```bat
 hqbuddy -simlib                            # 自动检测 HqFPGA 根目录
-hqbuddy -simlib C:/hqv3_xist_3.1.1_FT053026_win64
+hqbuddy -simlib C:/hqv3_xist_3.1.1_FT122026_win64
 ```
 
-**过程：**
+**过程与严格性（3.74.0 起）：**
 
-1. 复制 `templates/compile_xist.tcl` 到 `<HQ>/build/common/sim/verilog/XIST/`
-2. 运行 `vsim -c -do compile_xist.tcl`，分别生成 `XiST_SEAL`、`XiST_SEALION`、`XiST_SHARK`；各库仅编译本家族目录，`seal`/`shark` 不预先编译 `sealion`，库编译统一增加 `SIM` 宏
-3. 自动修改 ModelSim/QuestaSim 根目录的 `modelsim.ini`，写入 `XiST_<家族> = $MODEL_TECH/../XiST_<家族>` 映射并移除旧版单库 `XiST` 映射
+1. 在干净的临时工作目录和复制的本地 `modelsim.ini` 中编译，不向 HqFpga 安装目录写入脚本或中间文件
+2. 分别编译 `XiST_SEAL`、`XiST_SEALION`、`XiST_SHARK`；每个 `.v/.vp` 单文件失败先尝试 `-sv` 重试，仍失败即计为失败，**任一模型编译失败都会使 `-simlib` 非零退出**（不再静默跳过吞错）
+3. 全部通过后才原子替换旧库目录（失败保留原有可用库），向每个库写入 `XiST_simlib.json` 编库记录（ModelSim 版本、官方模型路径/SHA-256、编译时间、警告与日志），并更新 ModelSim 根目录 `modelsim.ini` 的 `XiST_<家族> = $MODEL_TECH/../XiST_<家族>` 映射、移除旧版单库 `XiST` 映射
 
-**依赖**：需要 `vsim` 在 PATH 中。如果 `modelsim.ini` 是只读文件，脚本会尝试自动解除只读；若失败会提示手动处理。门级仿真按器件家族通过 `-L XiST_<家族>` 链接对应库。
+**依赖**：需要 ModelSim/QuestaSim（`vlib/vmap/vlog/vopt/vsim`）在 PATH 中，或在 `config.json` 设置 `"modelsim"`。`-soc doctor` 与 `-soc sim` 会校验编库记录、映射目标和当前安装模型摘要，库过期/缺失会返回 `SIMLIB_MISSING` 并提示重跑 `hqbuddy -simlib`。门级/网表仿真按器件家族通过 `-L XiST_<家族>` 链接对应库。
 
 ### 选择 HqFPGA 版本
 
@@ -720,28 +721,78 @@ hqbuddy -new_prj my_project
 hqbuddy -new_prj my_project -device SA5T-100-D0-7F676CI
 ```
 
-### SoC 工程（FPGA + MCU 软核）
+### SoC 工程（FPGA + MCU 软核）— `hqbuddy -soc`
 
-面向 SA5Z-30（Cortex-M3）/ SA5Z-50（Cortex-M33）SoC 器件，从官方 Demo 例程预设一键生成完整工程树并全 CLI 编译烧写：
+统一入口 `hqbuddy -soc <subcommand>` 覆盖四类目标，全部使用 GCC 工具链，不包含任何 Keil 探测、注册表或构建分支：
+
+| 目标 ID | 器件/内核 | 预设来源 | 3.74.0 已验证能力边界 |
+|---|---|---|---|
+| `sa5z30` | SA5Z-30 / Cortex-M3 / `SEAL` | 内置官方 Demo（CM3 manifest 19 个） | `ex4_uart` 已适配 GCC；`build fpga/mcu/all`、`merge`（下载型号 `SA30K`） |
+| `sa5z50` | SA5Z-50 / Cortex-M33 STAR / `SEAL` | 内置官方 Demo（STAR manifest 20 个） | `ex4_uart` 已适配 GCC；`build fpga/mcu/all`、`merge`（下载型号 `SA50K`） |
+| `sk7z80` | SK7Z-80 / STAR Cortex-M33 / `SHARK` | 从所选 HqFpga 安装的 `SK7Z-80_XIST_STAR_demo_*.zip` 导入，或用 `--demo` 指定 | `ex4_uart` 已适配 GCC；`build mcu`、官方加密 `xsSTAR.vp` 模型 `sim --mode smoke`；FPGA 实现/合并/下载未开放（`UNSUPPORTED`）；固件预载无公开接口时返回 `PRELOAD_UNAVAILABLE` |
+| `tinysoc` | 智多晶 RISC-V 软核（Seal 5000 全系 + SL2S-22E/25E/SL2S-25E/SL2D-25E） | 内置 UART 样例与 `.hqip`/约束模板 | `new`、`build mcu/all`（固件→四路切分→写入 IP 再生成网表→FPGA 实现，不走 ARM cable 合并）、`bin`、`fw`、`sim` 网表仿真、`ocd`、`boardtest` |
+
+**工具链（自动发现与一次安装）**：`hqbuddy -soc setup arm|tinysoc|all [--install] [--offline DIR]` 只使用纯 Python 实现，自动安装到 `build.py` 部署的 `hqbuddy.exe` 同级的 `%APPDATA%\hqbuddy\toolchains\`（ARM GCC、RISC-V GCC、共享 GNU Make 按组件/版本隔离），不修改全局 PATH。任意能够调用 `hqbuddy` 的工程都会自动找到已安装工具，无需配置 PATH。查找优先级为：`config.json` 显式路径（`arm_gcc`、`riscv_gcc`、`make_path`、`modelsim`、`openocd`，显式路径失效会报错并指出配置键）→ 已验证托管版本 → 外部 PATH（排除当前工程/目录内同名程序陷阱）。Tiny_SoC 官方 `toolchain.zip`/`build_tools.zip` 可用 `--vendor --offline <目录>` 从已核验离线包安装（不会自动 HTTP 下载执行）；`openocd.zip` 解压到托管 `openocd-xist/` 供 `-soc ocd` 使用，`bin_regen.zip` 仅作格式对照。安装支持离线、SHA-256 校验、暂存试编译、失败保留旧版本、重复运行复用与回滚。完整说明见 `specs/soc/install.md`。
+
+**工程创建与开发流程**：
 
 ```bat
-hqbuddy -list_soc                                  # 列出可用预设（cm3/star 各 19-20 个）
-hqbuddy -new_soc my_app -core cm3 -preset ex4_uart # 生成 FPGA_Prj + MCU_Prj 工程树
-cd my_app\FPGA_Prj\hq_prj
-hqbuddy -build                                     # FPGA 全流程（生成并执行 run_hqprj.tcl）
-cd ..\..
-hqbuddy -mcu_build                                 # Keil 无人值守编译（编译后自动合并 bin）
-hqbuddy -dl -f my_app\FPGA_Prj\hq_prj\my_app_merged.bin   # 下载合并镜像
+:: 1) 可选预检（任何构建/仿真也会自动执行同样的依赖检查）
+hqbuddy -soc list
+hqbuddy -soc setup all --install
+hqbuddy -soc doctor --target sa5z50 --for mcu --json
+
+:: 2) 创建工程（新工程拒绝覆盖同名目录；写版本化 soc.json 相对路径清单）
+hqbuddy -soc new demo30 --target sa5z30 --preset ex4_uart
+hqbuddy -soc new demo50 --target sa5z50 --preset ex4_uart
+hqbuddy -soc new demo80 --target sk7z80 --preset ex4_uart
+::    80K 默认从所选 HqFpga 根下 .../STAR_Processor_SK7Z-80/example/ 查找；显式指定版本用 --demo <zip>
+
+:: 3) 构建固件 / 全链（build all 顺序 FPGA→MCU→单次 merge；单阶段只生成自身产物）
+hqbuddy -soc build mcu --project demo30 --json
+hqbuddy -soc build all --project demo30 --json
+hqbuddy -soc build all --project demo50 --json
+hqbuddy -soc status --project demo30 --json
+
+:: 4) 独立合并：默认仅消费已验证的新鲜产物并原子发布到 <工程名>_merged.bin；手工输入必须成对且明确 --target，标记 external 警告；无隐式下载
+hqbuddy -soc merge --project demo30 --json
+hqbuddy -soc merge --project demo30 --fpga old.bin --fw mcu.bin -o out.bin --remap 000 --json
+
+:: 5) 80K 加密模型仿真（默认 201us；只报告 smoke_pass，timing_checked=false）
+hqbuddy -soc sim --project demo80 --mode smoke --time 201us --timeout 300 --json
+
+:: 6) Tiny_SoC 工程（独立 RISC-V UART 样例；--gpio/--plic 等外设开关写入 .hqip）
+hqbuddy -soc new demo --target tinysoc --device SL2S-25E --ram-size 65536 --uart0
+hqbuddy -soc new demo --target tinysoc --device SL2S-25E --gpio --plic --prj existing.hqprj
+hqbuddy -soc build all --project demo --json
+hqbuddy -soc bin fw.bin -o rom --ram-size 65536
+hqbuddy -soc fw --project demo --ram-size 65536
+hqbuddy -soc sim --project demo --mode firmware --tb tb.v --expect "Hello TinySoC!" --time 2ms --json
+hqbuddy -soc ocd
+hqbuddy -soc boardtest --detect
+hqbuddy -soc boardtest --loopback --device SA5T-100-D0A2 --download  :: 下载须显式 --download
 ```
 
-说明：
+**通用约定**：
 
-- `-new_soc` 生成的工程已改好 `PROJ_NAME`、校准时间戳、还原去重的 CMSIS 库，并把 Demo 里硬编码工具路径的合并脚本替换为基于 `-merge_bin` 的版本（合并不下板；`mergeBinFileAndProgram.bat -dl` 才下载）
-- `-build` 生成的 FPGA bin 位于工程的 `hq_tcl/`，合并后的镜像保留在工程根目录。旧 SoC 工程已有的合并批处理不会自动改写，使用新版构建时需将输入路径改为 `hq_tcl/<工程名>.bin`
-- `-mcu_build` 自动定位 Keil UV4（config `keil_uv4` 指定 → 注册表 Keil MDK 安装路径 → 常见盘符路径）；也支持 GCC：config 加 `"mcu_toolchain": "gcc"`（可选 `"arm_gcc": "<toolchain>\bin"` 指定工具链，缺省自动探测），此时在 `MCU_Prj/` 跑 `make`（PATH 或 MSYS2 的 make），产物约定为 `MCU_Prj/build/*.bin`，成功后自动与最新 FPGA bin 合并（型号从 .hqprj DEVICE 推断）
-- `-merge_bin <fpga.bin> <mcu.bin>` 支持 `-o`、`-model SA30K|SA50K`、`-remap`、`-dl`（合并后下载）
-- merge bat 依赖 PATH 上的 hqbuddy，更新代码后需 `python build.py` 重新构建安装
-- 巨型例程（lwip/mqtt/FreeRTOS/bootloader/DDR/CAN）未内置为预设，需要时从 Demo 目录手动拷贝；用法详见 skills/hqfpga/references/soc_workflow.md
+- 退出码：`0` 成功、`2` 参数/项目错误、`3` 缺环境或能力不可用、`4` 工具/产物失败、`5` 仿真断言/期望不符、`6` 超时。人读输出沿用 `Error:` / `Warning:` / `[FAIL]` / `[ ok ]` 等英文锚点加中文正文；`--json` 模式 stdout 只输出单个 UTF-8 JSON 对象（帮助以外失败也遵守）。
+- 工程由 `soc.json`（`schema=1`、`target`、`preset`、`fpga`、`mcu` 相对路径）标识；可在任意子目录调用或整盘移动。旧版 SoC 布局只读发现（`FPGA_Prj/hq_prj/*.hqprj` 与 `FPGA_Prj/*.hqprj`），不自动改旧工程、不运行旧脚本；多候选/越界/未知 schema/DIE 冲突一律列出原因并返回 2。旧工程迁移需在工程副本中补齐 GCC Makefile/启动文件/链接脚本（迁移表见本章末尾）。
+- 阶段状态记录在工程 `.hqbuddy/`：输入（源码/头文件/链接脚本/约束/IP/配置/工具版本）摘要、命令、退出码、日志、产物摘要；**不按修改时间猜最新 BIN**，工具返回 0 但未更新预期产物会失败；任一输入变化使对应阶段及下游 merge 失效并拒绝旧位流；失败保留上次成功产物并在 status 中区分最近失败。合并使用独立临时目录与输入副本，输出仅在校验后原子发布。
+- 仿真仅在临时目录适配包装器、生成 TB 和干净 work/modelsim.ini，不修改工程/安装树；`xsSTAR.vp` 仅从所选 HqFpga 官方安装树绑定到 `XiST_SHARK`，拒绝工程内同名模型或明文核心/`--core-rtl`。`--mode firmware` 需要原始 BIN 与 `--expect`，当前模型无公开可验证预载接口时返回 `code=PRELOAD_UNAVAILABLE` (exit 3)，绝不降级为 smoke 成功。Tiny_SoC 网表仿真使用 `-L XiST_SEALION` 并校验 UART 解码连续匹配。
+- 仅 `ex4_uart` 在三个 ARM 目标上标记为 GCC supported；其余内置预设保留创建与能力标签（`gcc_supported=false`），明确标注未适配而非宣称支持。巨型例程（lwip/mqtt/FreeRTOS/bootloader/DDR/CAN）不内置；预设与流程参考 `skills/hqfpga/references/soc_workflow.md` 与 `tiny_soc.md`。
+
+**3.74.0 迁移表（旧入口已删除，均按未知命令非零退出，无别名）**：
+
+| 旧命令 | 新命令 |
+|---|---|
+| `-list_soc` | `hqbuddy -soc list` |
+| `-new_soc NAME [-core cm3\|star] [-preset P]` | `hqbuddy -soc new NAME --target sa5z30\|sa5z50\|sk7z80 --preset P` |
+| `-mcu_build [-p UVPROJX]` | `hqbuddy -soc build mcu --project <工程目录>`（仅 GCC；Keil 配置被忽略） |
+| `-merge_bin A B [-o OUT] [-model SA30K\|SA50K] [-remap R]` | `hqbuddy -soc merge --project <工程目录>` 或 `hqbuddy -soc merge --fpga A --fw B --target sa5z30\|sa5z50 [-o OUT] [--remap R]`（无隐式下载） |
+| `-tinysoc new ...` | `hqbuddy -soc new ... --target tinysoc` |
+| `-tinysoc bin\|fw\|sim\|list\|ocd\|boardtest ...` | `hqbuddy -soc bin\|fw\|sim\|ocd\|boardtest ... --project <工程目录>`（`list` 用 `-soc list --target tinysoc`） |
+
+旧工程不会被自动改写：先在副本中补齐 GCC Makefile/启动文件/链接脚本，再以 `soc.json` 或旧布局只读发现；详细验收与迁移记录见仓库本地 `specs/soc/acceptance-report.md`。
 
 ### 添加、移除和启停工程文件
 
@@ -933,12 +984,9 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-prj diff [<.toml>]` / `-prj apply [<.toml>]` | 预览差异 / 重建本地工程 |
 | `-prj gitignore` | 追加工程本地状态和构建目录的 Git 忽略规则 |
 | `-new_prj <name> [-device <part>]`  | 从模板创建`.hqprj` 工程                                              |
-| `-new_soc <name> [-core cm3\|star] [-preset <ex>]` | 从 Demo 预设生成 SoC 工程（FPGA+MCU 全套）             |
-| `-list_soc`                         | 列出可用 SoC 预设                                                    |
+| `-soc <sub> [options]` | 统一 SoC 入口：`list/doctor/new/status/build/merge/sim/setup` 及 Tiny_SoC `bin/fw/ocd/boardtest`；支持 `--project`/`--json`，详见『SoC 工程』章节 |
 | `-native [syn\|route\|bit\|status] [<file>] [-rebuild]` | 原生分阶段执行、校验和 GUI 接续，默认执行至 bit，输出到 `hq_run/` |
 | `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出）；`-looptdo` 改走 `hq_opt/` 统一搜索与验收（`-n/-j/-timeout/-max_time/-max_attempts/-slack/-hold_slack/-ins/-ins_x/-dl/--json`） |
-| `-mcu_build [-p <uvprojx>]`         | 无人值守编译 MCU 固件（Keil UV4；config `mcu_toolchain=gcc` 时走 arm-none-eabi-gcc + Makefile） |
-| `-merge_bin <fpga> <mcu>`           | 合并 FPGA+MCU bin（`-o`/`-model`/`-dl`）                             |
 | `-wave [工程或目录 / 文件.vcd ...] [--pick]` | 用 HQWave 看最近波形、多标签对照或手动选文件 |
 | `-insight_x <command> [工程.hqprj] [--json]` | 跨层调试。用 ls、plan、build、status、program 管理构建，用 read、write、release、trig、capture 操作探针 |
 | `-edf2v <a.edif> [-o <file>]`       | 第三方 EDIF 网表转 Verilog（`-device` 缺省 SA5Z-50-D0-7F484C，Seal 族；`-o` 目录不存在时自动创建） |
@@ -961,11 +1009,10 @@ hqbuddy -root        # 显示 HqFPGA 根目录路径
 | `-gen_hqip [<meta.xml>] [-device <part>]` | 生成默认配置 .hqip（省略 xml 时交互选择 IP）                  |
 | `-update_ip [<file>]`               | 重新生成工程内所有 IP 网表                                             |
 | `-encrypt [<files...>] [-d dir] [-m m] [-po]` | 加密 HDL 源文件（缺省处理当前目录所有 .v/.vh/.f，aes256-cbc，输出 encrypted/） |
-| `-simlib [<dir>]`                   | 编译 XiST 仿真库到 ModelSim/QuestaSim，省略时自动检测 HqFPGA 根目录    |
+| `-simlib [<dir>]`                   | 严格按家族编译 XiST 仿真库（SEAL/SEALION/SHARK）并写 `XiST_simlib.json`，失败保留旧库；省略时自动检测 HqFPGA 根目录 |
 | `-bitinfo <file.bin> [...] [--json]` | 解析 XiST FPGA 位流头：设计名/器件/架构/日期/大小（纯 Python，与 -dl 下载器同一解析器；glob 可用，只读无会话）。下载前核对 bin 身份 |
 | `-ipdoc <ip> [--list] [--no_open]` | 定位并打开 IP 的 UG 用户手册 PDF（ipdepot 模糊匹配；84 IP/97 手册全量索引在 skill ip_doc_index.md；只读无会话） |
-| `-tinysoc <sub> [options]` | Tiny_SoC（RISC-V 软核，Seal 5000 全系 SA5Z/SA5T + SL2S-22E/SL2-25E/SL2S-25E/SL2D-25E）嵌入式软件全链：`new` 非交互生成 .hqip+网表（`--device`/`--ram-size`/外设开关）、`fw <fw.bin\|fw.elf>` 固件切 4 个 BIN lane 写回 .hqip 并重生成 IP、`bin` 仅切分（bin_regen 等价）、`sim --tb <tb.v>` 明文网表导出+ModelSim 网表仿真（TB 内置 UART 帧解码，直接回显固件输出）、`list` 配置速览、`ocd` OpenOCD 指引 |
-| `-tinysoc boardtest --detect|--loopback` | 板测封装：detect_model 器件核对；环回小工程（txd=rxd）自动 build+下载+串口回显自检（缺省引脚 L23/K26/D19）。new --prj 自动挂网表并生成 SDC/UPC 约束模板；-doctor 增加 Tiny_SoC 预检 |
+| `-soc bin|fw|sim|ocd|boardtest` | Tiny_SoC 子命令：`bin` 四路 BIN 切分（bin_regen 等价、超容量拒绝）；`fw` 写入 `.hqip` 并重生成网表；`sim` 明文网表导出+ModelSim 网表仿真（UART 解码匹配 `--expect`）；`ocd` OpenOCD 软 JTAG 指引；`boardtest --detect/--loopback` 板测封装（下载须显式 `--download`） |
 | `-doclist [关键词 ...]` / `-docget <关键词> [-o <dir>]` | 官网技术文档/附件目录与下载（数据源=安装树 DocumentTracker 缓存，GUI 跑一次即刷新；magic 校验，标题命名；Tiny_SoC 附件官网暂缺） |
 | `-pmic <sub> [--port COMn]` | 电源管理芯片控制（串口 115200）：`list` 扫描 COM 口（`BOARD?` 应答识别）、`status` 列出全部通道 v_init/实测电压/电流（`LOAD_CONFIG`）、`set <ch> <volt> [--force]` 设置通道电压（限幅 v_init±10%，写后回读确认，偏差>0.02V 报错退出） |
 | `-eco plan/apply/force/query/script/probe/diff/status/verify/bin/rollback [--xpn f\|--opt\|--run ID\|--candidate ID]` | 基于原始 XPN 的 ECO 操作，支持 --json；可显式使用 hq_opt 选定候选的布线 XPN |

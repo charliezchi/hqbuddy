@@ -36,6 +36,7 @@ _build_entry.py
 
 example/
 docs/
+specs/
 
 # Downloader GUI notes
 .hqbuddy_dl_notes.json

@@ -1,270 +1,352 @@
-"""Simulation library management: compile XiST primitives into ModelSim/QuestaSim.
+# -*- coding: utf-8 -*-
+"""XiST simulation library compilation and verification (design R08/R09).
 
-Since 3.45.0 each device family gets its own library (XiST_SEAL / XiST_SEALION /
-XiST_SHARK) because same-name primitives differ between families (e.g. xsLUT4);
-compiling them into one library silently overwrites one family's models with
-another's depending on compile order.
+Compiles ``seal`` / ``sealion`` / ``shark`` model directly into per-family
+ModelSim/QuestaSim libraries (``XiST_SEAL`` / ``XiST_SEALION`` /
+``XiST_SHARK``) in a clean temporary work directory with a copied local
+``modelsim.ini``.  Any per-file compile failure is fatal (the vendor Tcl must
+not silently swallow errors), existing libraries are only replaced after a
+fully successful compile, and a ``XiST_simlib.json`` record with official
+model digests/ModelSim version is written into each library for freshness
+checks by doctor and simulation.
 """
 
+from __future__ import annotations
+
+import json
 import os
 import re
 import shutil
-import subprocess
-import sys
+import tempfile
+import time
+from typing import Optional
 
+from . import config as config_mod
 from . import launcher
+from .soc import runner as runner_mod
+from .soc import artifacts as soc_artifacts
+from .soc import preflight as _preflight  # noqa: F401  (kept for API familiarity)
+from .soc import simenv as simenv_mod
+from .soc import tools as soc_tools
+from .soc.errors import SocError
 
-# Family source dir (under build/common/sim/verilog/XIST/) -> ModelSim library name
 FAMILY_LIBS = {
     "seal": "XiST_SEAL",
     "sealion": "XiST_SEALION",
     "shark": "XiST_SHARK",
 }
-
-# Pre-3.45.0 single library name; its modelsim.ini mapping is removed on re-run
 LEGACY_LIB = "XiST"
 
 
-def _check_vsim() -> str | None:
-    """Check if vsim is available in PATH."""
-    return shutil.which("vsim")
+def _check_vsim() -> Optional[str]:
+    ms = simenv_mod.resolve_modelsim()
+    return ms.get("exe") if ms.get("ok") else None
 
 
-def _get_hqfpga_root(user_root: str | None = None) -> str:
-    """
-    Resolve the HQFPGA installation root directory.
-
-    Args:
-        user_root: Optional user-specified HQFPGA root.
-
-    Returns:
-        Absolute path to the HQFPGA installation root.
-    """
+def _get_hqfpga_root(user_root: Optional[str] = None) -> str:
     if user_root:
         root = os.path.abspath(user_root)
         if not os.path.isdir(root):
-            print(f"Error: directory not found: {root}")
-            sys.exit(1)
+            raise SocError("BAD_ARGUMENT", f"HqFpga 目录不存在: {root}", stage="simlib")
         return root
-
-    # Use internal scanner/launcher to find the selected version
-    root = launcher.resolve_hqfpga_root()
-    if root:
-        return os.path.abspath(root)
-
-    # Try common environment variables as fallback
-    for env_var in ["HQ", "XIST", "HQFPGA_ROOT"]:
+    cfg = config_mod.load_config()
+    v = soc_tools.resolve_hqfpga(cfg)
+    if v:
+        return os.path.abspath(v["path"])
+    for env_var in ("HQ", "XIST", "HQFPGA_ROOT"):
         env_root = os.environ.get(env_var)
         if env_root and os.path.isdir(env_root):
             return os.path.abspath(env_root)
-
-    print("Error: could not determine HQFPGA root directory.")
-    print("")
-    print("Please specify the HQFPGA installation root directory:")
-    print("  hqbuddy -simlib C:/hqv3_xist_3.1.1_FT053026_win64")
-    print("")
-    print("Or use 'hqbuddy -cfg' to edit the scan roots in config.json.")
-    sys.exit(1)
+    raise SocError("TOOL_MISSING",
+                   "无法确定 HqFpga 安装根目录（scan_path 未命中 hqv*_xist_*_win64）",
+                   stage="simlib",
+                   next="配置 hqbuddy -cfg 的 scan_path，或运行 hqbuddy -simlib <HqFpga根目录>")
 
 
 def _get_xist_dir(hqfpga_root: str) -> str:
-    """Get the XIST simulation library directory."""
-    xist_dir = os.path.join(hqfpga_root, "build", "common", "sim", "verilog", "XIST")
-    if not os.path.isdir(xist_dir):
-        print(f"Error: XIST directory not found: {xist_dir}")
-        print("Please verify the HQFPGA installation root directory.")
-        sys.exit(1)
-    return xist_dir
-
-
-def _get_models_root(vsim_path: str) -> str:
-    """Get ModelSim/QuestaSim installation root from vsim path."""
-    # vsim is typically at <ms_root>/win64/vsim.exe or <ms_root>/win32/vsim.exe
-    return os.path.dirname(os.path.dirname(vsim_path))
+    d = os.path.join(hqfpga_root, "build", "common", "sim", "verilog", "XIST")
+    if not os.path.isdir(d):
+        raise SocError("MODEL_MISSING", f"XIST 仿真模型目录不存在: {d}",
+                       stage="simlib", next="检查 HqFpga 安装完整性")
+    return d
 
 
 def _ensure_writable(path: str) -> bool:
-    """Ensure the file is writable. os.access on Windows only reflects the
-    read-only attribute (not ACLs), so probe by opening for append."""
-
-    def _probe() -> bool:
+    try:
+        with open(path, "a"):
+            return True
+    except OSError:
+        pass
+    if os.name == "nt":
+        try:
+            runner_mod.run(["attrib", "-R", path], timeout=20)
+        except Exception:
+            return False
         try:
             with open(path, "a"):
                 return True
         except OSError:
             return False
-
-    if _probe():
-        return True
-
-    if sys.platform == "win32":
-        # Use attrib command to remove read-only attribute
-        try:
-            subprocess.run(["attrib", "-R", path], check=True, capture_output=True, text=True)
-        except Exception:
-            return False
-        return _probe()
-
     return False
 
 
 def _mapping_lines() -> list:
-    """modelsim.ini mapping lines for the per-family libraries."""
     return [f"{lib} = $MODEL_TECH/../{lib}" for lib in FAMILY_LIBS.values()]
 
 
-def _manual_hint() -> None:
-    print("Please add the following lines manually to modelsim.ini:")
-    for m in _mapping_lines():
-        print(f"  {m}")
-
-
 def _update_modelsim_ini(models_root: str) -> None:
-    """Add per-family XiST_* library mappings to modelsim.ini and drop the
-    legacy single-library XiST mapping (superseded by family libraries)."""
     ini_path = os.path.join(models_root, "modelsim.ini")
-
     if not os.path.isfile(ini_path):
-        print(f"Warning: modelsim.ini not found: {ini_path}")
-        _manual_hint()
-        return
-
-    # Ensure modelsim.ini is writable
+        raise SocError("TOOL_FAILED", f"modelsim.ini 不存在: {ini_path}", stage="simlib",
+                       next="检查 ModelSim 安装")
     if not _ensure_writable(ini_path):
-        print(f"Error: cannot write to modelsim.ini: {ini_path}")
-        print("Please remove the read-only attribute manually and re-run "
-              "(installs under Program Files need an administrator terminal).")
-        _manual_hint()
-        return
-
-    with open(ini_path, "r", encoding="utf-8") as f:
-        content = f.read()
-
-    # Drop legacy single-library mapping line ("XiST = ..."); per-family lines
-    # (XiST_SEAL = ...) never match this pattern.
-    new_lines = [ln for ln in content.splitlines(keepends=True)
-                 if not re.match(r"^XiST\s*=", ln.strip("\r\n"))]
-    dropped = len(content.splitlines(keepends=True)) - len(new_lines)
-    if dropped:
-        print(f"Removed legacy single-library mapping ({LEGACY_LIB}); "
-              f"use XiST_SEAL / XiST_SEALION / XiST_SHARK instead.")
-
-    # Insert missing family mappings right after the [Library] section header
-    inserted_all = True
+        raise SocError("INSTALL_FAILED",
+                       f"modelsim.ini 不可写: {ini_path}",
+                       stage="simlib",
+                       next="移除只读属性或使用可写的 ModelSim 安装（需管理员时请手动处理）")
+    with open(ini_path, "r", encoding="utf-8", errors="replace") as fh:
+        content = fh.read()
+    original = content
+    mappings = {m.split(" = ")[0]: m for m in _mapping_lines()}
+    lines = content.splitlines(keepends=True)
     out_lines = []
-    for ln in new_lines:
+    seen = set()
+    for ln in lines:
+        stripped = ln.strip("\r\n")
+        if re.match(r"^XiST\s*=", stripped):
+            continue
+        m = re.match(r"^\s*(XiST_\w+)\s*=", stripped)
+        if m and m.group(1) in mappings and m.group(1) not in seen:
+            out_lines.append(mappings[m.group(1)] + "\n")
+            seen.add(m.group(1))
+            continue
         out_lines.append(ln)
-        if ln.strip().lower() == "[library]":
-            for m in _mapping_lines():
-                key = m.split(" = ")[0]
-                if not any(l.strip().startswith(key + " ") or l.strip() == key
-                           for l in new_lines):
-                    out_lines.append(m + "\n")
-                    print(f"  Added: {m}")
-                else:
-                    inserted_all = False
-    if inserted_all and not dropped:
-        if all(any(l.strip().startswith(m.split(" = ")[0] + " ")
-                   for l in new_lines) for m in _mapping_lines()):
-            print("modelsim.ini already contains XiST_* family mappings.")
-            return
-    if not any(ln.strip().lower() == "[library]" for ln in new_lines):
-        # No [Library] section: append one
-        if out_lines and not out_lines[-1].endswith("\n"):
-            out_lines.append("\n")
-        out_lines.append("[Library]\n")
-        for m in _mapping_lines():
-            out_lines.append(m + "\n")
-            print(f"  Added: {m}")
-
-    with open(ini_path, "w", encoding="utf-8") as f:
-        f.writelines(out_lines)
-
+    # Insert any missing mappings right after [Library]
+    missing = [m for k, m in mappings.items() if k not in seen]
+    if missing:
+        idx = None
+        for i, ln in enumerate(out_lines):
+            if ln.strip().lower() == "[library]":
+                idx = i
+                break
+        if idx is None:
+            if out_lines and not out_lines[-1].endswith("\n"):
+                out_lines.append("\n")
+            out_lines.append("[Library]\n")
+            idx = len(out_lines) - 1
+        for j, m in enumerate(missing):
+            out_lines.insert(idx + 1 + j, m + "\n")
+    new_content = "".join(out_lines)
+    if new_content != original:
+        with open(ini_path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(new_content)
     print(f"Updated modelsim.ini: {ini_path}")
 
 
-def run_simlib(hqfpga_root: str | None = None) -> None:
-    """
-    Compile XiST primitives into ModelSim/QuestaSim, one library per device
-    family: XiST_SEAL / XiST_SEALION / XiST_SHARK.
+def _tcl_path(p: str) -> str:
+    return "{" + p.replace("\\", "/").replace("}", "\\}") + "}"
 
-    Args:
-        hqfpga_root: Optional HQFPGA installation root. If None, auto-detect.
-    """
-    # Check vsim availability
-    vsim_path = _check_vsim()
-    if not vsim_path:
-        print("Error: vsim not found in PATH.")
-        print("")
-        print("Please install ModelSim or QuestaSim and ensure 'vsim' is in PATH.")
-        sys.exit(1)
 
-    # Resolve HQFPGA root
+def _compile_tcl(xist_dir: str, families: list[str]) -> str:
+    lines = [
+        "onerror {quit -f}",
+        f"set xist_dir {_tcl_path(xist_dir)}",
+        "set failed_count 0",
+        "set compiled_count 0",
+        "foreach dir {" + " ".join(families) + "} {",
+        '    set lib_name "XiST_[string toupper $dir]"',
+        "    set abs_dir [file join $xist_dir $dir]",
+        "    if {![file isdirectory $abs_dir]} {",
+        '        puts "SIMLIB_WARNING missing source dir $abs_dir"',
+        "        continue",
+        "    }",
+        "    vlib $lib_name",
+        "    vmap $lib_name [file normalize $lib_name]",
+        '    puts "Compiling library $lib_name from $abs_dir"',
+        '    set vfiles [lsort [concat [glob -nocomplain "$abs_dir/*.v"] [glob -nocomplain "$abs_dir/*.vp"]]]',
+        "    foreach vfile $vfiles {",
+        '        puts "  vlog $vfile"',
+        "        if {[catch {vlog +define+SIM -work $lib_name $vfile} err]} {",
+        "            if {[catch {vlog +define+SIM -sv -work $lib_name $vfile} err2]} {",
+        '                puts "SIMLIB_FAILED_FILE $vfile"',
+        '                puts "  $err2"',
+        "                incr failed_count",
+        "            } else {",
+        '                puts "  compiled with -sv"',
+        "                incr compiled_count",
+        "            }",
+        "        } else {",
+        "            incr compiled_count",
+        "        }",
+        "    }",
+        "}",
+        'puts "SIMLIB_COMPILED_COUNT $compiled_count"',
+        'puts "SIMLIB_FAILED_COUNT $failed_count"',
+        'puts "SIMLIB_DONE"',
+        "quit",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def compile_simlib(hqfpga_root: Optional[str] = None, *, cfg: Optional[dict] = None,
+                   runner=None, timeout: int = 1800) -> dict:
+    """Compile XiST simulation libraries with strict error checking and a manifest."""
+    cfg = cfg or config_mod.load_config()
+    runner = runner or runner_mod.get_runner()
+    ms = simenv_mod.resolve_modelsim(cfg, runner=runner)
+    if not ms.get("ok"):
+        raise SocError(ms.get("reason_code") or "TOOL_MISSING",
+                       ms.get("message") or "未找到 ModelSim/QuestaSim",
+                       stage="modelsim", next=ms.get("fix", ""))
     root = _get_hqfpga_root(hqfpga_root)
-    print(f"HQFPGA root: {root}")
-
-    # Locate XIST directory
     xist_dir = _get_xist_dir(root)
-    print(f"XIST directory: {xist_dir}")
-
-    # Copy bundled compile_xist.tcl to XIST directory
-    script_dst = os.path.join(xist_dir, "compile_xist.tcl")
-
+    ms_root = ms.get("path", "")
+    ms_version = ms.get("version", "")
+    families = list(FAMILY_LIBS)
+    started = soc_artifacts.utc_now()
+    run_id = soc_artifacts.new_run_id()
+    keep_dir = os.path.join(tempfile.gettempdir(), "hqbuddy", "simlib")
+    os.makedirs(keep_dir, exist_ok=True)
+    log_path = os.path.join(keep_dir, f"simlib_{run_id}.log")
+    work = tempfile.mkdtemp(prefix="hqbuddy_simlib_")
     try:
-        # Read the bundled script from the templates dir (repo tree or PyInstaller bundle)
-        bundled = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                               'templates', 'compile_xist.tcl')
-        with open(bundled, 'r', encoding='utf-8') as f:
-            script_content = f.read()
-        with open(script_dst, "w", encoding="utf-8", newline="") as f:
-            f.write(script_content)
-        print(f"Copied compile script to: {script_dst}")
-    except Exception as e:
-        print(f"Error: failed to extract bundled compile_xist.tcl: {e}")
-        sys.exit(1)
-
-    # Ensure modelsim.ini is writable before running vsim
-    # because vmap inside compile_xist.tcl needs to modify it
-    models_root = _get_models_root(vsim_path)
-    ini_path = os.path.join(models_root, "modelsim.ini")
-    if os.path.isfile(ini_path):
-        if not _ensure_writable(ini_path):
-            print(f"Error: cannot write to modelsim.ini: {ini_path}")
-            print("Please remove the read-only attribute manually and re-run "
-                  "(installs under Program Files need an administrator terminal).")
-            sys.exit(1)
-        print(f"Ensured modelsim.ini is writable: {ini_path}")
-
-    # Run vsim -c -do compile_xist.tcl in XIST directory
-    cmd = [vsim_path, "-c", "-do", "compile_xist.tcl"]
-    print(f"")
-    print(f"Launching: {' '.join(cmd)}")
-    print(f"Working directory: {xist_dir}")
-    print("")
-
-    proc = subprocess.Popen(cmd, cwd=xist_dir)
-    try:
-        proc.wait(timeout=900)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-        print("")
-        print("Error: vsim 库编译超时（900s）——进程已终止。")
-        print("Tip: 重跑 hqbuddy -simlib；若持续超时检查 ModelSim 授权与磁盘。")
-        sys.exit(1)
-    except KeyboardInterrupt:
-        proc.terminate()
+        # clean local modelsim.ini copy
+        src_ini = os.path.join(ms_root, "modelsim.ini")
+        local_ini = os.path.join(work, "modelsim.ini")
+        if os.path.isfile(src_ini):
+            shutil.copyfile(src_ini, local_ini)
+        else:
+            with open(local_ini, "w", encoding="utf-8") as fh:
+                fh.write("[Library]\n")
+        tcl_path = os.path.join(work, "compile_simlib.tcl")
+        with open(tcl_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(_compile_tcl(xist_dir, families))
+        env = soc_tools.make_local_env([ms.get("bin_dir") or ""],
+                                       base_env=os.environ,
+                                       avoid_roots=[os.getcwd()])
+        env["MODELSIM"] = local_ini
+        vsim = ms["exe"]
+        r = runner.run([vsim, "-c", "-do", "compile_simlib.tcl"], cwd=work,
+                       env=env, timeout=timeout, log_path=log_path)
+        if r.timed_out:
+            raise SocError("TIMEOUT", f"XiST 仿真库编译超时（{timeout}s），已终止进程树",
+                           stage="simlib", log=log_path)
+        log_text = ""
         try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        raise
+            log_text = runner_mod.decode_output(open(log_path, "rb").read())
+        except OSError:
+            log_text = r.output or ""
+        # Also analyze stdout/stderr in case runner log missing
+        full = log_text + "\n" + (r.output or "")
+        failed_files = re.findall(r"SIMLIB_FAILED_FILE (.+)", full)
+        m_failed = re.search(r"SIMLIB_FAILED_COUNT\s+(\d+)", full)
+        failed_count = int(m_failed.group(1)) if m_failed else (len(failed_files) or 1)
+        if "SIMLIB_DONE" not in full or r.returncode != 0 or failed_count != 0:
+            detail = ""
+            if failed_files:
+                detail = "；失败文件: " + ", ".join(os.path.basename(x.strip()) for x in failed_files[:5])
+            raise SocError("VERIFY_FAILED",
+                           f"XiST 仿真库编译失败 (vsim exit {r.returncode}, failed_files={failed_count}){detail}",
+                           stage="simlib", log=log_path,
+                           next="查看编译日志定位失败模型；失败不会替换现有可用库")
+        m_comp = re.search(r"SIMLIB_COMPILED_COUNT\s+(\d+)", full)
+        compiled_count = int(m_comp.group(1)) if m_comp else 0
+        # Build records per family from official model digests
+        models = {fam: simenv_mod.model_info(root, fam) for fam in families}
+        warnings = [ln.strip() for ln in full.splitlines()
+                    if re.search(r"\*\*\s*Warning", ln)]
+        # Publish libraries: backup existing then replace, restore on failure
+        backups = {}
+        published = []
+        try:
+            for fam in families:
+                lib = FAMILY_LIBS[fam]
+                src_lib = os.path.join(work, lib)
+                if not os.path.isdir(src_lib):
+                    raise SocError("VERIFY_FAILED", f"编译后缺少库目录: {lib}", stage="simlib",
+                                   log=log_path)
+                rec = {
+                    "schema": 1,
+                    "library": lib,
+                    "family": {fam: {"models": (models[fam].get("models") or {})}},
+                    "modelsim": {"path": ms_root.replace("\\", "/"), "version": ms_version},
+                    "modelsim_version": ms_version,
+                    "hqfpga_root": root.replace("\\", "/"),
+                    "xist_dir": xist_dir.replace("\\", "/"),
+                    "source": "modelsim",
+                    "compiled_at": soc_artifacts.utc_now(),
+                    "compiled_files": compiled_count,
+                    "failed_files": 0,
+                    "warnings": warnings,
+                    "log": log_path.replace("\\", "/"),
+                }
+                with open(os.path.join(src_lib, simenv_mod.SIMLIB_RECORD), "w",
+                          encoding="utf-8") as fh:
+                    json.dump(rec, fh, indent=2, ensure_ascii=False)
+                    fh.write("\n")
+                dst_lib = os.path.join(ms_root, lib)
+                backup = None
+                if os.path.exists(dst_lib):
+                    backup = dst_lib + f".hqbuddy_bak_{int(time.time())}"
+                    os.replace(dst_lib, backup)
+                backups[dst_lib] = backup
+                os.replace(src_lib, dst_lib)
+                published.append(dst_lib)
+            _update_modelsim_ini(ms_root)
+        except Exception:
+            # Roll back any libraries replaced so far
+            for dst_lib, backup in backups.items():
+                if os.path.exists(dst_lib) and backup:
+                    shutil.rmtree(dst_lib, ignore_errors=True)
+                    try:
+                        os.replace(backup, dst_lib)
+                    except OSError:
+                        pass
+            raise
+        for backup in backups.values():
+            if backup:
+                shutil.rmtree(backup, ignore_errors=True)
+        result = {
+            "ok": True,
+            "exit_code": 0,
+            "code": "OK",
+            "stage": "simlib",
+            "message": "XiST 仿真库编译并校验完成",
+            "hqfpga_root": root,
+            "modelsim": {"path": ms_root, "version": ms_version, "exe": ms["exe"]},
+            "xist_dir": xist_dir,
+            "compiled_files": compiled_count,
+            "libraries": {FAMILY_LIBS[f]: os.path.join(ms_root, FAMILY_LIBS[f]) for f in families},
+            "records": {FAMILY_LIBS[f]: os.path.join(ms_root, FAMILY_LIBS[f],
+                                                     simenv_mod.SIMLIB_RECORD) for f in families},
+            "warnings": warnings,
+            "log": log_path,
+            "started_at": started,
+            "artifacts": [{"path": os.path.join(ms_root, FAMILY_LIBS[f]).replace("\\", "/")}
+                          for f in families],
+        }
+        return result
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
-    if proc.returncode != 0:
-        print(f"")
-        print(f"Warning: vsim exited with code {proc.returncode}")
 
-    # Update modelsim.ini (in case TCL script did not handle it)
-    print(f"")
-    _update_modelsim_ini(models_root)
+def run_simlib(hqfpga_root: Optional[str] = None) -> None:
+    """Generic ``-simlib`` entry (kept for existing CLI)."""
+    import sys
+    try:
+        res = compile_simlib(hqfpga_root)
+    except SocError as exc:
+        print(f"Error: {exc.message}")
+        if exc.next:
+            print(f"Next: {exc.next}")
+        if exc.log:
+            print(f"  [log] {exc.log}")
+        sys.exit(exc.exit_code)
+    print(f"[OK] {res['message']}")
+    print(f"  HqFpga: {res['hqfpga_root']}")
+    print(f"  ModelSim: {res['modelsim']['path']} ({res['modelsim']['version']})")
+    for lib, path in res["libraries"].items():
+        print(f"  {lib}: {path}")
+    if res.get("warnings"):
+        print(f"Warning: 保留 {len(res['warnings'])} 条编译警告（详见日志）")
+    print(f"  [log] {res['log']}")

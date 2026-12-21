@@ -8,7 +8,7 @@ Usage:
 产出 hqbuddy_v<版本>_src.zip，解压后是一个 hqbuddy_v<版本>/ 目录：
     build.py            一键构建脚本（收件人运行 python build.py 自行出 exe）
     hqbuddy/            Python 源码包（需 Python 3.10+）
-    templates/          工程模板（-new_prj / -new_soc 等所需，已内嵌进 exe）
+    templates/          工程模板（-new_prj / -soc 等所需，已内嵌进 exe）
     skills/             AI Agent skill 文件
     install_skill.py    skill 安装脚本
     README.md           使用说明

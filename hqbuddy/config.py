@@ -56,13 +56,17 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    """Save configuration to file as plain JSON."""
+    """Save configuration to file as plain JSON.
+
+    Unknown user keys (for example SoC tool locations such as ``arm_gcc``)
+    are preserved; legacy keys are kept verbatim so the user can migrate at
+    their own pace.  Writing is only done by explicit editing entry points.
+    """
     config_dir = get_config_dir()
     os.makedirs(config_dir, exist_ok=True)
-    body = {
-        "scan_path": list(cfg.get("scan_path") or []),
-        "selected_build": cfg.get("selected_build"),
-    }
+    body = dict(cfg)
+    body["scan_path"] = list(cfg.get("scan_path") or [])
+    body.setdefault("selected_build", None)
     with open(get_config_path(), 'w', encoding='utf-8') as f:
         json.dump(body, f, indent=2, ensure_ascii=False)
         f.write("\n")

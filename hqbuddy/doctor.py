@@ -401,8 +401,8 @@ def run_doctor(args: list) -> None:
                 upc_text += open(p, encoding="utf-8", errors="replace").read()
         if not file_tc:
             warns.append("Tiny_SoC: 工程无 SDC——io_sys_clk 需要 create_clock,"
-                         "io_jtag_tck 需 <=10MHz 约束(模板: -tinysoc new 生成 "
-                         "tinysoc_template.sdc)")
+                         "io_jtag_tck 需 <=10MHz 约束(模板: -soc new --target tinysoc 生成 "
+                         "FPGA_Prj/hq_prj/constrain/tinysoc.sdc)")
         else:
             if not re.search(r"sys_?clk", sdc_text, re.I):
                 warns.append("Tiny_SoC: SDC 未约束 sys_clk(wrapper 顶层时钟端口)"

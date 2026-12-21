@@ -94,7 +94,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -gen_hqip [<meta.xml>] [-device <part>] [--ip <name>] [--set k=v ...]` — 生成 IP 默认配置 `.hqip`（无参时交互式 IP 选择器；`--ip Tiny_SoC` 按名字非交互选择，`--set` 直接覆盖 [General] 键值，如 `--set INPUT_PARAMS.RAM_SIZE=65536`）
 - `hqbuddy -ipgen [<.hqip>] [-lang <lang>]` — 生成 IP 网表（经 ipdepot `_ipgen_.desc` 定位 ipgen 程序）
 - `hqbuddy -update_ip [<.hqprj>]` — 工程内所有 .hqip 全部重新 ipgen
-- `hqbuddy -simlib [<dir>]` — 编译 XiST 仿真库到 ModelSim/QuestaSim（3.45.0 起按器件家族分库：**XiST_SEAL / XiST_SEALION / XiST_SHARK**——同名原语各家族内容不同（如 xsLUT4），混编一库会按编译顺序互相覆盖；各家族库仅编译本家族目录，seal/shark 不预先编译 sealion，库编译统一增加 `SIM` 宏；个别 SV 语法的模型（shark xsMIPI_CTRL）自动以 -sv 重试。门级仿真 `-L XiST_<家族>`，家族从器件查 dv_list：SL2S-25E→SEALION、SA5Z→SEAL）
+- `hqbuddy -simlib [<dir>]` — 严格编译 XiST 仿真库到 ModelSim/QuestaSim（按器件家族分库：**XiST_SEAL / XiST_SEALION / XiST_SHARK**，同名原语各家族内容不同；各家族库仅编译本家族目录，库编译统一增加 `SIM` 宏；个别 SV 语法模型自动以 -sv 重试，**任一失败即非零退出且不替换旧库**；3.74.0 起在干净临时目录/本地 modelsim.ini 编译，成功后原子发布并写 `XiST_simlib.json` 记录、更新映射。门级仿真 `-L XiST_<家族>`：SL2S-25E→XiST_SEALION、SA5Z→XiST_SEAL、SK7Z→XiST_SHARK；`-soc doctor`/`-soc sim` 会校验记录与当前官方模型摘要）
 
 ## 第三方综合
 
@@ -121,9 +121,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 ## SoC 与杂项
 
-- `hqbuddy -new_soc <name> [-core cm3|star] [-preset <example>] [-dir <p>]` / `-list_soc` — SoC 工程脚手架（FPGA+MCU）
-- `hqbuddy -mcu_build [-p <file.uvprojx>]` — Keil 无人值守编译 MCU 固件（config `mcu_toolchain=gcc` 时走 arm-none-eabi-gcc）
-- `hqbuddy -merge_bin <fpga.bin> <mcu.bin> [-o <file>] [-model SA30K] [-remap] [-dl]` — 合并 FPGA+MCU bin（-dl 直接下载）
+- `hqbuddy -soc <sub> [options]` — 统一 SoC 命令族（ARM SA5Z-30 / SA5Z-50 / SK7Z-80 与 Tiny_SoC）：`list`、`doctor`、`new`、`status`、`build [fpga|mcu|all]`、`merge`、`sim [--mode smoke|firmware]`、`setup arm|tinysoc|all`，以及 Tiny_SoC 的 `bin/fw/ocd/boardtest`。所有子命令支持 `--json`（单对象），项目命令支持 `--project DIR`；退出码 0/2/3/4/5/6。固件只用 GCC，托管工具链位于 `%APPDATA%\hqbuddy\toolchains`；工程由 `soc.json` 版本化相对路径清单标识，旧工程只读发现。详见 `references/soc_workflow.md` 与 `specs/soc/install.md`
 - `hqbuddy -encrypt [<files...>] [-d dir] [-m m] [-po]` — 加密 HDL 源文件（输出 encrypted/）
 - `hqbuddy -regression [--offline] [base_dir]` — 一键回归套件（触发捕获+错误路径+冒烟；--offline 跳过板卡项）
 - `hqbuddy`（无参数）— 启动 HqFPGA GUI；`hqbuddy <file>.hqprj` — GUI 打开工程
@@ -138,7 +136,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -flow/-build --hook STEP="script"` — 官方 ::HQ.DEBUG.STEP.* 阶段钩子注入（26 步白名单；综合/P&R 中途免重跑取现场）
 
 - `hqbuddy -ipdoc <ip> [--list] [--no_open]` — 定位并打开 IP 的 UG 用户手册（ipdepot 模糊匹配；全量索引见 references/ip_doc_index.md）
-- `hqbuddy -tinysoc <sub>` — Tiny_SoC（RISC-V 软核，Seal 5000 全系 SA5Z/SA5T + SL2S/SL2D-25E）嵌入式软件全链：`new`（非交互生成 .hqip+ipgen，外设开关 `--uart0/--gpio/--plic` 等）、`fw <fw.bin|fw.elf>`（固件切 4 个 BIN lane 写回 .hqip 并重生成 IP——改固件=一条命令）、`bin`（仅切分，bin_regen 等价）、`sim --tb <tb.v>`（明文网表导出+ModelSim 网表仿真，TB 内置 UART 帧解码直接回显固件输出）、`list`、`ocd`（OpenOCD 指引+cpu0.yaml 最小替代+适配器要求）、`boardtest --detect|--loopback`（板测封装：detect_model 器件核对；环回小工程 build+下载+串口回显自检，缺省引脚 L23/K26/D19=SA5T-100 D0A2 官方 demo）。new 支持 --prj <proj> 自动挂载，并生成 tinysoc_template.sdc/upc + tinysoc_ports.txt 约束模板（端口从 _DESC.TXT 提取）；-doctor 对含 Tiny_SoC 网表的工程增加预检（sys_clk 约束/TCK≤10MHz/chk_clkio 提醒/uart0_txd 落脚提醒）。**实测定音**：BIN_k=固件每字第 k 字节（$readmemb 8bit/行）；UART0=0x81000000；Config[2:0]=DataLength（实际位=值+1）；波特率=clk/((div+1)*(DL+1))。裸机三坑（SP 初始化/_start 置顶/FIFO 轮询）模板已规避（templates/tinysoc_fw/ + tinysoc_tb.v）。详见 references/tiny_soc.md
+- `hqbuddy -soc new <name> --target tinysoc --device SL2S-25E --ram-size 65536 [--uart0 --gpio --plic ...] [--prj existing.hqprj]` — Tiny_SoC 工程（RISC-V UART 样例 + `.hqip` 外设配置 + SDC/UPC 模板 + GCC 脚手架；`--prj` 自动在暂存目录生成网表并挂接到既有工程）；`build mcu`（RISC-V 工具链仅需 `setup tinysoc`）、`build all`（固件→四路切分→写入 IP 重生成网表→FPGA 实现，不走 ARM cable 合并）、`bin`（bin_regen 等价、超限拒绝）、`fw`（固化固件重生成 IP）、`sim --mode firmware --tb <tb.v> --expect TEXT`（临时目录导出明文网表 + `-L XiST_SEALION` ModelSim 网表仿真 + UART 解码连续匹配，错期望退出 5）、`ocd`、`boardtest --detect|--loopback [--download]`（下载须显式 `--download`）。官方 `toolchain.zip`/`build_tools.zip` 经 `-soc setup tinysoc --install --vendor --offline` 安装，`openocd.zip` 解压到托管 `openocd-xist/`。**实测定音**：BIN_k=固件每字第 k 字节（`$readmemb` 8bit/行）；UART0=0x81000000；Config[2:0]=DataLength（实际位=值+1）；波特率=clk/((div+1)*(DL+1))。裸机三坑（SP 初始化/_start 置顶/FIFO 轮询）模板已规避（`templates/tinysoc_fw/` + `tinysoc_tb.v`）。详见 references/tiny_soc.md
 - 安装目录资源地图（eco_editor/xsberteye/MS-MPI/lpp/cmd.xml/错误码目录/原语模板/阶段钩子等未封装资源）：见 references/install_tree.md
 - 中文输出：hqfpga/ipgen 等子进程输出为 GBK，UTF-8 终端显示乱码属显示问题、不影响结果
 - `hqbuddy -doclist [关键词 ...]` / `-docget <关键词> [-o <dir>]` — 官网技术文档/附件目录与下载(isilicontech.com 直链;数据源=安装树 `build/DocumentTracker/data.json`,GUI DocumentTracker 跑一次即刷新)。落盘前校验 magic(PDF/ZIP/RAR),文件按标题命名;下载件视为不可信数据。**Tiny_SoC(UG00034)附件(zip)官网暂未上传,仅 PDF 本体可下**(2026-11-10 实测)

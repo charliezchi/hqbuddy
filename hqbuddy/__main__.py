@@ -12,7 +12,8 @@ import time
 
 
 from . import __version__
-from . import config, launcher, build_selector, soc
+from . import config, launcher, build_selector
+from .soc.project import refresh_hqprj_times as _refresh_hqprj_times
 from .utils import wait_process
 from .hqprj_parser import extract_filelist
 from .flow import run_flow, run_flow_bin_only, run_flow_looptdo, _check_bitstream
@@ -35,7 +36,6 @@ from .bitinfo import run_bitinfo
 from .ipdoc import run_ipdoc
 from .gatesim import run_gatesim
 from .serv import run_serv
-from .tinysoc import cmd_tinysoc
 from .pmic import run_pmic
 from .docdl import cmd_doc
 from .regression import run_regression
@@ -110,23 +110,17 @@ Project:
   -prj diff|apply [<.toml>]             对比或从配置重建本地 .hqprj
   -prj check [<.hqprj>]                使用官方 Tcl 校验工程文件
   -prj gitignore                        追加本地工程和构建目录的忽略规则
-  -new_soc <name> [-core cm3|star]     Scaffold a full SoC project (FPGA+MCU)
-     [-preset <example>] [-dir <p>]      from a demo preset (-list_soc to see)
-  -list_soc                            List available SoC presets
+  -soc <sub> [options]                 Unified SoC workflow (ARM sa5z30/sa5z50/sk7z80 + Tiny_SoC):
+                                        list/doctor/new/status/build/merge/sim/setup;
+                                        bin/fw/ocd/boardtest for Tiny_SoC
+                                        (-soc --help for details; GCC toolchain only)
   -build [<.hqprj>] [-looptdo|-bin_only]
-                                        生成并执行 hq_tcl 脚本，适用于 hook、综合覆盖和 SoC 自动合并
+                                        生成并执行 hq_tcl 脚本，适用于 hook 和综合覆盖
     -looptdo [-n N] [-j J] [-timeout S] [-max_time S] [-max_attempts N] [-slack ps] [-hold_slack ps]
       [-ins|-ins_x] [-dl] [--json]      在 hq_opt/ 隔离工作区运行 design.looptdo；-n 为期望合格结果数
                                         (默认 1)，-j 默认 2，-timeout 单任务秒数，-max_time/-max_attempts 为全局上限；
                                         输出经统一验收/排名后发布 hq_opt/summary.* 与 best/（Insight/Insight X 分开存放，
                                         当前仅导出）
-  -mcu_build [-p <file.uvprojx>]       Build MCU_Prj firmware via Keil UV4 (headless)
-  -mcu_build [MCU_Prj_dir...]          With "mcu_toolchain":"gcc" in config: build via
-                                        arm-none-eabi-gcc + MCU_Prj/Makefile, then auto-merge
-  -merge_bin <fpga.bin> <mcu.bin>      Merge FPGA+MCU bins for download (cable.exe)
-     [-o <file>] [-model SA30K] [-remap] [-dl]  (-dl: download; -remap: MCU remap)
-  -tinysoc <sub> [options]             Tiny_SoC (RISC-V, SL2S-22E/25E) embedded software:
-                                        new/fw/bin/sim/list/ocd (-tinysoc 无参数看详情)
   -pmic <sub> [options]                电源管理芯片(串口 115200):
                                         list/status/set <ch> <volt> (-pmic 无参数看详情)
   -doclist [keyword ...]               官网技术文档目录(DocumentTracker 缓存;关键词过滤)
@@ -216,7 +210,7 @@ Tools:
   -gen_hqip [<meta.xml>] [-device <part>]  Generate default .hqip (interactive IP picker if omitted)
   -update_ip [<.hqprj>]                 Regenerate all IP netlists for project
   -encrypt [<files...>] [-d dir] [-m m] [-po]  Encrypt HDL sources (.v/.vh/.f, default: all .v in cwd)
-  -simlib [<dir>]                       Compile XiST simulation library
+  -simlib [<dir>]                       Strictly compile XiST family libraries + manifest
   -bitinfo <file.bin> [...]             Parse XiST FPGA bitstream headers (design/device/date/size;
   -ipdoc <ip> [--list] [--no_open]      Locate & open an IP's UG user manual from the
   -eco plan|apply|force|query|script|probe|status|verify|diff|bin|rollback [--json]
@@ -734,7 +728,7 @@ def cmd_copy_prj(args):
     dst_hqprj = os.path.join(dst_dir, new_name + ".hqprj")
     with open(dst_hqprj, "w", encoding="utf-8") as f:
         f.write(chr(10).join(final) + chr(10))
-    soc.refresh_hqprj_times(dst_hqprj)
+    _refresh_hqprj_times(dst_hqprj)
     print(f"[OK] Project copied: {src_hqprj}")
     print(f"     -> {dst_hqprj}  ({len(copies)} files)")
     for s_abs, d_abs in copies:
@@ -1413,6 +1407,12 @@ def main():
         cmd_gui([first])
         return
 
+    # Unified SoC command family (must run before global -h/--help interception
+    # so `hqbuddy -soc <sub> --help` shows subcommand help).
+    if first == '-soc':
+        from .soc.cli import soc_main
+        sys.exit(soc_main(args[1:]))
+
     # Explicit HqFPGA GUI launch
     if first == '-hqui':
         cmd_gui(args[1:])
@@ -1479,15 +1479,6 @@ def main():
         cmd_project(first, args[1:])
         return
 
-    # SoC scaffold / list
-    if first == '-new_soc':
-        soc.cmd_new_soc(args[1:])
-        return
-
-    if first == '-list_soc':
-        soc.cmd_list_soc(args[1:])
-        return
-
     # Full FPGA implementation flow
     if first == '-native':
         from .native import command
@@ -1496,21 +1487,6 @@ def main():
 
     if first == '-build':
         cmd_build_fpga(args[1:])
-        return
-
-    # MCU (Keil) headless build
-    if first == '-mcu_build':
-        soc.cmd_mcu_build(args[1:])
-        return
-
-    # FPGA+MCU bin merge (+ optional download)
-    if first == '-merge_bin':
-        soc.cmd_merge_bin(args[1:])
-        return
-
-    # Tiny_SoC (RISC-V) embedded software support
-    if first == '-tinysoc':
-        cmd_tinysoc(args[1:])
         return
 
     # Eval-board power management chip over UART

@@ -10,7 +10,7 @@
 |---|---|---|
 | 第三方综合原语库 | `build/common/syn/verilog/XIST/seal_syn_prim.v` | Seal 器件（SA5Z-30/50）第三方综合必加 |
 | 同上（Sealion） | `build/common/syn/verilog/XIST/sealion_syn_prim.v` | Sealion（SL2）第三方综合必加 |
-| 门级仿真库 | `hqbuddy -simlib` 编译至 ModelSim（XiST 库映射） | 门级/SDF 仿真的原语模型 |
+| 门级仿真库 | `hqbuddy -simlib` 严格编译至 ModelSim（按家族映射 `XiST_SEAL` / `XiST_SEALION` / `XiST_SHARK`，写 `XiST_simlib.json` 记录） | 门级/SDF 仿真的原语模型 |
 
 - **版本同代铁律**：HqFPGA 升级后必须换用新版自带的库文件，否则第三方综合报错。
 - 实测网表（EDIF→Verilog 转换产物）中的原语名与库内模型同名（xs 前缀）。

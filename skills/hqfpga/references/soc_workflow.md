@@ -1,111 +1,130 @@
-<!-- 来源：XIST_CM3_Demo_2026_0805 / XIST_STAR_Demo_2026_0805 官方例程套件盘点 +
-     hqbuddy SoC 工作流指令（-new_soc/-list_soc/-build/-mcu_build/-merge_bin） -->
+<!-- 来源：XIST_CM3_Demo / XIST_STAR_Demo / SK7Z-80 STAR Demo 官方例程盘点 +
+     hqbuddy 3.74.0 统一 SoC -soc 工作流 -->
 
-# SoC（FPGA + ARM 软核）全 CLI 工作流
+# SoC（FPGA + ARM 软核）统一 CLI 工作流
 
-SA5Z 系列 SoC 器件在 FPGA 逻辑中内嵌 ARM 内核：**SA5Z-30 = Cortex-M3（core: cm3，板型 SA30K）**，**SA5Z-50 = Cortex-M33（core: star，板型 SA50K）**。开发=两件事：FPGA 侧逻辑（内核 IP 例化 + 用户 RTL）+ MCU 侧固件（CMSIS 标准库 + main.c），烧写时两边的 bin 合并为一个镜像。
+hqbuddy 3.74.0 起所有 SoC 功能统一走 `hqbuddy -soc <subcommand>`；普通 FPGA 工程继续使用 `-native` / `-build` / `-flow` 等独立命令。固件工具链仅使用 GCC（ARM：`arm-none-eabi-gcc`，Tiny_SoC：RISC-V GCC + GNU Make），不包含任何 Keil 探测、注册表访问或旧 IDE 构建分支。
 
-## 全 CLI 链路（无 GUI，agent 可直接执行）
+| 目标 ID | 器件 / 内核 | 系列 | 3.74.0 已验证边界 |
+|---|---|---|---|
+| `sa5z30` | SA5Z-30 / Cortex-M3 / cm3 | SEAL | 内置预设 19 个（`ex4_uart` 已适配 GCC）；`build fpga\|mcu\|all`；`merge`（板型 `SA30K`） |
+| `sa5z50` | SA5Z-50 / Cortex-M33 STAR / star | SEAL | 内置预设 20 个（`ex4_uart` 已适配 GCC）；`build fpga\|mcu\|all`；`merge`（板型 `SA50K`） |
+| `sk7z80` | SK7Z-80 / Cortex-M33 STAR | SHARK | 从所选 HqFpga 安装的 `SK7Z-80_XIST_STAR_demo_*.zip` 导入（或 `--demo`）；`ex4_uart` 已适配 GCC；`build mcu`；加密 `xsSTAR.vp` 模型 `sim --mode smoke`。FPGA 实现/合并/下载未开放返回 `UNSUPPORTED`；不继承 SA50K 参数 |
+| `tinysoc` | 智多晶 RISC-V 软核（Seal 5000 全系 + SL2S-22E/25E/SL2S-25E/SL2D-25E） | SEALION/SEAL | `new`、`build mcu\|all`、`bin`、`fw`、`sim`、`ocd`、`boardtest`；不使用 ARM cable 合并 |
+
+> 注意：SA5Z-50 与 SK7Z-80 都是 Cortex-M33 STAR，但属于不同器件系列/封装/位流与板型，**不得互相推断或复用**；两者通过同一目标能力表按完整 DIE 前缀（`SA5Z-50` / `SK7Z-80`）绑定不同目标，Tiny_SoC 按清单与 IP 类型判别。
+
+## 1. 全 CLI 链路
 
 ```bat
-hqbuddy -list_soc                                # 看有哪些预设
-hqbuddy -new_soc my_app -core cm3 -preset ex4_uart   # 生成完整工程树
-cd my_app\FPGA_Prj\hq_prj
-hqbuddy -build                                   # SoC 自动合并从 hq_tcl/my_app.bin 取位流
-hqbuddy -mcu_build                               # Keil 无人值守编译（工程根目录跑）
-                                                 #   编译后自动 merge 出 my_app_merged.bin
-hqbuddy -dl -f my_app\FPGA_Prj\hq_prj\my_app_merged.bin          # 下载到板
+:: 查看目标/预设来源与能力（available / needs-import / missing-source）
+hqbuddy -soc list [--target ID] [--json]
+
+:: 工具链检测/安装（纯 Python，托管到 %APPDATA%\hqbuddy\toolchains，无需改 PATH）
+hqbuddy -soc setup all
+hqbuddy -soc setup all --install
+hqbuddy -soc setup all --install --offline D:\SocPackages
+
+:: 可选预检；build/sim 自动执行同一检查，无需提前 doctor
+hqbuddy -soc doctor --target sa5z50 --for mcu --json
+hqbuddy -soc doctor --project demo80 --for smoke --json
+
+:: 创建工程（拒绝覆盖同名目录；写 soc.json 相对路径清单；校验 IP/约束/启动/CMSIS）
+hqbuddy -soc new demo30 --target sa5z30 --preset ex4_uart
+hqbuddy -soc new demo50 --target sa5z50 --preset ex4_uart
+hqbuddy -soc new demo80 --target sk7z80 --preset ex4_uart [--demo <SK7Z-80 zip>]
+
+:: 固件 / 全链（build all 顺序 FPGA → MCU → 单次 merge；单阶段只生成自身产物）
+hqbuddy -soc build mcu --project demo50 --json
+hqbuddy -soc build fpga --project demo50 --json
+hqbuddy -soc build all --project demo50 --json
+hqbuddy -soc status --project demo50 --json
+
+:: 合并：自动只消费新鲜且摘要匹配的阶段产物；手工输入必须成对并明确目标，标记 external，无隐式下载
+hqbuddy -soc merge --project demo30 --json
+hqbuddy -soc merge --project demo30 --fpga a.bin --fw b.bin -o out.bin --remap 000 --json
+
+:: SK7Z-80 官方加密模型冒烟（默认 201us；Tiny_SoC 网表仿真兼容 --mode firmware --expect）
+hqbuddy -soc sim --project demo80 --mode smoke --time 201us --timeout 300 --json
+hqbuddy -soc sim --project demo80 --mode firmware --fw "%fw%" --expect "UART demo ready" --time 20ms --timeout 1800 --json
+
+:: Tiny_SoC
+hqbuddy -soc new demo --target tinysoc --device SL2S-25E --ram-size 65536 --uart0 [--gpio --plic ...] [--prj existing.hqprj]
+hqbuddy -soc build all --project demo --json
+hqbuddy -soc bin fw.bin -o rom --ram-size 65536
+hqbuddy -soc fw --project demo --ram-size 65536
+hqbuddy -soc sim --project demo --mode firmware --tb tb.v --expect "Hello TinySoC!" --time 2ms --json
+hqbuddy -soc ocd
+hqbuddy -soc boardtest --detect
+hqbuddy -soc boardtest --loopback --device SA5T-100-D0A2 [--download]
 ```
 
-手动合并（不编译 MCU 时）：`hqbuddy -merge_bin <fpga.bin> <mcu.bin> [-o out.bin] [-model SA30K|SA50K] [-remap 000] [-dl]`。
-注意：mcu_build 后自动执行的 merge 是**合并但不下板**；`mergeBinFileAndProgram.bat -dl` 或上面 `-dl` 才真正下载。
-SoC 自动合并依赖 `hq_tcl/` 中的位流，保留 `-build`。普通 FPGA 实现优先 Native。若使用 Native 生成 SoC 位流，手动 `-merge_bin` 时明确指定 hq_run 中实际生成的文件。
--merge_bin 实际支持 `[-remap <3位>]`（README 有载）；mcu_build 自动合并时底层合并工具会回显一个错误的 output 文件名，以 hqbuddy 打印的 `Merged image:` 为准（R28 实测）。
-预设名以 `-list_soc` 实时输出为准（R28 已统一两族命名：ex9_watchdog、ex15_ext_int）。
+## 1.1 旧入口迁移（3.74.0 起删除，无别名）
 
-## MCU 固件用 GCC 编译（免 Keil）
+| 旧命令 | 新命令 |
+|---|---|
+| `-list_soc` | `hqbuddy -soc list` |
+| `-new_soc NAME [-core cm3\|star] [-preset P]` | `hqbuddy -soc new NAME --target sa5z30\|sa5z50\|sk7z80 --preset P` |
+| `-mcu_build [-p UVPROJX]` | `hqbuddy -soc build mcu --project <工程目录>`（仅 GCC） |
+| `-merge_bin A B [-o OUT] [-model SA30K\|SA50K] [-remap R]` | `hqbuddy -soc merge --project <工程目录>` 或 `hqbuddy -soc merge --fpga A --fw B --target sa5z30\|sa5z50 [-o OUT] [--remap R]` |
+| `-tinysoc new ...` | `hqbuddy -soc new ... --target tinysoc` |
+| `-tinysoc bin\|fw\|sim\|list\|ocd\|boardtest ...` | `hqbuddy -soc bin\|fw\|sim\|ocd\|boardtest ... --project <工程目录>`；`list` → `-soc list --target tinysoc` |
 
-config.json 加 `"mcu_toolchain": "gcc"` 后，`-mcu_build [MCU_Prj_dir...]` 改走 GCC：
-在 `MCU_Prj/` 跑 `make`（make 自动探测 PATH 或 `C:\msys64\usr\bin\make.exe`），产物约定为
-`MCU_Prj/build/*.bin`，成功后自动与同级最新 FPGA bin 合并（cable merge，**只合并不下板**；
-型号从 .hqprj 的 `DIE=` 推断 SA30K/SA50K）。工具链自动探测顺序：config 的 `"arm_gcc"` bin
-目录 → PATH → `~/tools/arm-gnu-toolchain-*/bin`。
+旧命令现在按未知命令非零退出。旧工程只读发现，不运行旧脚本；在副本中补齐 GCC 脚手架后再迁移。
 
-GCC 工程要件（sa5z50_eth_soc 的 MCU_Prj 是参考实现）：
-- `Makefile`：`-mcpu=cortex-m33 -mthumb -mfloat-abi=soft`，定义必须含 Keil uvprojx
-  `<Device>` 同名宏（如 `-DARMCM33_DSP_FP_TZ`，Keil 会自动定义它，GCC 要手动补）
-- 链接脚本：内存布局抄 uvprojx Cpu 标签（IRAM/IROM）；nosys 的 `_sbrk` 需要脚本里定义
-  `end`/`_end` 符号（堆起点）；`.ARM.exidx` 要显式收进 ROM，否则与 .data 的 LMA 重叠
-- GCC 启动文件：注意 CMSIS 包 `Source/GCC/startup_ARMCM33.s` 可能**名不副实仍是 armasm
-  语法**（STAR 包就是这样），要用 GNU as 语法自写（向量表顺序严格对齐 STAR.h 的 IRQn）
-- printf retarget：Keil 用 `fputc(FILE*)`，GCC/newlib 加 `_write()` 桩即可
-- 模板 CMSIS Core 只带 `cmsis_armclang.h`；GCC 需要 `cmsis_gcc.h`（CMSIS_5 上游下载，5.4.2 可用）
+## 2. 通用契约（R02/R03/R04）
 
-## 生成工程的结构（-new_soc）
+- 退出码：`0` 成功、`2` 参数/项目错误、`3` 缺环境或能力不可用、`4` 工具/产物失败、`5` 仿真断言/期望不符、`6` 超时。人读输出使用英文锚点 + 中文正文；`--json` 模式 stdout 只输出单个 UTF-8 对象，包含 `schema=1`、`command`、`target`、`mode`、`ok`、`exit_code`、`code`、`stage`、`message`、`tools`、`artifacts`、`warnings`、`log`、`next`（失败同样遵守）。
+- 工程根目录 `soc.json`：`{"schema":1,"target":"...","preset":"...","fpga":"相对路径","mcu":"MCU_Prj",...}`；可从根或任意子目录调用，移动整个工程仍可用。显式 `--project` 可指向根目录或清单；否则从 cwd 向上取最近项目。
+- 旧版 SoC 布局（无 `soc.json`）只读发现：`FPGA_Prj/hq_prj/*.hqprj` 与 `FPGA_Prj/*.hqprj`（SA5Z 嵌套布局 / SK7Z 根布局），核对 `MCU_Prj`、DIE、IP 与清单；多候选、越界、未知 schema、DIE 冲突一律列出原因并返回 2，不按时间猜测、不自动改旧工程。无 Makefile 的旧工程 `build mcu` 返回 `PROJECT_NOT_ADAPTED`（不会运行旧脚本）；在副本中补齐 GCC 脚手架后可构建。
+- 工具解析优先级：`config.json` 显式路径（`arm_gcc`/`riscv_gcc`/`make_path`/`modelsim`/`openocd`，失效报错并指出键名，不静默回退）→ 已验证托管版本 `%APPDATA%\hqbuddy\toolchains\<组件>\<版本>` → 外部 PATH（排除当前工程/CWD 同名程序陷阱）。仅在子进程局部环境设置 PATH/CC/OBJCOPY，不修改全局环境。
+- 阶段产物一致性：记录源码/头文件/链接脚本/约束/IP/配置/工具版本摘要、命令、退出码、时间、日志与输出摘要到工程 `.hqbuddy/`；不按 mtime 猜最新 BIN，工具返回 0 但未产生预期新产物判失败；任一输入变化使对应阶段及下游合并失效并拒绝旧位流；失败保留上次成功产物并在 `status` 区分最近失败；同项目写锁、不同项目并行、超时返回 6 并可恢复重跑；合并隔离工作目录与输入副本，报告输出越界拒绝、不移动外部文件，成功后原子发布到 `<工程名>_merged.bin`。
+- 不默认下载/烧写：`-soc merge` 无下载选项；Tiny_SoC `boardtest --loopback` 仅在显式 `--download` 时调用 cable 下载。
+
+## 3. 预设与工程结构
+
+- `sa5z30`/`sa5z50` 预设来自仓库内置 `templates/soc/presets/{cm3,star}/<preset>`，CMSIS 库去重还原自 `templates/soc/lib/<core>/Lib`；`new` 过滤旧 IDE/MDK/批处理/生成物，改好 `PROJ_NAME`、校准时间戳、保持 `$WORK_DIR$` 相对引用，并写入能力标签 `gcc_supported`。
+- 当前仅 `ex4_uart` 标记为 GCC supported（三 ARM 目标各 1 个）；其余内置预设（cm3 18 个、star 19 个）保留可创建但 `gcc_supported=false`，`build mcu` 精确返回 `PROJECT_NOT_ADAPTED`，不宣称全量适配。
+- `sk7z80` 导入仅提取官方 ZIP 中 `ex4_uart` 白名单文件（FPGA_Prj + MCU_Prj/User|Lib），拒绝绝对路径/`..`/链接/大小写碰撞/异常膨胀/旧 hook，过滤 MDK/脚本/生成物；manifest 记录来源版本名、SHA-256、导入器版本与选中文件数。
+- 典型 SA5Z 工程：
 
 ```
-my_app/
+demo50/
+├── soc.json                       # schema=1 相对路径清单（fpga/mcu/device/gcc_supported/source）
 ├── FPGA_Prj/hq_prj/
-│   ├── my_app.hqprj              # 工程文件（PROJ_NAME 已改为 my_app，时间戳已校准）
-│   ├── constrain/30k_uart.sdc    # 时序约束（25MHz 时钟）
-│   ├── constrain/30k_uart.upc    # 物理约束=管脚分配（含板级备选管脚注释库）
-│   ├── rtl/top/demo_top.v        # 顶层：例化内核 IP + 接时钟/复位/LED
-│   ├── rtl/include/inc_demo.v    # 参数宏
-│   └── ipcore_dir/cortexM3/      # 内核 IP：xsIP_cortexM3.hqip(配置)+.v(wrapper)
-│       └── STAR 套件为 ipcore_dir/STAR_Processor/
+│   ├── demo50.hqprj               # PROJ_NAME 已改名、时间戳校准
+│   ├── constrain/50k_uart.sdc/.upc
+│   ├── rtl/top/demo_top.v + rtl/include/inc_demo.v
+│   └── ipcore_dir/STAR_Processor/ # 内核 IP（cortexM3 套件为 ipcore_dir/cortexM3/）
 └── MCU_Prj/
-    ├── Lib/CMSIS/                # 标准外设库（类 STM32 StdPeriph，已由 hqbuddy 去重还原）
-    ├── MDK/CM3.uvprojx           # Keil 工程（相对路径，可移植；AfterBuild 自动 merge）
-    │   └── mergeBinFileAndProgram.bat   # hqbuddy 版合并脚本（无硬编码路径）
-    └── User/main.c + uart.c/h    # 用户代码（随 preset 不同）
+    ├── Makefile / linker.ld / startup_gcc.s / syscalls_gcc.c
+    ├── build/                     # fw.elf / fw.bin / fw.map（构建产物，不提交）
+    ├── Lib/CMSIS/                 # CMSIS 标准库
+    └── User/main.c + uart.c/h
 ```
 
-## 预设（presets）
+SK7Z 工程布局为 `FPGA_Prj/<name>.hqprj`（`rtl/`、`constraint/`、`ipcore_dir/STAR_Processor/xsIP_STAR_Processor.v` 同级）+ `MCU_Prj/`；导入后自动注入 `templates/soc/gcc/sk7z80/` 脚手架并补充 `cmsis_gcc.h`。
 
-来自官方 Demo 套件的轻量例程（巨型例程 lwip/mqtt/FreeRTOS/bootloader/DDR/CAN 未内置，需要时手动拷贝 Demo 目录）。常用预设：
+## 4. GCC 构建要点（三 ARM 目标）
 
-| 预设 | 内容 | MCU 侧要点 |
-|---|---|---|
-| ex1_led_systick | 点灯 + SysTick | gpio/systick 初始化模板 |
-| ex2_key / ex3_gpio_int | 按键 / GPIO 中断 | EXTI 中断写法 |
-| ex4_uart | 串口收发（printf 重定向） | uart.c + CM3_retarget |
-| ex5_i2c / ex6_adc / ex7_timer / ex8_dual_timer / ex9_watchdog | I2C/ADC/定时器/看门狗 | 对应外设驱动用法 |
-| ex10_spi / ex12_dma | SPI / DMA | |
-| ex14_uart_pll | 串口 + PLL 改频 | rcc 时钟树配置 |
-| ex11/13/16/17/18/19 | AHB/APB/AXI-Lite 总线扩展 | **自定义外设挂总线模板**（rtl/common 有 slave 样例） |
+- CPU：sa5z30 `-mcpu=cortex-m3 -mthumb -mfloat-abi=soft`；sa5z50/sk7z80 `-mcpu=cortex-m33 -mthumb -mfloat-abi=soft`（soft ABI，无硬浮点参数标签）。
+- 内存布局（链接脚本与固件校验共用）：sa5z30 IROM `0x00000000/0x40000`、IRAM `0x20000000/0x20000`；sa5z50/sk7z80 IROM `0x00000000/0x200000`、IRAM `0x20000000/0x20000`；初始 MSP 为栈顶 `0x20020000`（允许等于 RAM 上界，8 字节对齐），保留 8 KiB 主栈，堆上限 `__heap_limit` 低于栈底。
+- GNU 汇编向量表 `.isr_vector` 置于 FLASH 起始，顺序对齐器件 IRQn：cm3/star 的 `UART0_IRQn=0`（`UART0_Handler`）；SK7Z 的 `EXT2_IRQn=53`（`EXT2_Handler`）；`__VECTOR_TABLE`/`__Vectors` 同时定义（CMSIS GCC 宏映射到 `__Vectors`）。`Reset_Handler` 搬移 `.data`、清零 `.bss`、调用 `SystemInit` 与 `main`。
+- `.data` LMA 在 FLASH、VMA 在 RAM；`.ARM.exidx` 显式收进 FLASH；`_write()` 用 UartPutc 重定向 newlib 输出（cm3/star），SK7Z 模板使用自带 printf/stdlib 并以 `-nostdlib -lgcc` 链接。
+- 器件宏：cm3 无需额外宏；star `-DBLOCK_SIM -D__DSP_PRESENT -DARMCM33_DSP_FP_TZ`；sk7z80 `-DARMCM33_DSP_FP_TZ`。CMSIS Core 的 GCC 兼容头 `cmsis_gcc.h` 取自 CMSIS_5 5.6.0（Apache-2.0）并随 `templates/soc/lib/star` 与 sk7z80 脚手架分发。
+- Makefile 使用 `CC ?=`/`OBJCOPY ?=`，hqbuddy 调用 `make -B CC=<完整路径> OBJCOPY=<完整路径> all`，产物固定 `build/fw.elf`、`build/fw.bin`、`build/fw.map`；`-B` 强制真实重建，避免依赖退出码或旧产物。
 
-每个预设自带匹配的 IP 配置（内核哪些外设使能）、约束和用户代码——**选对预设比改配置省事**。
+## 5. STAR 加密模型仿真与预载限制
 
-## 常用修改操作
+- 仅允许所选 HqFpga 官方安装树 `build/common/sim/verilog/XIST/shark/xsSTAR.vp`（加密 P1735 模型）与 `hqbuddy -simlib` 严格编译的 `XiST_SHARK` 库；禁止查找/读取/回退明文核心、`--core-rtl` 为未知参数、工程内同名模型/工作库单元被拒绝。
+- 仿真在独立临时目录复制包装器并仅对单实例做精确适配：`STAR u_star (` → `xsSTAR u_star (`，按模型公开端口补齐 `DONE_GWE=1`、`SRAMTEST=0`、`power_enable/power_enable1..3=1`；保持原有连接、参数、注释与其他实例不变；重复实例/端口冲突/未知签名/已适配幂等均有校验；原包装器摘要保持不变。
+- 内置 TB：40 ns（25 MHz）时钟，复位 200 ns 后释放，例化 `xsGSR/xsPWR`，`uart_trace.txt` 记录带时间戳的 TX 四态变化，`SIM_DONE` 记录结束；默认 `201us`、`--time` 带单位正值、`--timeout` 正整数秒；`+notimingchecks` 仅用于本功能仿真并明确 `timing_checked=false`。逐步检查 `vlib/vlog/vopt/vsim` 退出码与 transcript Error/Fatal（即使退出码 0 也失败），保留并分类警告。smoke 仅报告 `smoke_pass=true, firmware_verified=false`，要求复位已释放、时钟边沿>0、达到指定时间、本次结束标记有效且终点 TX 为 0/1。自定义 `--tb` 必须遵循 `tb_star` 顶层与 `uart_trace.txt`/`SIM_DONE` 监测协议。
+- `--mode firmware` 首先校验原始 BIN（拒绝文本 HEX、空/越界、MSP 对齐与 IRAM 范围、Thumb 复位向量与代码范围），UART 解码器按真实波特率（默认读包装器 `UART0_BR`，115200）从波形边沿在起始/数据/停止位中心采样 8N1，拒绝 X/Z、坏停止位、不完整帧，期望文本必须连续匹配解码字节而非日志文本。当前官方加密模型经实测（`find instances` 仅见模块端口 133 个信号；`mem list`/`mem list -r` 无可访问 memory 对象；无公开预载钩子/映射）无法证明预载接口，因此有效固件命令返回 `code=PRELOAD_UNAVAILABLE`（exit 3，`next` 指向 smoke），**不会降级为 smoke 成功**；D03/D04 正向固件执行在验收报告中标记 BLOCKED，待厂商提供公开受支持的内存初始化接口与 IROM `0x0/2MiB`、IRAM `0x20000000/128KiB` 映射/读回说明。
 
-- **改用户逻辑**：编辑 `rtl/top/demo_top.v` 后在 hq_prj 目录 `hqbuddy -add rtl/xxx.v` 登记新源文件（或 `-refresh_time` 校准时间戳），再 `-build`
-- **改 MCU 代码**：编辑 `MCU_Prj/User/main.c`，在工程根目录 `hqbuddy -mcu_build`
-- **改管脚**：编辑 `constrain/*.upc`（格式：`phycst.pin.set {NET} PIN -attr "IO_TYPE=LVCMOS33 PULLMODE=NONE"`，备选管脚在注释里）；改完需 `-refresh_time`
-- **改内核外设使能**：编辑 `ipcore_dir/cortexM3/xsIP_cortexM3.hqip`（INI 风格）后 `-update_ip` 再生成网表，再 `-build`。
-  **注意：`-update_ip` 只对 wrapper 在 FILE_SRC 中且同名的 IP 有效；SoC 预设的 CM33/STAR 内核（`ipcore_dir/STAR_Processor/`）走不通，必须按下节用 CM33_Creator 再生成**
-- **换器件**：`hqbuddy -set_device`（30K↔50K 属不同 core 预设，建议直接换 preset 重新 -new_soc）
+## 6. 修改与常见操作
 
-## CM33/STAR 内核 IP 再生成（开 AHB Master 等，实测 SA5Z-50）
-
-`hqbuddy -ipgen` 和 `CM33_Creator.exe --gen/--ini_file` 静默模式均无法正确再生成 STAR_Processor
-（`--ini_file` 不预载配置；`--gen` 无输出无文件）。唯一可靠路径是 GUI + 自动化：
-
-1. 改 `ipcore_dir/STAR_Processor/xsIP_STAR_Processor.hqip`（INI 风格，如 `AHB_Master0_Enable:TRUE`、`AHB_M0_L:TRUE`）
-2. 启动 GUI（**必须 `--modify` 指向 hqip 才能预载配置**）：
-   ```
-   CM33_Creator.exe --meta_xml <HQ>/build/ipcreator/sup_files/ipdepot/CM33/CM33/CM33.xml \
-       --modify <工程>/ipcore_dir/STAR_Processor/xsIP_STAR_Processor.hqip \
-       --hq_exe <HQ>/build/win_x64/bin/hqfpga.exe --lang chs \
-       --output_dir <工程>/ipcore_dir/STAR_Processor
-   ```
-3. 在 GUI 点「确定」生成。注意弹窗「IP文件生成成功」是**假成功**：log 实际报
-   `copy vlog file failed`，成品在 staging 目录 `%TEMP%\<随机名>\STAR_Processor.v`，
-   需手工拷回覆盖 `ipcore_dir/STAR_Processor/xsIP_STAR_Processor.v`（核对新端口如 `CH0_M00_` 已出现）
-4. GUI 自动化用 pywinauto（窗口 class_name=`mainWindow`，`--lang chs` 下按钮为「确定」）
-5. 再 `hqbuddy -build`。若提示 hqip 器件与 DIE 不一致属非阻塞警告
-
-## 器件与授权
-
-- cm3 预设器件 `SA5Z-30-D1-8U213-C`（U213 封装）；star 预设 `SA5Z-50-D0-F484-*`（F484）
-- `hqbuddy -cmd -e "license.query" -q` 可查授权覆盖的器件清单
-- 合并镜像的 `-model` 参数是下载器板型：SA30K（cm3）/SA50K（star），不是器件名
+- 改用户 RTL：编辑 `demo_top.v`（或 `-add` 登记/`-refresh_time` 校准时间戳）后 `hqbuddy -soc build fpga --project <DIR>`；改约束后需重建 FPGA 才能 `merge`，旧位流会被拒绝。
+- 改 MCU 代码：编辑 `MCU_Prj/User/*.c` 后 `hqbuddy -soc build mcu --project <DIR>`，再 `hqbuddy -soc status` / `hqbuddy -soc merge`；修改头文件/链接脚本/工具版本会按摘要传播失效。
+- 改管脚：编辑 `constrain/*.upc`（`phycst.pin.set {NET} PIN -attr "IO_TYPE=..."`）；`-soc doctor --for fpga/merge` 检查实现/cable 工具，普通 `-doctor` 仍可检查引脚预检/授权等。
+- 换内核 IP 配置：ARM STAR/cortexM3 内核 IP 的静默再生成仍不受厂商 `CM33_Creator` 支持，需按其 `--modify <hqip>` GUI 流程生成并核对新端口；Tiny_SoC `.hqip` 修改外设开关或固件后可用 `-soc fw`/`build all` 重生成网表。
+- 迁移说明与逐项验收证据见仓库 `specs/soc/acceptance-report.md` 与 `specs/soc/install.md`。

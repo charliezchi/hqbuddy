@@ -1,6 +1,6 @@
 ---
 name: hqfpga
-description: Use when working with XiST HqFpga FPGA development - .hqprj project files, hqfpga.exe TCL console commands (design.*, dv.*, rtl.*, ta.*, phycst.*, nl.*), synthesis/place/route/bitgen flows, timing analysis, SDC/UPC constraints, UDM netlist manipulation, the hqbuddy wrapper tool, ModelSim/QuestaSim simulation (vsim, testbench, XiST sim library), HqInsight on-chip logic analyzer debugging (signal selection, trigger, VCD capture via hqbuddy -insight), or Tiny_SoC RISC-V soft-core embedded development (firmware bin, hqbuddy -tinysoc)
+description: Use when working with XiST HqFpga FPGA development - .hqprj project files, hqfpga.exe TCL console commands (design.*, dv.*, rtl.*, ta.*, phycst.*, nl.*), synthesis/place/route/bitgen flows, timing analysis, SDC/UPC constraints, UDM netlist manipulation, the hqbuddy wrapper tool, ModelSim/QuestaSim simulation (vsim, testbench, XiST sim library), HqInsight on-chip logic analyzer debugging (signal selection, trigger, VCD capture via hqbuddy -insight), or unified SoC development (ARM SA5Z-30/50 & SK7Z-80 and Tiny_SoC RISC-V via hqbuddy -soc)
 ---
 
 # HqFpga 操作指南
@@ -58,8 +58,8 @@ description: Use when working with XiST HqFpga FPGA development - .hqprj project
 - `references/install_tree.md` — 安装目录资源地图（未封装 GUI 工具 eco_editor/xsberteye、eco.*/lpp.* 命令族、MS-MPI 多进程布线、cmd.xml GUI↔TCL 官方对照表、三语错误码目录、原语模板库、综合阶段钩子、下载器/驱动排障素材——找工具/文档/排错素材先看这个）
 - `references/ip_doc_index.md` — IP 用户手册索引（84 IP → UG 编号；配合 `hqbuddy -ipdoc <ip>` 直接打开 PDF）
 - `references/synthesis_directives.md` — RTL 综合指令（syn_ramstyle/keep/HQ_MAX_FANOUT/HQ_DATA_SKEW 等，写 RTL 前后按需读）
-- `references/soc_workflow.md` — SoC（FPGA+ARM 软核）全 CLI 工作流（-new_soc/-build/-mcu_build/-merge_bin 链路、预设清单、工程结构，做 SA5Z-30/50 SoC 开发时必读）
-- `references/tiny_soc.md` — Tiny_SoC（RISC-V 软核，SL2S-22E/25E）嵌入式开发全指南（-tinysoc 命令族、固件 BIN 4-bank 格式、UART 寄存器实测表、裸机固件三坑、网表级软件仿真/OpenOCD，做 Tiny_SoC 或 RISC-V 软核开发时必读）
+- `references/soc_workflow.md` — 统一 SoC（FPGA+ARM 软核）全 CLI 工作流：`-soc list/doctor/new/status/build/merge/sim/setup`、四目标能力表、工程结构与清单、GCC 构建、产物一致性、STAR 加密模型仿真与预载限制（SA5Z-30/50、SK7Z-80 开发必读）
+- `references/tiny_soc.md` — Tiny_SoC（RISC-V 软核，SEALION/Seal5000）嵌入式开发全指南：`-soc new --target tinysoc/build/bin/fw/sim/ocd/boardtest`、官方工具链离线包、四路 BIN 格式、UART 寄存器实测表、裸机固件三坑、网表仿真（XiST_SEALION）/OpenOCD，做 Tiny_SoC 或 RISC-V 软核开发时必读）
 - `references/modelsim.md` — ModelSim/QuestaSim 仿真（XiST 仿真库、xsGSR/xsPWR 强制实例、.do 脚本模板，做仿真任务前必读）
 - `references/download.md` — cable.exe 下载调试（检测开发板、下载 bin，要下载/连接开发板时读）
 - `references/insight.md` — HqInsight 在线逻辑分析仪全 CLI 流程（选信号、触发条件、抓波形为 VCD，做在线调试时读）

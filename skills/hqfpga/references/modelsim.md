@@ -2,8 +2,7 @@
 
 ## 门级网表仿真要点（R34c 实测）
 
-- XiST 原语库用 `hqbuddy -simlib` 编译（已存在时**删除重建**，约 48s；
-  modelsim.ini 映射 `XiST = $MODEL_TECH/../XiST`）。
+- XiST 原语库用 `hqbuddy -simlib` 严格编译（3.74.0 起在干净临时目录/本地 modelsim.ini 中编译，全部成功后原子替换并写 `XiST_simlib.json` 记录；任一文件失败都非零退出且保留旧库；按家族映射 `XiST_SEAL/XiST_SEALION/XiST_SHARK = $MODEL_TECH/../XiST_*`）。
 - 第三方网表（如 HqFpga `nl.write` 产出的 XIST 原语 Verilog）直接
   `vlib work; vlog a.v` 即可编译（原语解析自 XiST 库）。
 - **`vsim -c` 默认优化会把 VCD dump 清空（只留 header）**——必须加
@@ -29,8 +28,8 @@
    ```bat
    hqbuddy -simlib
    ```
-   它会把 `<HqFpga根目录>/build/common/sim/verilog/XIST` 下的原语库（.v/.vp）编译到 ModelSim 安装目录下的 `XiST` 库，并在 `modelsim.ini` 中加入映射 `XiST = $MODEL_TECH/../XiST`。
-   验证：`modelsim.ini` 中有该行即完成。
+   它会把 `<HqFpga根目录>/build/common/sim/verilog/XIST` 下的原语库（.v/.vp）按家族编译为 ModelSim 安装目录下的 `XiST_SEAL` / `XiST_SEALION` / `XiST_SHARK` 三个库，写入 `modelsim.ini` 映射 `XiST_<家族> = $MODEL_TECH/../XiST_<家族>`（移除旧单库 `XiST` 映射），并在每个库内写入 `XiST_simlib.json`（ModelSim 版本、官方模型 SHA-256、编译时间、警告/日志）。
+   验证：三个库目录存在 `XiST_simlib.json`、`modelsim.ini` 映射正确；`hqbuddy -soc doctor --project <DIR> --for smoke` 会核对模型/库新鲜度，过期时返回 `SIMLIB_MISSING` 提示重跑。
 
 ## 2. 测试平台（TB）的强制要求
 
@@ -77,8 +76,8 @@ vlog ../rtl/top.v
 vlog ../ipcore_dir/PLL_FREQ/xsIP_PLL_FREQ.v
 vlog tb_top.sv
 
-# 加载仿真：-L XiST 链接原语库
-vsim -L XiST -t 1ps work.tb_top
+# 加载仿真：-L XiST_<家族> 链接对应家族原语库（如 SA5Z/Tiny SL2S→XiST_SEALION）
+vsim -L XiST_SEAL -t 1ps work.tb_top
 
 # 波形（可选）
 add wave -r /*
@@ -96,7 +95,7 @@ vsim -c -do sim.do
 
 - `-c`：命令行（无 GUI）模式；调试波形时去掉 `-c` 并删除 `quit -f`
 - `-t 1ps`：仿真时间精度，门级/原语仿真建议 1ps
-- 库链接：用了 XiST 原语就必须 `-L XiST`；纯 RTL 行为仿真（不含原语）可省略
+- 库链接：用了 XiST 原语就必须按器件族 `-L XiST_<家族>`（SA5Z→XiST_SEAL、SL2S→XiST_SEALION、SK7Z→XiST_SHARK）；纯 RTL 行为仿真（不含原语）可省略。STAR 加密模型仿真使用 `hqbuddy -soc sim` 自动绑定 `XiST_SHARK`，禁止把模型放到工程 work 库。
 - 加密的 IP 网表（`` `pragma protect ``）可直接 `vlog` 编译，仿真器内部解密
 - **TB 文件后缀**：用 SystemVerilog 语法（`fork/join_any`、`logic`、`always_ff` 等）的 TB 必须命名为 `.sv`；命名为 `.v` 的 TB 只能用 Verilog-2001 语法，否则编译报 `Undefined variable` 之类错误
 
@@ -104,9 +103,11 @@ vsim -c -do sim.do
 
 | 问题 | 原因与解决 |
 |---|---|
-| 找不到 xsGSR/xsPLL 等模块 | 没编译仿真库 → 跑 `hqbuddy -simlib`；或没加 `-L XiST` |
+| 找不到 xsGSR/xsPLL 等模块 | 没编译仿真库 → 跑 `hqbuddy -simlib`；或没加 `-L XiST_<家族>`（SL2S→XiST_SEALION） |
 | 输出恒为 X / 原语不动作 | TB 缺少 xsGSR/xsPWR 实例 |
-| `vmap` 报错 / 找不到库 | `modelsim.ini` 缺 `XiST = ...` 映射 → 重跑 `hqbuddy -simlib` |
+| `vmap` 报错 / 找不到库 | `modelsim.ini` 缺 `XiST_<家族> = ...` 映射或库记录过期/来源不符 → 重跑 `hqbuddy -simlib` |
+| `hqbuddy -soc sim` 报 `LICENSE_UNAVAILABLE` / `SIMLIB_MISSING` | 检查 ModelSim 授权；或重跑 `-simlib` 并核对官方加密模型摘要 |
+| 加密 STAR 模型 smoke 的 `+notimingchecks` | 仅用于功能仿真并明确 `timing_checked=false`；普通门级时序仿真不要加 |
 | vsim 不是内部命令 | vsim 不在 PATH → 定位 vsim.exe 并加 PATH 或用全路径 |
 | 时序仿真需要 SDF | 流程网表配套的 `.sdf` 用 `-sdf` 选项加载（本参考未覆盖细节） |
 
