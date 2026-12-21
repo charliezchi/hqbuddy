@@ -1,4 +1,4 @@
-<!-- 来源：docs/user_manual/hqfpga_um_chs.md 第 2348–2911 行（§15.30–15.46：impl.route、ioh.*、info.memusage、lang.set、license.query、lo.boolresub、lo.simplify、macro.map、msg；含 §15.29 impl.place 结尾部分） -->
+<!-- 来源：HqFpga 用户手册（本地资料） 第 2348–2911 行（§15.30–15.46：impl.route、ioh.*、info.memusage、lang.set、license.query、lo.boolresub、lo.simplify、macro.map、msg；含 §15.29 impl.place 结尾部分） -->
 
 # HqFpga 命令参考（三）：impl.route / ioh.* / info.memusage / lang.set / license.query / lo.* / macro.map / msg
 

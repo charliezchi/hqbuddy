@@ -1,32 +1,36 @@
-<!-- 来源：hqbuddy 仓库 README.md 蒸馏（hqbuddy 用法参考）。对齐版本：hqbuddy 3.66.0 -->
+<!-- 来源：hqbuddy 仓库 README 与公开参考蒸馏（hqbuddy 用法参考）。对齐版本：hqbuddy 3.76.1 -->
 
 # hqbuddy 用法参考
 
 hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy.exe`），封装了版本管理、流程执行、工程文件操作、IP 生成、下载调试等常用操作。**操作 HqFpga 时优先使用 hqbuddy，而不是直接拼 hqfpga.exe 命令。**
 
-## 退出码语义（agent 判成败用这个，别靠输出文本）
+## 退出码与输出语义（agent 判成败用退出码/JSON，不要匹配自然语言）
 
-- 常规约定：`0` = 成功；`1` = 失败（含所有 `Error:` 路径）；`-doctor` 任一 FAIL → 1。
+- 命令行为全部为英文：帮助、提示、错误、警告、日志与 JSON `message`；README 与技能说明保留中文。
+- 常规命令：`0` = 成功；失败为非零（多数为 `1`）。`-doctor` 任一 FAIL → 1。`-root` 失败返回 3（配置损坏返回 4）。
+- `-cfg` 新命令（`show/scan/add/remove/use/auto` 支持 `--json`）：`0` 成功、`2` 参数错误/歧义、`3` 缺安装或固定版本失效、`4` 配置读取/写入失败。
+- `-soc` 退出码：`0/2/3/4/5/6`（成功/参数或项目/缺环境能力/工具产物/仿真断言/超时）；`--json` 时 stdout 仅一个 UTF-8 JSON 对象。
 - `-flow` 成功只表示已生成脚本。普通实现用 `-native` 校验阶段和产物，脚本实现用 `-build` 校验新生成的位流。
 - hqfpga 子进程崩溃码（如 4294967295）已被归一化为 1。
+- 帮助：`hqbuddy -h` 为紧凑主帮助（≤45 行）；`-h all` 列全部命令，`-h <group>` 列分组，`-h <command>`/`<command> -h` 显示命令详情；未知主题非零退出。帮助无副作用。
 
 ## 版本与配置
 
-- 多版本 HqFpga 并存时，hqbuddy 负责选择使用哪个版本：
-  - `hqbuddy -build_sel` — 交互式选择版本（支持模糊搜索，`[latest]` 自动选最新）
-  - `hqbuddy -root` — 打印当前所选版本的根目录（**用来验证版本是否已就绪**：能打印出路径即已可用）
-- 版本信息持久化在用户配置中，设置一次后续命令自动使用。
-
-### 配置文件（首次使用前必须先配置好，否则找不到版本）
-
-- 配置文件路径：`%APPDATA%\hqbuddy\config.json`。结构：
-  ```json
-  { "scan_path": ["C:\\"], "selected_build": null }
+- 多版本 HqFpga 并存时，hqbuddy 使用统一选择规则：
+  - 固定项优先：`selected_path`（精确安装目录）高于旧 `selected_build`；固定项失效或同名 build 多路径时**不会静默切换版本**，返回非零并提示修复。
+  - 其次查显式 `scan_path` 列表（每个根一层 `hqv*_xist_*_win64`），无可用项时做有界系统线索发现（PATH 中真实 `hqfpga.exe` 反推目录、本机固定磁盘根、少量常见一级父目录）。不递归全盘、不访问默认网络盘、不执行候选工具。
+- 配置文件仍为 `%APPDATA%\hqbuddy\config.json`；`scan_path`、旧 `scan_roots`、`selected_build`、SoC 工具路径（`arm_gcc`/`riscv_gcc`/`make_path`/`modelsim`/`openocd`）与未知键继续兼容。新增 `selected_path` 字段；只读操作不改写文件，显式写入时迁移 `scan_roots` → `scan_path`，`auto` 只清除 `selected_path`/`selected_build`。
+- **agent 无需手改 JSON**：用 `hqbuddy -cfg` 命令管理：
+  ```bat
+  hqbuddy -cfg scan                      :: 只读查看候选与组件可用性
+  hqbuddy -cfg add "D:\FPGA Tools"      :: 登记父目录（或直接传合法安装目录）
+  hqbuddy -cfg use "D:\FPGA Tools\hqv3_xist_3.1.1_FT122026_win64"
+  hqbuddy -cfg auto                      :: 解除固定，恢复自动选择
+  hqbuddy -cfg show --json               :: 配置路径、选择规则、候选与下一步（不泄露未知键）
+  hqbuddy -cfg edit                      :: 唯一显式打开编辑器的入口
+  hqbuddy -root                          :: 验证：stdout 一行实际根路径；失败非零并给出 Next
   ```
-  - `scan_path`：HqFpga 安装根目录扫描列表，扫描其中形如 `hqv*_xist_*_win64` 的文件夹。
-  - `selected_build`：null = 自动用扫描到的最新版本。
-- **关键**：`scan_path` 默认 `["C:\\"]` 只扫 C 盘根；用户常装在别处——未配置时一切需要版本的命令报 `no HqFPGA versions found`。
-- **agent 自助配置（不要用 `-cfg`，它开 GUI 编辑器）**：直接用文件工具读写该 JSON——定位用户 HqFpga 安装里 `hqv*_xist_*_win64` 文件夹的**父目录**，写进 `scan_path`，然后用 `hqbuddy -root` 验证能打印出路径。
+- 配置写入在文件锁内重读最新内容、保留未知键与 Unicode 路径，并用同目录临时文件原子替换；损坏配置不会被默认值覆盖。
 
 ## 工程文件（.hqprj）操作
 
@@ -125,7 +129,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -encrypt [<files...>] [-d dir] [-m m] [-po]` — 加密 HDL 源文件（输出 encrypted/）
 - `hqbuddy -regression [--offline] [base_dir]` — 一键回归套件（触发捕获+错误路径+冒烟；--offline 跳过板卡项）
 - `hqbuddy`（无参数）— 启动 HqFPGA GUI；`hqbuddy <file>.hqprj` — GUI 打开工程
-- `hqbuddy -h` / `-v` — 帮助 / 版本；`-cfg` — 编辑 config.json
+- `hqbuddy -h` / `-v` — 分层英文帮助 / 版本；`hqbuddy -cfg` — 配置显示、发现与修改
 - `hqbuddy -autosdc --detect <prj>` — 时钟骨架模式（nl.clock.detect，FT110126 可用；端口时钟出 create_clock、内部/衍生转注释；周期占位需复核）——tc.autogen 路径不可用的替代
 - 流程对齐配方（GUI 版流程多做、批处理可经 --hook 注入，FT110126 实测通）：`ioh.set_default_pullmode <NONE|DOWN|UP|KEEPER>`、`ioh.set_global_attr -unused_io tie_z`（Unused IO 悬空处理）——见 install_tree.md §10 流程对照
 - `hqbuddy -serv`（交互 REPL）/ `-serv -f <file.tcl>` — 常驻会话（**单次调用**：eval server 单连接生命周期，跨进程 broker 实测不可行——守护理由见记忆；会话内多命令状态持久、错误后健康；通道仅限 ASCII 命令，中文内容用 -f + ANSI/GBK 文件；吞吐 2.7x 于逐条 -cmd -e）

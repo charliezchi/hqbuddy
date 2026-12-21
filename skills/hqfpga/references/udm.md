@@ -1,4 +1,4 @@
-<!-- 来源：docs/user_manual/hqfpga_um_chs.md 第 606–1180 行，§12 高级用户指南
+<!-- 来源：HqFpga 用户手册（本地资料） 第 606–1180 行，§12 高级用户指南
      覆盖：UDM 数据模型、UDM 操控命令、Xdata 操控、cross-probe、SDC 风格对象访问 -->
 
 # §12 高级用户指南（UDM 数据模型与操控命令）

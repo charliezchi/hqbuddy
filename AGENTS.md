@@ -13,7 +13,7 @@
 - Bump `hqbuddy/__init__.py` `__version__` for each behavior-changing batch and
   keep the marked README version line synchronized. Never bypass hooks.
 - Keep internal plans, evidence, local tools and vendor artifacts out of Git.
-  Never reference specs/ from product code, help, README or skills.
+  Never reference internal design documents from product code, help, README or skills.
 - Enable hooks after cloning with `git config core.hooksPath hooks`.
 - Run checks: `py -3 tools/check_language.py`, `py -3 -m ruff check .`,
   `py -3 -m pytest -q tests`.

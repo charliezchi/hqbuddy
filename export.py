@@ -9,6 +9,7 @@ Produces hqbuddy_v<version>_src.zip; after extraction it contains a hqbuddy_v<ve
     build.py            one-click build script (the recipient runs python build.py to build the exe)
     hqbuddy/            Python source package (requires Python 3.10+)
     templates/          project templates (needed by -new_prj / -soc etc., already embedded in the exe)
+    reference/          public user guides and command reference (Chinese Markdown)
     skills/             AI Agent skill files
     install_skill.py    skill installation script
     README.md           usage instructions
@@ -31,9 +32,11 @@ BUNDLED = [
     ("README.md", "README.md"),
     ("LICENSE", "LICENSE"),
     ("install_skill.py", "install_skill.py"),
+    ("AGENTS.md", "AGENTS.md"),
+    ("pyproject.toml", "pyproject.toml"),
 ]
 
-TREES = ["hqbuddy", "templates", "skills"]
+TREES = ["hqbuddy", "templates", "skills", "reference", "tools", "hooks"]
 
 
 def get_version() -> str:
@@ -99,7 +102,7 @@ def main():
     print(f"     {n_files} files, {size_mb:.1f} MB")
     print(
         "     contents: build.py / hqbuddy/ source / templates/ / README.md / "
-        "LICENSE / install_skill.py / skills/"
+        "LICENSE / install_skill.py / skills/ / reference/ / tools/ / hooks/"
     )
     print(
         "     After extracting, the recipient runs python build.py in the directory to build "

@@ -72,4 +72,4 @@ description: Use when working with XiST HqFpga FPGA development - .hqprj project
 - TCL 中路径一律用**正斜杠** `/`，避免反斜杠转义问题
 - 命令拼写以 references 为准——手册由 PDF 转换而来，个别地方正文与标题不一致（疑点已在各文件中标注）
 - 手册缺失章节（§7-9）为 GUI 相关内容，无 CLI 接口，不在本 Skill 范围
-- 完整手册原文在 hqbuddy 仓库 `docs/user_manual/hqfpga_um_chs.md`（references 已覆盖其全部 CLI 相关内容）
+- 完整手册原文在 hqbuddy 仓库 `HqFpga 用户手册（本地资料）`（references 已覆盖其全部 CLI 相关内容）

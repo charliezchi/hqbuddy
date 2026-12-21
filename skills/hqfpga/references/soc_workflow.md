@@ -74,10 +74,10 @@ hqbuddy -soc boardtest --loopback --device SA5T-100-D0A2 [--download]
 
 ## 2. 通用契约（R02/R03/R04）
 
-- 退出码：`0` 成功、`2` 参数/项目错误、`3` 缺环境或能力不可用、`4` 工具/产物失败、`5` 仿真断言/期望不符、`6` 超时。人读输出使用英文锚点 + 中文正文；`--json` 模式 stdout 只输出单个 UTF-8 对象，包含 `schema=1`、`command`、`target`、`mode`、`ok`、`exit_code`、`code`、`stage`、`message`、`tools`、`artifacts`、`warnings`、`log`、`next`（失败同样遵守）。
+- 退出码：`0` 成功、`2` 参数/项目错误、`3` 缺环境或能力不可用、`4` 工具/产物失败、`5` 仿真断言/期望不符、`6` 超时。人读输出为英文并保留 `Error:`/`Warning:`/`[FAIL]`/`[ ok ]`/`[skip]` 等锚点；`--json` 模式 stdout 只输出单个 UTF-8 对象，包含 `schema=1`、`command`、`target`、`mode`、`ok`、`exit_code`、`code`、`stage`、`message`、`tools`、`artifacts`、`warnings`、`log`、`next`（失败同样遵守）。
 - 工程根目录 `soc.json`：`{"schema":1,"target":"...","preset":"...","fpga":"相对路径","mcu":"MCU_Prj",...}`；可从根或任意子目录调用，移动整个工程仍可用。显式 `--project` 可指向根目录或清单；否则从 cwd 向上取最近项目。
 - 旧版 SoC 布局（无 `soc.json`）只读发现：`FPGA_Prj/hq_prj/*.hqprj` 与 `FPGA_Prj/*.hqprj`（SA5Z 嵌套布局 / SK7Z 根布局），核对 `MCU_Prj`、DIE、IP 与清单；多候选、越界、未知 schema、DIE 冲突一律列出原因并返回 2，不按时间猜测、不自动改旧工程。无 Makefile 的旧工程 `build mcu` 返回 `PROJECT_NOT_ADAPTED`（不会运行旧脚本）；在副本中补齐 GCC 脚手架后可构建。
-- 工具解析优先级：`config.json` 显式路径（`arm_gcc`/`riscv_gcc`/`make_path`/`modelsim`/`openocd`，失效报错并指出键名，不静默回退）→ 已验证托管版本 `%APPDATA%\hqbuddy\toolchains\<组件>\<版本>` → 外部 PATH（排除当前工程/CWD 同名程序陷阱）。仅在子进程局部环境设置 PATH/CC/OBJCOPY，不修改全局环境。
+- 工具解析优先级：`config.json` 显式路径（`arm_gcc`/`riscv_gcc`/`make_path`/`modelsim`/`openocd`，用 `hqbuddy -cfg show` 查看配置状态或 `-cfg edit` 修改，失效报错并指出键名，不静默回退）→ 已验证托管版本 `%APPDATA%\hqbuddy\toolchains\<组件>\<版本>` → 外部 PATH（排除当前工程/CWD 同名程序陷阱）。仅在子进程局部环境设置 PATH/CC/OBJCOPY，不修改全局环境。
 - 阶段产物一致性：记录源码/头文件/链接脚本/约束/IP/配置/工具版本摘要、命令、退出码、时间、日志与输出摘要到工程 `.hqbuddy/`；不按 mtime 猜最新 BIN，工具返回 0 但未产生预期新产物判失败；任一输入变化使对应阶段及下游合并失效并拒绝旧位流；失败保留上次成功产物并在 `status` 区分最近失败；同项目写锁、不同项目并行、超时返回 6 并可恢复重跑；合并隔离工作目录与输入副本，报告输出越界拒绝、不移动外部文件，成功后原子发布到 `<工程名>_merged.bin`。
 - 不默认下载/烧写：`-soc merge` 无下载选项；Tiny_SoC `boardtest --loopback` 仅在显式 `--download` 时调用 cable 下载。
 

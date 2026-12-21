@@ -1,4 +1,4 @@
-<!-- 来源：hqbuddy -insight 实测（HqFpga V3.1.1 FT090526，SA30K 开发板验证通过）+ hq_ins GUI 反编译逆向（docs/insight_re，本地） -->
+<!-- 来源：hqbuddy -insight 实测（HqFpga V3.1.1 FT090526，SA30K 开发板验证通过）+ hq_ins GUI 反编译逆向（本地逆向资料，本地） -->
 
 # HqInsight 在线逻辑分析仪（CLI 全流程）
 

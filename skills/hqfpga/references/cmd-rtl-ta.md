@@ -1,4 +1,4 @@
-<!-- 来源：docs/user_manual/hqfpga_um_chs.md 第4088–5437行（§15.76–15.99：rtl.*、root.query、srchpath.*、sdc.*、ta.*、taset.query、tc.*、upc.read、xpn.*） -->
+<!-- 来源：HqFpga 用户手册（本地资料） 第4088–5437行（§15.76–15.99：rtl.*、root.query、srchpath.*、sdc.*、ta.*、taset.query、tc.*、upc.read、xpn.*） -->
 
 # HqFpga 命令参考 Part 11：RTL 解析/综合、路径、SDC、时序分析（ta/tc）
 

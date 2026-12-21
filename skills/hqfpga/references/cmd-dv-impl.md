@@ -1,4 +1,4 @@
-<!-- 来源：docs/user_manual/hqfpga_um_chs.md §15.16–15.29（第 1670–2371 行），命令类：dv.*、edif.*、help、impl.* -->
+<!-- 来源：HqFpga 用户手册（本地资料） §15.16–15.29（第 1670–2371 行），命令类：dv.*、edif.*、help、impl.* -->
 
 # 命令参考（七）：dv.* / edif.* / help / impl 实现命令
 

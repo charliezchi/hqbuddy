@@ -1,4 +1,4 @@
-<!-- 来源：docs/user_manual/hqfpga_um_chs.md 第 17–213 行（§3 FPGA 设计流程简介、§4 HqFpga 设计流程简介） -->
+<!-- 来源：HqFpga 用户手册（本地资料） 第 17–213 行（§3 FPGA 设计流程简介、§4 HqFpga 设计流程简介） -->
 
 # HqFpga 流程原理蒸馏（§3 / §4）
 
@@ -92,7 +92,7 @@ HqFpga 支持两种实现流程：
 3. 部分标点/字母渲染碎裂（如 FF 的"F1ipFlop"、Carry Select 的"Carry Select"、Synplify 的"Synplify"），均按上下文还原为标准写法。
 4. §4 RTL-to-FPGA 与 Netlist-to-FPGA 两段均为短描述，原文未列出二者详细的逐步命令序列，本蒸馏仅还原原文所述步骤，未编造命令。
 
-<!-- 来源：docs/user_manual/hqfpga_um_chs.md 第 334–605 行（§10 综合、§11 U 命令概览） -->
+<!-- 来源：HqFpga 用户手册（本地资料） 第 334–605 行（§10 综合、§11 U 命令概览） -->
 
 # Part 03：综合流程与命令地图（§10 综合、§11 U 命令概览）
 
