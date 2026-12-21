@@ -14,6 +14,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from hqbuddy import __version__ as HQ_VERSION  # noqa: E402
+
 HARNESS = r"""
 import json, os, sys
 from pathlib import Path
@@ -144,7 +146,7 @@ def write_raw_config(tmp_path: Path, raw: str) -> Path:
 def test_c01_empty_environment(tmp_path):
     checks = [
         (["-h"], 0, "Usage:"),
-        (["-v"], 0, "3."),
+        (["-v"], 0, HQ_VERSION),
         (["-cfg"], 0, "Config file:"),
         (["-cfg", "scan", "--json"], 0, "selection"),
     ]

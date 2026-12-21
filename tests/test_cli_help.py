@@ -13,6 +13,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from hqbuddy import __version__  # noqa: E402
 from hqbuddy.cli import commands  # noqa: E402
 from hqbuddy.cli import help as help_mod  # noqa: E402
 
@@ -90,7 +91,7 @@ def test_h01_main_help_identical_short_english():
         "utility",
         "-h all",
         "-h <command>",
-        "3.",
+        __version__,
     ):
         assert needle in outs[0]
 
