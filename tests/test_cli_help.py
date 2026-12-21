@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
@@ -274,6 +276,48 @@ def test_h07_examples_are_parseable_and_consistent():
                 if token.startswith("-"):
                     assert token.lstrip("-") in text.replace("-", ""), (name, token)
             assert example in text
+
+
+def test_l03_main_wraps_unexpected_errors_and_interrupts(monkeypatch, capsys):
+    import hqbuddy.__main__ as entry
+
+    def boom(args):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sys, "argv", ["hqbuddy", "-v"])
+    monkeypatch.setattr(entry, "_dispatch", boom)
+    with pytest.raises(SystemExit) as ei:
+        entry.main()
+    captured = capsys.readouterr()
+    assert ei.value.code == 1
+    assert "Error: unexpected failure (RuntimeError: boom)" in captured.err
+    assert "Traceback" not in captured.err
+
+    def interrupt(args):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(entry, "_dispatch", interrupt)
+    with pytest.raises(SystemExit) as ei:
+        entry.main()
+    captured = capsys.readouterr()
+    assert ei.value.code == 130
+    assert "Error: interrupted" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_h07_safe_examples_run_with_isolated_config(tmp_path):
+    safe_examples = [
+        (["-h"], 0),
+        (["-h", "all"], 0),
+        (["-v"], 0),
+        (["-cfg"], 0),
+        (["-cfg", "scan", "--json"], 0),
+    ]
+    for args, expected in safe_examples:
+        proc = run_cli(args, cwd=tmp_path, appdata=tmp_path / "appdata")
+        assert proc.returncode == expected, (args, _text(proc))
+        assert not _has_cjk(_text(proc))
+    assert not (tmp_path / "appdata" / "hqbuddy" / "config.json").exists()
 
 
 def test_h08_plain_output_readable_without_ansi_or_truncation(tmp_path):

@@ -1553,6 +1553,11 @@ def main():
     except KeyboardInterrupt:
         print("Error: interrupted", file=sys.stderr)
         raise SystemExit(130)
+    except SystemExit:
+        raise
+    except Exception as exc:  # pragma: no cover - defensive wrapper
+        print(f"Error: unexpected failure ({type(exc).__name__}: {exc})", file=sys.stderr)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

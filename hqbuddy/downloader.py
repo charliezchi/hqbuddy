@@ -8,9 +8,25 @@ import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
-from tkinter.scrolledtext import ScrolledText
+
+try:
+    import tkinter as tk
+    from tkinter import messagebox, simpledialog, ttk
+    from tkinter.scrolledtext import ScrolledText
+
+    _TK_IMPORT_ERROR = None
+except ImportError as _tk_exc:  # headless/minimal Python without Tk
+    tk = None
+    messagebox = simpledialog = ttk = ScrolledText = None
+    _TK_IMPORT_ERROR = _tk_exc
+
+
+class _FallbackTk:
+    def __init__(self, *args, **kwargs):
+        raise RuntimeError("Tkinter is required for the GUI downloader: %s" % (_TK_IMPORT_ERROR,))
+
+
+_TkBase = tk.Tk if tk is not None else _FallbackTk
 
 NOTES_FILE = ".hqbuddy_dl_notes.json"
 
@@ -156,7 +172,7 @@ def _fmt_size(n):
     return f"{n} B"
 
 
-class DownloaderGUI(tk.Tk):
+class DownloaderGUI(_TkBase):
     def __init__(self, cable_path):
         super().__init__()
         self.cable_path = cable_path

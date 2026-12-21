@@ -1,3 +1,8 @@
 @echo off
 cd /d "%~dp0"
-python -m hqbuddy %*
+where py >nul 2>nul
+if %errorlevel%==0 (
+  py -3 -m hqbuddy %*
+) else (
+  python -m hqbuddy %*
+)
