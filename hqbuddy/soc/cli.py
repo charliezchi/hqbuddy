@@ -124,8 +124,9 @@ def build_parser() -> _Parser:
                    help="Tiny_SoC: 从 --offline 目录的官方 toolchain.zip/build_tools.zip"
                         " 安装（不自动 HTTP 下载）")
     p.add_argument("--root", metavar="DIR", help="显式指定工具链根目录（默认 APPDATA/hqbuddy/toolchains）")
-    p.add_argument("--expect-sha256", metavar="HEX", dest="expect_sha256",
-                   help="--vendor 安装时显式信任该官方 ZIP 的 SHA-256（不信任时拒绝执行包内程序）")
+    trust = p.add_mutually_exclusive_group()
+    trust.add_argument("--expect-sha256", metavar="HEX", help="指定厂商 toolchain.zip 的可信 SHA-256")
+    trust.add_argument("--trust-file", metavar="JSON", help="显式指定厂商离线包的可信 SHA-256 清单")
 
     p = sub.add_parser("bin", help="Tiny_SoC 固件切分 4 路 BIN（bin_regen 等价）")
     _add_common(p, project=True)
@@ -344,6 +345,10 @@ def _human_sim(data: dict) -> None:
     if data.get("target") == "tinysoc":
         print(f"  sim_time={data.get('sim_time')} timing_checked={data.get('timing_checked')}")
         print(f"  UART text: {data.get('uart_text', '')!r}")
+        if data.get("log"):
+            print(f"  [log] {data['log']}")
+        for warning in data.get("warnings", []):
+            print(f"Warning: {warning}")
         if data.get("expect") is not None:
             print(f"  expect={data.get('expect')!r} matched={data.get('expect_matched')} firmware_verified={data.get('firmware_verified')}")
     else:
@@ -465,12 +470,17 @@ def dispatch(ns, raw_argv: list) -> tuple[dict, Optional[str]]:
         if project.target_id == "tinysoc":
             if ns.mode == "smoke" and (ns.fw_file or ns.expect is not None):
                 raise SocError("BAD_ARGUMENT", "smoke 模式禁止传 --fw/--expect", stage="parse")
+            if ns.mode == "firmware" and not ns.expect:
+                raise SocError("BAD_ARGUMENT", "firmware 模式需要非空 --expect 文本", stage="parse")
+            expected_run = None
             if ns.mode == "firmware" and ns.fw_file:
                 if not os.path.isfile(ns.fw_file):
                     raise SocError("BAD_ARGUMENT", f"固件文件不存在: {ns.fw_file}", stage="parse")
-                tiny_mod.cmd_fw(project, ns.fw_file, ram_size=None, cfg=cfg, runner=runner)
+                with artifacts.ProjectLock(project):
+                    fw = tiny_mod.cmd_fw(project, ns.fw_file, ram_size=None, cfg=cfg, runner=runner)
+                    expected_run = fw["record"]["run_id"]
             data = tiny_mod.sim_tinysoc(
-                project, mode=ns.mode, tb_path=ns.tb_file, expect=ns.expect,
+                project, mode=ns.mode, tb_path=ns.tb_file, expect=ns.expect, expected_run=expected_run,
                 time_str=ns.time_str or "2ms", bitp=ns.bitp, work=ns.work,
                 want_sdf=ns.sdf, timeout=ns.timeout, cfg=cfg, runner=runner)
             data["mode"] = ns.mode
@@ -487,7 +497,7 @@ def dispatch(ns, raw_argv: list) -> tuple[dict, Optional[str]]:
         data = toolchain_mod.setup_components(
             ns.target, install=ns.install, offline=ns.offline, root=ns.root,
             runner=runner_mod.get_runner(), vendor=ns.vendor,
-            expect_sha256=ns.expect_sha256)
+            expect_sha256=ns.expect_sha256, trust_file=ns.trust_file)
         data["message"] = ("工具链检测完成" if not ns.install else
                            ("工具链安装/复检完成" if data.get("ok") else "工具链安装/复检未通过"))
         if not data.get("ok"):
@@ -505,8 +515,9 @@ def dispatch(ns, raw_argv: list) -> tuple[dict, Optional[str]]:
     if cmd == "fw":
         cfg = config_mod.load_config()
         project = _resolve_project(True, ns.project)
-        data = tiny_mod.cmd_fw(project, ns.fw, ram_size=ns.ram_size, cfg=cfg,
-                               runner=runner_mod.get_runner())
+        with artifacts.ProjectLock(project):
+            data = tiny_mod.cmd_fw(project, ns.fw, ram_size=ns.ram_size, cfg=cfg,
+                                   runner=runner_mod.get_runner())
         return data, "bin_fw"
     if cmd == "ocd":
         cfg = config_mod.load_config()

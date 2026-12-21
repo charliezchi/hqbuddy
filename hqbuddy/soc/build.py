@@ -406,96 +406,9 @@ def _tinysoc_embed(project: project_mod.Project, *, checks=None,
                    cfg=None, root=None, runner=None) -> dict:
     """Split fw.bin into four readmemb lanes, update hqip, regenerate IP netlist."""
     from . import tiny as tiny_mod
-    cfg = cfg if cfg is not None else config_mod.load_config()
-    runner = runner or runner_mod.get_runner()
-    if checks is None:
-        checks = preflight.require_checks(project, "mcu", command="build",
-                                          mode="all", cfg=cfg, root=root,
-                                          runner=runner)
-    tool_info = _tool_info_from_checks("mcu", checks)
-    combined = artifacts.current_stage_inputs(project, "mcu", tool_info)
-    input_digest = combined["digest"]
-    details = combined["details"]
-    fw = project.mcu_bin_path()
-    if not os.path.isfile(fw) or os.path.getsize(fw) == 0:
-        raise SocError("ARTIFACT_INVALID", f"Tiny_SoC 固件不存在或为空: {fw}",
-                       stage="embed", target=project.target_id,
-                       next="先运行 hqbuddy -soc build mcu")
-    hqip = project.hqip
-    if not hqip or not os.path.isfile(hqip):
-        raise SocError("PROJECT_INVALID", f"Tiny_SoC .hqip 不存在: {hqip}",
-                       stage="embed", target=project.target_id,
-                       next="检查 soc.json 的 hqip 字段")
-    ram_size = int(project.data.get("ram_size") or tiny_mod.read_hqip_value(hqip, "INPUT_PARAMS.RAM_SIZE") or 0)
-    run_id = artifacts.new_run_id()
-    run_dir = os.path.join(project.state_dir, "runs", run_id)
-    log_path = artifacts.stage_log_path(project, "embed", run_id)
-    os.makedirs(run_dir, exist_ok=True)
-    started = artifacts.utc_now()
-    backup_hqip = _backup_file(hqip, run_dir)
-    netlist = os.path.splitext(hqip)[0] + ".v"
-    pre_net = _stat_snapshot(netlist)
-    backup_net = _backup_file(netlist, run_dir)
-
-    def _fail(code: str, exit_code: int, message: str, next_cmd: str):
-        _restore_file(hqip, backup_hqip, {"dummy": 1} if backup_hqip else None)
-        _restore_file(netlist, backup_net, pre_net)
-        rec = _make_record(project, "embed", status="failed", exit_code=exit_code,
-                           code=code, message=message, input_digest=input_digest,
-                           details=details, tool_info=tool_info, command=[],
-                           started=started, finished=artifacts.utc_now(),
-                           log_path=log_path, artifacts_list=[])
-        artifacts.record_failure(project, "embed", rec)
-        raise SocError(code, message, exit_code=exit_code, stage="embed",
-                       target=project.target_id, mode="all", log=log_path,
-                       next=next_cmd, tools=checks)
-
-    try:
-        data = open(fw, "rb").read()
-        rom_dir = os.path.join(os.path.dirname(hqip), "rom")
-        lanes = tiny_mod.split_fw_bin(data, ram_size, rom_dir)
-    except SocError as exc:
-        _fail(exc.code, exc.exit_code, exc.message, exc.next or "检查固件大小与 RAM_SIZE")
-    except Exception as exc:
-        _fail("ARTIFACT_INVALID", 4, f"固件切分失败: {exc}", "检查固件与 RAM_SIZE")
-    try:
-        updates = {f"INPUT_PARAMS.BIN{k}_PATH": lanes[k].replace("\\", "/")
-                   for k in range(4)}
-        for k, val in updates.items():
-            if not tiny_mod.set_hqip_value(hqip, k, val):
-                raise SocError("PROJECT_NOT_ADAPTED", f".hqip 缺少配置键: {k}",
-                               stage="embed")
-    except SocError as exc:
-        _fail(exc.code, exc.exit_code, exc.message, exc.next or "检查 .hqip 格式")
-    cmd = cli_argv(["-ipgen", hqip])
-    env = _child_env(project, [])
-    r = runner.run(cmd, cwd=os.path.dirname(hqip), env=env, timeout=1800,
-                   log_path=log_path)
-    finished = artifacts.utc_now()
-    if r.timed_out:
-        _fail("TIMEOUT", 6, "Tiny_SoC IP 重生成超时（1800s）", "检查 ipgen 是否卡住")
-    if r.returncode != 0:
-        tail = " | ".join((r.output or "").strip().splitlines()[-2:])
-        _fail("TOOL_FAILED", 4, f"Tiny_SoC IP 重生成失败 (exit {r.returncode}){': ' + tail if tail else ''}",
-              "查看 ipgen 日志检查 .hqip/BIN 路径")
-    post_net = _stat_snapshot(netlist)
-    if post_net is None or post_net["size"] == 0:
-        _fail("ARTIFACT_INVALID", 4, f"ipgen 未生成非空网表: {netlist}",
-              "检查 .hqip 与 ipgen 输出")
-    if pre_net is not None and pre_net == post_net:
-        _fail("ARTIFACT_INVALID", 4, "ipgen 返回 0 但网表未更新（拒绝陈旧产物）",
-              "确认固件/Makefile 输出发生更新后重试")
-    arts = [artifacts.file_info(netlist, project.root)]
-    rec = _make_record(project, "embed", status="ok", exit_code=0, code="OK",
-                       message="Tiny_SoC 固件四路切分并写入 IP 网表成功",
-                       input_digest=input_digest, details=details,
-                       tool_info=tool_info, command=cmd, started=started,
-                       finished=finished, log_path=log_path, artifacts_list=arts)
-    artifacts.record_success(project, "embed", rec)
-    shutil.rmtree(run_dir, ignore_errors=True)
-    return {"ok": True, "exit_code": 0, "stage": "embed", "code": "OK",
-            "artifact": netlist, "sha256": arts[0]["sha256"], "size": arts[0]["size"],
-            "log": log_path, "record": rec}
+    result = tiny_mod.cmd_fw(project, None, ram_size=None, cfg=cfg, runner=runner)
+    result["stage"] = "embed"
+    return result
 
 
 def collect_stage_status(project: project_mod.Project, *, cfg=None,
@@ -541,18 +454,9 @@ def collect_stage_status(project: project_mod.Project, *, cfg=None,
         out["mcu"] = {"stage": "mcu", "status": "unsupported", "fresh": False,
                       "reason": f"目标 {project.target_id} 的 MCU 构建未开放",
                       "latest_ok": False, "last_success": None, "last_failure": None}
-    # embed (Tiny_SoC only, informational)
     if project.target_id == "tinysoc":
-        embed = ((state.get("stages") or {}).get("embed") or {})
-        latest = embed.get("latest")
-        out["embed"] = {
-            "stage": "embed", "status": (latest or {}).get("status", "unknown"),
-            "fresh": bool(latest and latest.get("status") == "ok"),
-            "reason": (latest or {}).get("message", "尚未切分/重生成 IP"),
-            "latest_ok": bool(latest and latest.get("status") == "ok"),
-            "last_success": embed.get("last_success"),
-            "last_failure": embed.get("last_failure"), "latest": latest,
-        }
+        from .tiny import embed_status
+        out["embed"] = embed_status(project, state)
     # merge
     if project.spec.capability("merge") == "supported":
         fpga_cur = None

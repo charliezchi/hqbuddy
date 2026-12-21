@@ -350,7 +350,8 @@ def test_vendor_trust_gate_blocks_unverified_archive(tmp_path):
     assert attempt(expect_sha256=sha) == "TOOL_FAILED"   # past trust, bad exe
     (offline / "trusted_sha256.json").write_text(
         '{"toolchain.zip": "%s"}' % sha, encoding="utf-8")
-    assert attempt() == "TOOL_FAILED"                    # trust file accepted
+    assert attempt() == "CHECKSUM_FAILED"  # sidecar files are never implicitly trusted
+    assert attempt(trust_file=str(offline / "trusted_sha256.json")) == "TOOL_FAILED"
     # No half-installed version may be visible
     assert list(root.rglob(".hqbuddy-component.json")) == []
 

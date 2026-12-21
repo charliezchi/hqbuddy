@@ -60,47 +60,24 @@ VENDOR_TRUSTED_SHA256 = {
 
 
 def vendor_trust_check(zip_path: str, *,
-                       trusted_map: Optional[dict] = None,
                        expect_sha256: Optional[str] = None) -> str:
-    """Verify a vendor offline archive *before* executing anything in it.
-
-    Trust sources, in order: explicit ``--expect-sha256`` for this install,
-    the built-in UG00034 verified digest list, then an optional user-provided
-    ``trusted_sha256.json`` next to the archive (``{"toolchain.zip": "<hex>"}``
-    or ``{"<archive>": {"sha256": "<hex>", "source": "..."}}``).
-
-    Returns the verified digest.  Raises ``CHECKSUM_FAILED`` on mismatch and
-    ``UNTRUSTED_PACKAGE`` when no trust anchor exists.
-    """
+    """Check a private staged copy against a pinned or explicitly selected digest."""
     digest = hashlib.sha256()
     with open(zip_path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1024 * 1024), b""):
             digest.update(chunk)
     actual = digest.hexdigest()
     name = os.path.basename(zip_path)
-    expected = None
-    source_desc = ""
-    if expect_sha256:
-        expected = expect_sha256.strip().lower()
-        source_desc = "--expect-sha256"
-    else:
-        trusted = dict(VENDOR_TRUSTED_SHA256)
-        if trusted_map:
-            trusted.update({k.lower(): str(v).strip().lower()
-                            for k, v in trusted_map.items()})
-        if name.lower() in trusted:
-            expected = trusted[name.lower()]
-            source_desc = ("built-in UG00034 verified list"
-                           if name.lower() in {k.lower() for k in VENDOR_TRUSTED_SHA256}
-                           else "trusted_sha256.json")
+    expected = (expect_sha256.strip().lower() if expect_sha256 is not None
+                else VENDOR_TRUSTED_SHA256.get(name.lower()))
     if expected is None:
         raise SocError(
             "UNTRUSTED_PACKAGE",
             f"官方离线包缺少可信摘要: {zip_path}（SHA-256 {actual}）",
             stage="install",
             next=("将该官方 ZIP 的 SHA-256 与智多晶官方渠道核对后，用 "
-                  "--expect-sha256 <hex> 显式信任，或在离线目录放 "
-                  "trusted_sha256.json；未校验的包不会被执行"))
+                  "--expect-sha256 <hex> 显式信任，或通过 "
+                  "--trust-file 指定可信清单；未校验的包不会被执行"))
     if actual.lower() != expected:
         raise SocError(
             "CHECKSUM_FAILED",
@@ -112,7 +89,8 @@ def vendor_trust_check(zip_path: str, *,
 
 def install_vendor_component(key: str, *, root: Optional[str] = None,
                              offline: Optional[str] = None, runner=None,
-                             expect_sha256: Optional[str] = None) -> dict:
+                             expect_sha256: Optional[str] = None,
+                             trust_file: Optional[str] = None) -> dict:
     """Install an official XiST Tiny_SoC offline package (toolchain/build tools)."""
     if key not in VENDOR_PACKAGES:
         raise SocError("BAD_ARGUMENT", f"官方离线包不支持组件 {key}", stage="install")
@@ -130,41 +108,39 @@ def install_vendor_component(key: str, *, root: Optional[str] = None,
                        next="将官方 ZIP 放入离线目录，文件名保持不变")
     root_abs = tools_mod.get_managed_root(root)
     runner = runner or runner_mod.get_runner()
-    # P1 round 2: verify the archive digest against a trusted anchor BEFORE
-    # extracting/running anything from it.  A digest computed from the
-    # just-read file alone is not proof of origin.
-    trust_file = os.path.join(os.path.abspath(offline), "trusted_sha256.json")
-    trusted_map = None
-    if os.path.isfile(trust_file):
+    trust_source = "--expect-sha256" if expect_sha256 is not None else "builtin"
+    if trust_file:
         try:
-            with open(trust_file, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-            if isinstance(data, dict):
-                trusted_map = {}
-                for k, v in data.items():
-                    if isinstance(v, dict):
-                        v = v.get("sha256")
-                    if isinstance(v, str):
-                        trusted_map[k] = v
-        except (OSError, ValueError):
-            raise SocError("UNTRUSTED_PACKAGE",
-                           f"trusted_sha256.json 不是合法 JSON: {trust_file}",
-                           stage="install",
-                           next="修正离线目录中的 trusted_sha256.json 或删除它")
+            with open(trust_file, encoding="utf-8-sig") as fh:
+                entries = json.load(fh)
+            if not isinstance(entries, dict):
+                raise ValueError("需要文件名到 SHA-256 的映射")
+            if pkg["archive"] in entries:
+                value = entries[pkg["archive"]]
+                if isinstance(value, dict):
+                    value = value.get("sha256")
+                if not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", value):
+                    raise ValueError("摘要必须为 64 位十六进制")
+                expect_sha256 = value
+                trust_source = "--trust-file"
+        except (OSError, ValueError) as exc:
+            raise SocError("UNTRUSTED_PACKAGE", f"无法读取可信清单 {trust_file}：{exc}",
+                           stage="install") from exc
     existing = _find_existing_managed(key, root_abs, runner)
-    if existing and str(existing.get("source", "")).startswith("vendor-offline:"):
+    if (existing and expect_sha256 is None and not trust_file
+            and str(existing.get("source", "")).startswith("vendor-offline:")):
         return existing
     layout = tools_mod.MANAGED_LAYOUT[key]
     with _InstallLock(root_abs, key):
-        verified_sha = vendor_trust_check(zip_path, trusted_map=trusted_map,
-                                          expect_sha256=expect_sha256)
         staging_root = os.path.join(root_abs, ".staging")
         os.makedirs(staging_root, exist_ok=True)
         stage = tempfile.mkdtemp(prefix=f"{key}-vendor-", dir=staging_root)
         try:
-            actual_sha = verified_sha
+            staged_zip = os.path.join(stage, pkg["archive"])
+            shutil.copyfile(zip_path, staged_zip)
+            actual_sha = vendor_trust_check(staged_zip, expect_sha256=expect_sha256)
             extracted = os.path.join(stage, "extracted")
-            safe_extract_zip(zip_path, extracted)
+            safe_extract_zip(staged_zip, extracted)
             exe = tools_mod.find_exe_in_tree(key, extracted, max_depth=8)
             if not exe:
                 raise SocError("VERIFY_FAILED",
@@ -186,7 +162,7 @@ def install_vendor_component(key: str, *, root: Optional[str] = None,
             marker = {
                 "schema": 1, "component": key, "package": pkg["name"],
                 "version": version, "stem": pkg["archive"], "sha256": actual_sha,
-                "size": os.path.getsize(zip_path),
+                "size": os.path.getsize(staged_zip), "trust_source": trust_source,
                 "source": "vendor-offline:" + zip_path.replace("\\", "/"),
                 "installed_at": _utc_now(), "prefix": probe.get("prefix", ""),
                 "exe": rel_exe, "exe_version": vers,
@@ -205,7 +181,7 @@ def install_vendor_component(key: str, *, root: Optional[str] = None,
                 "dir": final_dir, "exe": final_exe,
                 "bin_dir": os.path.dirname(final_exe),
                 "prefix": probe.get("prefix", ""), "version": vers,
-                "package_version": version, "sha256": actual_sha,
+                "package_version": version, "sha256": actual_sha, "trust_source": trust_source,
                 "source": marker["source"], "size": marker["size"],
                 "probe_ok": bool(probe.get("probe_ok", False)),
             }
@@ -415,6 +391,7 @@ def _find_existing_managed(key: str, root: str, runner) -> Optional[dict]:
                 "version": info.get("version", ""),
                 "package_version": marker.get("version", ""),
                 "sha256": marker.get("sha256", ""),
+                "trust_source": marker.get("trust_source", "legacy"),
                 "source": marker.get("source", ""),
                 "probe_ok": info.get("probe_ok", False),
             }
@@ -636,6 +613,7 @@ def setup_components(target: str, *, install: bool = False,
                      runner=None,
                      progress=None,
                      vendor: bool = False,
+                     trust_file: Optional[str] = None,
                      expect_sha256: Optional[str] = None) -> dict:
     """Detect or install components for ``arm`` / ``tinysoc`` / ``all``.
 
@@ -646,6 +624,10 @@ def setup_components(target: str, *, install: bool = False,
     if target not in TARGET_COMPONENTS:
         raise SocError("BAD_ARGUMENT", f"setup 目标必须是 arm|tinysoc|all，实际 '{target}'",
                        stage="parse", next="hqbuddy -soc setup arm|tinysoc|all")
+    if (expect_sha256 is not None or trust_file is not None) and not (
+            install and vendor and offline and target in ("tinysoc", "all")):
+        raise SocError("BAD_ARGUMENT", "指定可信摘要需使用 tinysoc 或 all --install --vendor --offline DIR",
+                       stage="parse")
     keys = list(TARGET_COMPONENTS[target])
     managed_root = tools_mod.get_managed_root(root)
     events: list[dict] = []
@@ -668,9 +650,13 @@ def setup_components(target: str, *, install: bool = False,
                          component=key)
                     # reuse an already verified managed component first (public xpack or vendor)
                     existing = _find_existing_managed(key, managed_root, runner or runner_mod.get_runner())
-                    item = existing or install_vendor_component(key, root=root, offline=offline,
-                                                                runner=runner,
-                                                                expect_sha256=expect_sha256)
+                    override = expect_sha256 if key == "riscv" else None
+                    if existing and not trust_file and override is None:
+                        item = existing
+                    else:
+                        item = install_vendor_component(
+                            key, root=root, offline=offline, runner=runner,
+                            trust_file=trust_file, expect_sha256=override)
                 else:
                     note("install_begin", f"确保托管组件 {key} ({tools_mod.PACKAGES[key]['version']})",
                          component=key)

@@ -322,8 +322,17 @@ def collect_checks(project: Optional[project_mod.Project], purpose: str = "all",
             reason="已定位 HqFpga 安装根（仿真模型来源）" if hq_root else "未找到 HqFpga 安装，无法定位官方加密模型",
             fix="" if hq_root else "安装 HqFpga 并配置 scan_path，或用 -soc doctor 检查",
             recheck="hqbuddy -root"))
+        if spec and spec.id == "tinysoc" and not project:
+            checks.append(_check("simlib", "Tiny_SoC 仿真库", True, required=False,
+                                 status="not-checked", reason="需指定工程才能确定器件对应的仿真库"))
+            return checks
         if spec:
-            lib = spec.sim_library or ("XiST_SHARK" if spec.family == "SHARK" else "XiST_SEAL")
+            if project and spec.id == "tinysoc":
+                lib = project.tiny_sim_library()
+                if not lib:
+                    raise SocError("PROJECT_INVALID", "无法确定 Tiny_SoC 工程的器件家族", stage="sim")
+            else:
+                lib = spec.sim_library or ("XiST_SHARK" if spec.family == "SHARK" else "XiST_SEAL")
             fam = lib.replace("XiST_", "").lower()
         else:
             fam = ""
@@ -342,7 +351,7 @@ def collect_checks(project: Optional[project_mod.Project], purpose: str = "all",
         ms_root = ms.get("path", "")
         lib = None
         if ms_root and spec:
-            libname = spec.sim_library or "XiST_SEAL"
+            libname = "XiST_" + fam.upper()
             lib = simenv_mod.resolve_simlib(ms_root, libname.replace("XiST_", "").lower())
             fresh = False
             reason = lib.get("message", "")
@@ -364,10 +373,10 @@ def collect_checks(project: Optional[project_mod.Project], purpose: str = "all",
                               f"({ms.get('version')})不一致，请重跑 hqbuddy -simlib")
                 else:
                     fresh = True
-                    reason = f"XiST {spec.sim_library} 映射、记录与官方模型摘要一致"
+                    reason = f"XiST {libname} 映射、记录与官方模型摘要一致"
             ok_lib = bool(lib.get("ok") and fresh)
             checks.append(_check(
-                "simlib", f"XiST 仿真库 ({spec.sim_library or 'XiST'})", ok_lib, required=True,
+                "simlib", f"XiST 仿真库 ({libname})", ok_lib, required=True,
                 code="" if ok_lib else "SIMLIB_MISSING",
                 source="modelsim", path=lib.get("path", ""),
                 version=(lib.get("record") or {}).get("compiled_at", "") if lib else "",
@@ -398,7 +407,7 @@ def collect_checks(project: Optional[project_mod.Project], purpose: str = "all",
                 "project_wrapper", "工程项（仿真）", True, required=False,
                 status="not-checked", reason="未指定工程，未检查工程项（包装器/固件）"))
 
-    if purpose == "firmware":
+    if purpose == "firmware" and spec and spec.id == "sk7z80":
         # The preload interface availability is surfaced here (same result as sim).
         try:
             from . import sim_arm

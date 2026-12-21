@@ -10,12 +10,14 @@ when explicitly requested).
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 import re
 import shutil
 import tempfile
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 
 from .. import config as config_mod
@@ -206,6 +208,28 @@ def cmd_bin(project: Optional[project_mod.Project], fw_path: Optional[str], *,
             "message": f"已切分 4 路 BIN 到 {out}（{len(data)} B -> {ram_size} B）"}
 
 
+def _embed_digest(project):
+    # Source tree excludes build/. Track the actual image and generated files
+    # independently, including external images supplied via fw or sim --fw.
+    basis = {"embed_schema": 2, "ram_size": project.data.get("ram_size"),
+             "device": project.tiny_device(),
+             "ip": os.path.relpath(project.hqip, project.root) if project.hqip else None}
+    return artifacts.current_stage_inputs(project, "mcu", basis)["digest"]
+
+
+def embed_status(project, state=None):
+    return artifacts.evaluate_stage(project, "embed", state, _embed_digest(project))
+
+
+def _verified_embed(project):
+    ev = embed_status(project)
+    if ev["status"] != "ok":
+        raise SocError("ARTIFACT_STALE", f"固件或网表需要重新生成：{ev['reason']}",
+                       stage="sim", target="tinysoc", mode="firmware",
+                       next="请重新执行 hqbuddy -soc build all 或指定固件运行 -soc fw")
+    return ev["last_success"]
+
+
 def cmd_fw(project: project_mod.Project, fw_path: Optional[str], *,
            ram_size: Optional[int], cfg: Optional[dict] = None,
            root: Optional[str] = None, runner=None) -> dict:
@@ -229,24 +253,39 @@ def cmd_fw(project: project_mod.Project, fw_path: Optional[str], *,
         src = _elf_to_bin(src, riscv.get("objcopy") or "", runner)
     ram = int(ram_size or project.data.get("ram_size") or
               read_hqip_value(hqip, "INPUT_PARAMS.RAM_SIZE") or 0)
-    data = open(src, "rb").read()
+    ip_ram = read_hqip_value(hqip, "INPUT_PARAMS.RAM_SIZE")
+    if ip_ram and str(ram) != ip_ram.strip():
+        raise SocError("PROJECT_INVALID", "固件切分容量与 .hqip RAM_SIZE 不一致，请核对工程配置", stage="fw")
+    data = Path(src).read_bytes()
     rom_dir = os.path.join(os.path.dirname(hqip), "rom")
-    lanes = split_fw_bin(data, ram, rom_dir)
+    source_info = artifacts.file_info(src, project.root)
+    fw_sha = hashlib.sha256(data).hexdigest()
+    if fw_sha != source_info["sha256"]:
+        raise SocError("ARTIFACT_STALE", "读取固件期间文件发生变化", stage="fw")
     # backup hqip + netlist, update, run ipgen, verify fresh netlist
     netlist = os.path.splitext(hqip)[0] + ".v"
     run_id = artifacts.new_run_id()
     run_dir = os.path.join(project.state_dir, "runs", run_id)
     log_path = artifacts.stage_log_path(project, "fw", run_id)
     os.makedirs(run_dir, exist_ok=True)
-    backup_hqip = build_mod._backup_file(hqip, run_dir)
+    paths = [hqip, netlist] + [os.path.join(rom_dir, f"fw{k}.bin") for k in range(4)]
+    backups = []
     pre_net = build_mod._stat_snapshot(netlist)
-    backup_net = build_mod._backup_file(netlist, run_dir)
     started = artifacts.utc_now()
     try:
+        for path in paths:
+            previous = build_mod._stat_snapshot(path)
+            backup = build_mod._backup_file(path, run_dir)
+            if os.path.isfile(path) and not backup:
+                raise SocError("TOOL_FAILED", f"无法备份文件 {path}", stage="fw")
+            backups.append((path, backup, previous))
+        digest = _embed_digest(project)
+        lanes = split_fw_bin(data, ram, rom_dir)
         updates = {f"INPUT_PARAMS.BIN{k}_PATH": lanes[k] for k in range(4)}
         if not update_hqip_values(hqip, updates):
             raise SocError("PROJECT_NOT_ADAPTED", f".hqip 缺少 BIN0..3_PATH 配置键: {hqip}",
                            stage="fw")
+        ip_inputs = [artifacts.file_info(path, project.root) for path in [hqip, *lanes]]
         cmd = build_mod.cli_argv(["-ipgen", hqip])
         r = runner.run(cmd, cwd=os.path.dirname(hqip),
                        env=build_mod._child_env(project, []),
@@ -263,30 +302,31 @@ def cmd_fw(project: project_mod.Project, fw_path: Optional[str], *,
             raise SocError("ARTIFACT_INVALID", f"ipgen 未生成非空网表: {netlist}", stage="fw")
         if pre_net is not None and pre_net == post:
             raise SocError("ARTIFACT_INVALID", "ipgen 返回 0 但网表未更新", stage="fw")
-        # Consistent input digest across `fw` and build-all `embed` so
-        # evaluate_stage can validate netlist freshness at sim time (R2-08).
-        tool_info = {"fw": {"digest_basis": "fw-bin-sha256"}}
-        combined = artifacts.current_stage_inputs(project, "mcu", tool_info)
-        artifacts.record_success(project, "embed", {
+        if (digest != _embed_digest(project) or source_info != artifacts.file_info(src, project.root)
+                or ip_inputs != [artifacts.file_info(path, project.root) for path in [hqip, *lanes]]):
+            raise SocError("ARTIFACT_STALE", "生成 IP 时输入发生变化，请重试", stage="fw")
+        net = artifacts.file_info(netlist, project.root)
+        rec = {
             "status": "ok", "ok": True, "stage": "embed", "exit_code": 0, "code": "OK",
             "message": "Tiny_SoC 固件切分并写入 IP 网表成功", "target": "tinysoc",
-            "preset": project.preset, "input_digest": combined["digest"],
-            "inputs": {"files": combined["details"].get("files", 0),
-                       "kind": combined["details"].get("kind", ""),
-                       "tool": tool_info},
-            "fw_sha256": artifacts.sha256_file(src),
-            "tool": tool_info, "command": cmd, "started_at": started,
-            "finished_at": artifacts.utc_now(), "log": build_mod._log_rel(project, log_path),
-            "artifacts": [artifacts.file_info(netlist, project.root)], "warnings": [],
-        })
+            "preset": project.preset, "input_digest": digest, "run_id": run_id,
+            "fw_sha256": fw_sha, "netlist_sha256": net["sha256"],
+            "command": cmd, "started_at": started, "finished_at": artifacts.utc_now(),
+            "log": build_mod._log_rel(project, log_path),
+            "artifacts": [net, source_info, *ip_inputs], "warnings": [],
+        }
+        artifacts.record_success(project, "embed", rec)
         shutil.rmtree(run_dir, ignore_errors=True)
         return {"ok": True, "exit_code": 0, "code": "OK", "stage": "fw",
                 "target": "tinysoc", "lanes": lanes, "netlist": netlist,
+                "artifact": netlist, "sha256": net["sha256"], "size": net["size"], "record": rec,
                 "hqip": hqip, "log": log_path, "ram_size": ram,
                 "message": f"已固化固件到 IP 并重生成网表: {netlist}"}
-    except Exception:
-        build_mod._restore_file(hqip, backup_hqip, {"dummy": 1} if backup_hqip else None)
-        build_mod._restore_file(netlist, backup_net, pre_net)
+    except Exception as exc:
+        if isinstance(exc, SocError) and os.path.isfile(log_path):
+            exc.log = log_path
+        for path, backup, previous in backups:
+            build_mod._restore_file(path, backup, previous)
         shutil.rmtree(run_dir, ignore_errors=True)
         raise
 
@@ -300,7 +340,7 @@ def _tb_references_module(tb_path: str, module: str) -> bool:
 
 
 def _export_plain_netlist(hqip: str, work: str, want_sdf: bool,
-                          cfg: dict, runner, *, family: str) -> tuple[str, Optional[str]]:
+                          cfg: dict, runner, *, family: str, export_log: str) -> tuple[str, Optional[str]]:
     module = read_hqip_value(hqip, "output_module") or "xsIP_Tiny_SoC"
     device = read_hqip_value(hqip, "device")
     if not device:
@@ -333,13 +373,13 @@ def _export_plain_netlist(hqip: str, work: str, want_sdf: bool,
                                    avoid_roots=[os.getcwd()])
     r = runner.run(launcher.side_session_cmd(hq["exe"], tcl_path),
                    cwd=work, env=env, timeout=900,
-                   log_path=_win_long_path(os.path.join(work, "export.log")))
+                   log_path=export_log)
     if r.timed_out:
-        raise SocError("TIMEOUT", "明文网表导出超时（900s）", stage="sim")
+        raise SocError("TIMEOUT", "明文网表导出超时（900s）", stage="sim", log=export_log)
     if "@@TS-EXPORT-DONE@@" not in (r.output or "") or not os.path.isfile(v_out):
         raise SocError("TOOL_FAILED",
                        "明文网表导出失败: " + " | ".join((r.output or "").strip().splitlines()[-3:]),
-                       stage="sim", next="检查 HqFpga 安装与 IP 网表")
+                       stage="sim", log=export_log, next="检查 HqFpga 安装与 IP 网表")
     sdf = sdf_out if want_sdf and os.path.isfile(sdf_out) else None
     return v_out, sdf
 
@@ -381,6 +421,7 @@ def _decode_uart_bytes_from_log(text: str) -> tuple[list[int], str]:
 def sim_tinysoc(project: project_mod.Project, *,
                 mode: str = "smoke",
                 tb_path: Optional[str] = None,
+                expected_run: Optional[str] = None,
                 expect: Optional[str] = None,
                 time_str: str = "2ms",
                 bitp: Optional[str] = None,
@@ -409,27 +450,16 @@ def sim_tinysoc(project: project_mod.Project, *,
     if not hqip or not os.path.isfile(hqip):
         raise SocError("PROJECT_INVALID", f"Tiny_SoC .hqip 不存在: {hqip}", stage="sim")
     module = read_hqip_value(hqip, "output_module") or "xsIP_Tiny_SoC"
-    if not tb_path:
-        tb_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__)))), "templates", "tinysoc_tb.v")
-    tb_abs = os.path.abspath(tb_path)
+    default_tb = Path(__file__).resolve().parents[2] / "templates" / "tinysoc_tb.v"
+    tb_abs = os.path.abspath(tb_path or default_tb)
     if not os.path.isfile(tb_abs):
         raise SocError("BAD_ARGUMENT", f"TB 文件不存在: {tb_path}", stage="sim")
-    work_dir = tempfile.mkdtemp(prefix="hqbuddy_tinysim_")
-    if work:
-        # --work only selects a *parent* root; each run creates its own
-        # isolated run dir beneath it.  Never touch the user's own tree.
-        run_name = f"sim_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
-        work_dir = os.path.join(os.path.abspath(work), run_name)
-    work_fs = _win_long_path(work_dir)
-    os.makedirs(work_fs, exist_ok=True)
-    owned_marker = os.path.join(work_fs, ".hqbuddy-sim-run")
-    with open(owned_marker, "w", encoding="utf-8") as fh:
-        fh.write("hqbuddy tinysoc sim run dir\n")
-    log_path = os.path.join(work_dir, "tinysoc_sim.log")
-    # P0 round 2: bind the sim library to the Tiny_SoC target device, not the
-    # CPU.  SA5Z/SA5T -> XiST_SEAL, SL2... -> XiST_SEALION; unresolvable
-    # devices are an error (no guessing).
+    if mode == "firmware":
+        if not expect:
+            raise SocError("BAD_ARGUMENT", "firmware 模式需要非空 --expect 文本", stage="parse")
+        embedded = _verified_embed(project)
+        if expected_run and embedded.get("run_id") != expected_run:
+            raise SocError("ARTIFACT_STALE", "指定的固件已被另一次嵌入替换", stage="sim")
     dev = project.tiny_device()
     if not dev:
         raise SocError("PROJECT_INVALID",
@@ -437,11 +467,25 @@ def sim_tinysoc(project: project_mod.Project, *,
                        stage="sim", target="tinysoc")
     sim_lib = targets_mod.sim_library_for_tiny_device(dev)
     sim_family = targets_mod.family_for_tiny_device(dev)
-    # From here on, every filesystem mutation is confined to work_dir
-    # (hqbuddy-owned, fresh).  --work only points at the parent root.
+    if work:
+        # --work only selects a *parent* root; each run creates its own
+        # isolated run dir beneath it.  Never touch the user's own tree.
+        run_name = f"sim_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
+        work_dir = os.path.join(os.path.abspath(work), run_name)
+        os.makedirs(_win_long_path(work_dir), exist_ok=False)
+    else:
+        work_dir = tempfile.mkdtemp(prefix="hqbuddy_tinysim_")
+    work_fs = _win_long_path(work_dir)
+    owned_marker = os.path.join(work_fs, ".hqbuddy-sim-run")
+    with open(owned_marker, "w", encoding="utf-8") as fh:
+        fh.write("hqbuddy tinysoc sim run dir\n")
+    logs_dir = os.path.join(project.state_dir, "logs", os.path.basename(work_dir))
+    os.makedirs(logs_dir, exist_ok=False)
+    log_path = os.path.join(logs_dir, "vsim.log")
+    # Keep logs outside the disposable ModelSim workspace.
     try:
         v_plain, sdf = _export_plain_netlist(hqip, work_dir, want_sdf, cfg, runner,
-                                             family=sim_family)
+                                             family=sim_family, export_log=os.path.join(logs_dir, "export.log"))
         warnings = []
         if not _tb_references_module(tb_abs, module):
             warnings.append(f"TB 中未找到 {module} 例化：TB 需例化网表顶层并命名实例 dut，外加 xsGSR/xsPWR")
@@ -461,7 +505,7 @@ def sim_tinysoc(project: project_mod.Project, *,
         vsim = ms["exe"]
         logs = []
         def _run_ms(args, log_name, to=1800):
-            lp = os.path.join(work_dir, log_name)
+            lp = os.path.join(logs_dir, log_name)
             r = runner.run(args, cwd=work_dir, env=ms_env, timeout=to, log_path=lp)
             logs.append(lp)
             if r.timed_out:
@@ -498,7 +542,7 @@ def sim_tinysoc(project: project_mod.Project, *,
             raise SocError("SIM_MISMATCH" if mode == "firmware" else "TOOL_FAILED",
                            "仿真日志包含 Error/Fatal: " + " | ".join(errs[:2]),
                            stage="sim", log=log_path, warnings=warnings)
-        data, chars = _decode_uart_bytes_from_log(text)
+        data, chars = _decode_uart_bytes_from_log(Path(l_sim).read_text(encoding="utf-8", errors="replace"))
         result = {
             "ok": True, "exit_code": 0, "code": "OK", "stage": "sim",
             "target": "tinysoc", "mode": mode, "log": log_path,
@@ -509,23 +553,8 @@ def sim_tinysoc(project: project_mod.Project, *,
             "preload": {"available": False, "note": "Tiny_SoC firmware is embedded in IP netlist init"},
         }
         if mode == "firmware":
-            if expect is None or expect == "":
-                raise SocError("BAD_ARGUMENT", "firmware 模式需要非空 --expect 文本",
-                               stage="parse")
-            fw_info = {"fw": {"digest_basis": "fw-bin-sha256"}}
-            fw_digest = artifacts.current_stage_inputs(project, "mcu", fw_info)["digest"]
-            embed_ev = artifacts.evaluate_stage(project, "embed", None, fw_digest)
-            if embed_ev.get("status") != "ok":
-                raise SocError(
-                    "ARTIFACT_STALE",
-                    f"IP 网表新鲜度校验未通过（{embed_ev.get('status')}），"
-                    f"拒绝声称固件验证: {embed_ev.get('reason')}",
-                    stage="sim", target="tinysoc", mode=mode,
-                    next="hqbuddy -soc build mcu --project <DIR> 然后 "
-                         "hqbuddy -soc fw --project <DIR>（或 -soc build all）",
-                    warnings=warnings)
-            fw_sha = artifacts.sha256_file(project.mcu_bin_path())
-            netlist = os.path.splitext(hqip)[0] + ".v"
+            if _verified_embed(project) != embedded:
+                raise SocError("ARTIFACT_STALE", "仿真期间固件嵌入记录已改变", stage="sim", log=log_path)
             exp_bytes = expect.encode("utf-8")
             # Find contiguous byte subsequence in decoded UART stream.
             found = any(data[i:i + len(exp_bytes)] == list(exp_bytes)
@@ -536,20 +565,24 @@ def sim_tinysoc(project: project_mod.Project, *,
                                stage="sim", log=log_path, target="tinysoc", mode=mode,
                                next="检查固件输出文本、TB 与波特率(TB_BITP)",
                                warnings=warnings)
-            result["firmware_verified"] = True
+            result["firmware_verified"] = Path(tb_abs).read_bytes() == default_tb.read_bytes()
+            if not result["firmware_verified"]:
+                warnings.append("自定义 TB 的输出只用于匹配，不作为内置 UART 监测器的固件验证证据")
             result["expect"] = expect
             result["expect_matched"] = True
             result["firmware_evidence"] = {
                 "netlist_stage": "ok",
-                "fw_sha256": fw_sha,
-                "netlist_sha256": artifacts.file_info(netlist, project.root).get("sha256", ""),
+                "fw_sha256": embedded["fw_sha256"],
+                "netlist_sha256": embedded["netlist_sha256"],
                 "uart_protocol": "TB UART RX decoded 0xNN bytes, contiguous match",
             }
             result["message"] = f"Tiny_SoC 网表仿真通过，UART 匹配: {expect!r}"
         else:
             result["message"] = "Tiny_SoC 网表仿真完成"
         return result
-    except Exception:
+    except SocError as exc:
+        if not exc.log and os.path.isfile(log_path):
+            exc.log = log_path
         raise
     finally:
         # Only remove the run directory we created and can prove is ours
