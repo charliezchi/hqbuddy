@@ -4,7 +4,7 @@
 
 /**
   *
-  * @brief: 将ADC初始化为默认配置。
+  * @brief: Initialize the ADC to its default configuration.
   *
   * 
   * @retVal: void
@@ -18,10 +18,10 @@ void ADC_DeInit(void)
 
 /**
   *
-  * @brief: ADC初始化设置。
+  * @brief: Configure the ADC initialization settings.
   *
-  * @param: ADC_InitStruct,ADC设置参数结构体变量，该结构体变量包括时钟分频系数、转换模式（连续或单次）、
-  *							数据缓冲使能、外部触发、触发类型、数据对齐方式、扫描模式。
+  * @param: ADC_InitStruct, ADC configuration structure; it contains the clock prescaler, conversion mode (continuous or single),
+  *							data buffer enable, external trigger, trigger type, data alignment, and scan mode.
   * 
   * @retVal: void
   */
@@ -59,9 +59,9 @@ void ADC_Init(ADC_InitTypeDef* ADC_InitStruct)
 
 /**
   *
-  * @brief: 设置ADC是否使能。
+  * @brief: Enable or disable the ADC.
   *
-  * @param: NewState,是否使能ADC，使能后开始进行AD转换；ENABLE - 使能； DISABLE - 不使能。
+  * @param: NewState, whether to enable the ADC; A/D conversion starts once enabled; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -81,9 +81,9 @@ void ADC_Cmd(FunctionalState NewState)
 
 /**
   *
-  * @brief: ADC转换通道选择。
+  * @brief: Select the ADC conversion channel.
   *
-  * @param: Channel,选择的转换通道；可设置的值ADC_Channel_0~ADC_Channel_7。
+  * @param: Channel, conversion channel to select; valid values are ADC_Channel_0 to ADC_Channel_7.
   * 
   * @retVal: void
   */
@@ -102,9 +102,9 @@ void ADC_Cmd(FunctionalState NewState)
 
 /**
   *
-  * @brief: ADC转换结束中断配置。
+  * @brief: Configure the ADC end-of-conversion interrupt.
   *
-  * @param: NewState,是否使能ADC转换结束中断，ENABLE - 使能中断；DISABLE - 不使能中断。
+  * @param: NewState, whether to enable the ADC end-of-conversion interrupt; ENABLE - enable interrupt; DISABLE - disable interrupt.
   * 
   * @retVal: void
   */
@@ -125,7 +125,7 @@ void ADC_EOCInterrupt_Config(FunctionalState NewState)
 
 /**
   *
-  * @brief: 清除ADC转换结束标志。
+  * @brief: Clear the ADC end-of-conversion flag.
   *
   * 
   * @retVal: void
@@ -138,11 +138,11 @@ void ADC_EOCFlag_Clear(void)
 
 /**
   *
-  * @brief: 获取ADC转换结束状态。
+  * @brief: Get the ADC end-of-conversion status.
   *
   * @param: void
   * 
-  * @retVal: 获取到的状态，SET - ADC转换结束 ；RESET - ADC转换未结束。
+  * @retVal: Status; SET - ADC conversion complete; RESET - ADC conversion not complete.
   */
 FlagStatus ADC_EOCFlag_Get(void)
 {
@@ -158,10 +158,10 @@ FlagStatus ADC_EOCFlag_Get(void)
 
 /**
   *
-  * @brief: 获取ADC转换数据缓存寄存器溢出状态(data buffer overrun)。
+  * @brief: Get the ADC data buffer overrun status (data buffer overrun).
   *
   * 
-  * @retVal: 获取到的状态，SET- ADC转换数据缓存寄存器溢出；RESET - ADC转换数据缓存寄存器未溢出。
+  * @retVal: Status; SET - ADC data buffer register overflow; RESET - ADC data buffer register not overflowed.
   */
 FlagStatus ADC_DataBufOVRFlag_Get(void)
 {
@@ -177,7 +177,7 @@ FlagStatus ADC_DataBufOVRFlag_Get(void)
 
 /**
   *
-  * @brief: 清除ADC转换数据缓存寄存器溢出状态。
+  * @brief: Clear the ADC data buffer register overflow status.
   *
   * 
   * @retVal: void
@@ -190,10 +190,10 @@ void ADC_DataBufOVRFlag_Clear(void)
 
 /**
   *
-  * @brief: 获取ADC数据缓存使能状态。
+  * @brief: Get the ADC data buffer enable status.
   *
   * 
-  * @retVal: 获取到的状态，SET- ADC数据缓存使能；RESET - ADC数据缓存未使能。
+  * @retVal: Status; SET - ADC data buffer enabled; RESET - ADC data buffer disabled.
   */
 FlagStatus ADC_DataBufEnable_Get(void)
 {
@@ -210,10 +210,10 @@ FlagStatus ADC_DataBufEnable_Get(void)
 
 /**
   *
-  * @brief: 读取ADC采样数据(单次采样或非缓冲连续模式时)。
+  * @brief: Read ADC sample data (single conversion or non-buffered continuous mode).
   *
   * 
-  * @retVal: 读取到的ADC采样数据。
+  * @retVal: ADC sample data read.
   */
 uint16_t ADC_GetValueFromDR(void)
 {	
@@ -236,9 +236,9 @@ uint16_t ADC_GetValueFromDR(void)
 
 /**
   *
-  * @brief: 读取ADC采样数据(数据缓冲模式或扫描模式时)。
+  * @brief: Read ADC sample data (data buffer mode or scan mode).
   *
-  * @param: ADC_buf,存储ADC采样数据的缓存，长度至少要4。
+  * @param: ADC_buf, buffer for storing ADC sample data; length must be at least 4.
   * 
   * @retVal: void
   */

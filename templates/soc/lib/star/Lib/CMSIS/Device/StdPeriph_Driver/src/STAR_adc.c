@@ -5,9 +5,9 @@
 
 /**
   *
-  * @brief: 将ADC寄存器初始化为默认配置。
+  * @brief: Initialize the ADC registers to their default configuration.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   * 
   * @retVal: void
   */
@@ -30,11 +30,11 @@ void ADC_DeInit(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: ADC初始化设置。
+  * @brief: Configure the ADC initialization settings.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
-  * @param: ADC_InitStruct,ADC设置参数结构体变量，该结构体变量包括时钟分频系数、转换模式（连续或单次）、
-  *							上电、数据缓冲、溢出标志、外部触发、触发类型、数据对齐方式、扫描模式。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
+  * @param: ADC_InitStruct, ADC configuration structure; it contains the clock prescaler, conversion mode (continuous or single),
+  *							power-up, data buffer, overflow flag, external trigger, trigger type, data alignment, and scan mode.
   * 
   * @retVal: void
   */
@@ -81,10 +81,10 @@ void ADC_Init(ADC_TypeDef* ADCx, ADC_InitTypeDef* ADC_InitStruct)
 
 /**
   *
-  * @brief: 设置ADC使能。
+  * @brief: Enable or disable the ADC.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
-  * @param: NewState,是否使能ADC，使能后开始进行AD转换；ENABLE - 使能； DISABLE - 不使能。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
+  * @param: NewState, whether to enable the ADC; A/D conversion starts once enabled; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -103,10 +103,10 @@ void ADC_Cmd(ADC_TypeDef* ADCx, FunctionalState NewState)
 
 /**
   *
-  * @brief: ADC转换通道选择。
+  * @brief: Select the ADC conversion channel.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
-  * @param: Channel,选择的转换通道；可设置的值ADC_Channel_0~ADC_Channel_7。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
+  * @param: Channel, conversion channel to select; valid values are ADC_Channel_0 to ADC_Channel_7.
   * 
   * @retVal: void
   */
@@ -126,10 +126,10 @@ void ADC_Cmd(ADC_TypeDef* ADCx, FunctionalState NewState)
 
 /**
   *
-  * @brief: ADC转换结束中断配置。
+  * @brief: Configure the ADC end-of-conversion interrupt.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
-  * @param: NewState,是否使能中断，ENABLE - 使能中断；DISABLE - 不使能中断。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
+  * @param: NewState, whether to enable the interrupt; ENABLE - enable interrupt; DISABLE - disable interrupt.
   * 
   * @retVal: void
   */
@@ -150,9 +150,9 @@ void ADC_EOCInterrupt_Config(ADC_TypeDef* ADCx,FunctionalState NewState)
 
 /**
   *
-  * @brief: 清除ADC转换结束中断标志。
+  * @brief: Clear the ADC end-of-conversion interrupt flag.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   * 
   * @retVal: void
   */
@@ -166,11 +166,11 @@ void ADC_EOCFlag_Clear(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: 获取ADC转换结束状态。
+  * @brief: Get the ADC end-of-conversion status.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   * 
-  * @retVal: 获取到的状态，SET - ADC转换结束 ；RESET - ADC转换未结束。
+  * @retVal: Status; SET - ADC conversion complete; RESET - ADC conversion not complete.
   */
 FlagStatus ADC_EOCFlag_Get(ADC_TypeDef* ADCx)
 {
@@ -187,11 +187,11 @@ FlagStatus ADC_EOCFlag_Get(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: 获取ADC转换数据缓存寄存器溢出状态(data buffer overrun)。
+  * @brief: Get the ADC data buffer overrun status (data buffer overrun).
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   *
-  * @retVal: 获取到的状态，SET- ADC转换数据缓存寄存器溢出；RESET - ADC转换数据缓存寄存器未溢出。
+  * @retVal: Status; SET - ADC data buffer register overflow; RESET - ADC data buffer register not overflowed.
   */
 FlagStatus ADC_DataBufOVRFlag_Get(ADC_TypeDef* ADCx)
 {
@@ -207,9 +207,9 @@ FlagStatus ADC_DataBufOVRFlag_Get(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: 清除ADC转换数据缓存寄存器溢出状态。
+  * @brief: Clear the ADC data buffer register overflow status.
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   *
   * @retVal: void
   */
@@ -220,11 +220,11 @@ void ADC_DataBufOVRFlag_Clear(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: 获取ADC数据缓存使能状态
+  * @brief: Get the ADC data buffer enable status
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   * 
-  * @retVal: 获取到的状态，SET- ADC数据缓存使能；RESET - ADC数据缓存未使能。
+  * @retVal: Status; SET - ADC data buffer enabled; RESET - ADC data buffer disabled.
   */
 FlagStatus ADC_DataBufEnable_Get(ADC_TypeDef* ADCx)
 {
@@ -242,11 +242,11 @@ FlagStatus ADC_DataBufEnable_Get(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: 读取ADC采样数据(单次采样或非缓冲连续模式时)。
+  * @brief: Read ADC sample data (single conversion or non-buffered continuous mode).
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   * 
-  * @retVal: 读取到的ADC采样数据。
+  * @retVal: ADC sample data read.
   */
 uint16_t ADC_GetValueFromDR(ADC_TypeDef* ADCx)
 {	
@@ -268,10 +268,10 @@ uint16_t ADC_GetValueFromDR(ADC_TypeDef* ADCx)
 }
 
 /**
-  * @brief:读取ADC采样数据(数据缓冲模式或扫描模式时)。
+  * @brief: Read ADC sample data (data buffer mode or scan mode).
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
-  * @param: ADC_buf,存储ADC采样数据的缓存，长度至少要8。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
+  * @param: ADC_buf, buffer for storing ADC sample data; length must be at least 8.
   * 
   * @retVal: void
   */
@@ -311,11 +311,11 @@ void ADC_GetValueFromDBR(ADC_TypeDef* ADCx, uint32_t* ADC_buf)
 
 /**
   *
-  * @brief: 获取ADC busy状态
+  * @brief: Get the ADC busy status
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
   * 
-  * @retVal: 获取到的ADC busy状态，SET-ADC busy状态；RESET- ADC非busy状态。
+  * @retVal: ADC busy status; SET - ADC is busy; RESET - ADC is not busy.
   */
 FlagStatus ADC_Get_BusyState(ADC_TypeDef* ADCx)
 {
@@ -332,10 +332,10 @@ FlagStatus ADC_Get_BusyState(ADC_TypeDef* ADCx)
 
 /**
   *
-  * @brief: 设置ADC的激活或PowerDown状态
+  * @brief: Set the ADC active or power-down state
   *
-  * @param: ADCx,使用哪组ADC,STAR有两组ADC,可设置为STAR_ADC0或STAR_ADC1。
-  *			ADC_ActiveState,ADC的激活或PowerDown状态，可设置为激活(ADC_ACTIVE)或PowerDown(ADC_INACTIVE_POWER_DOWN)。
+  * @param: ADCx, ADC instance to use; STAR has two ADCs, set to STAR_ADC0 or STAR_ADC1.
+  *			ADC_ActiveState, ADC active or power-down state; set to active (ADC_ACTIVE) or power-down (ADC_INACTIVE_POWER_DOWN).
   * 
   * @retVal: void
   */

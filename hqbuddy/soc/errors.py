@@ -13,9 +13,9 @@ Exit code contract (design R04):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import json
 import sys
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 OK = 0
@@ -78,17 +78,22 @@ CODE_EXIT = {
 class SocError(Exception):
     """Structured error carrying the CLI result contract fields."""
 
-    def __init__(self, code: str, message: str, *,
-                 exit_code: Optional[int] = None,
-                 stage: Optional[str] = None,
-                 next: Optional[str] = None,
-                 target: Optional[str] = None,
-                 mode: Optional[str] = None,
-                 details: Optional[dict] = None,
-                 tools: Optional[list] = None,
-                 artifacts: Optional[list] = None,
-                 warnings: Optional[list] = None,
-                 log: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        exit_code: Optional[int] = None,
+        stage: Optional[str] = None,
+        next: Optional[str] = None,
+        target: Optional[str] = None,
+        mode: Optional[str] = None,
+        details: Optional[dict] = None,
+        tools: Optional[list] = None,
+        artifacts: Optional[list] = None,
+        warnings: Optional[list] = None,
+        log: Optional[str] = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message

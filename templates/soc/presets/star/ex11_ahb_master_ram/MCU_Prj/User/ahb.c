@@ -3,13 +3,13 @@
 #include <string.h>
 
 
-#define WR_ADDR_OFFSET 	0x04 			//写操作地址寄存器偏移
-#define WR_DATA_OFFSET 	0x08		 	//写操作数据寄存器偏移
-#define RD_ADDR_OFFSET	0x0C			//读操作地址寄存器偏移
-#define RD_DATA_OFFSET	0x10 			//读操作数据寄存器偏移
-#define FPGA_AHB_SLAVE_ID_OFFSET 0xFFC //FPGA AHB SLAVE ID 偏移
+#define WR_ADDR_OFFSET 	0x04 			//Write address register offset
+#define WR_DATA_OFFSET 	0x08		 	//Write data register offset
+#define RD_ADDR_OFFSET	0x0C			//Read address register offset
+#define RD_DATA_OFFSET	0x10 			//Read data register offset
+#define FPGA_AHB_SLAVE_ID_OFFSET 0xFFC //FPGA AHB SLAVE ID offset
 
-//软件延时
+//Software delay
 int delay_ms_soft(int ms)
 {
 	int i,j;
@@ -21,7 +21,7 @@ int delay_ms_soft(int ms)
 	return 0;
 }
 
-//读取FPGA侧AHB Slave ID
+//Read the AHB Slave ID on the FPGA side
 static int ahbslave_id_check(void)
 {
 	unsigned int *data;
@@ -38,7 +38,7 @@ static int ahbslave_id_check(void)
 	}
 }
 
-//通过AHB读操作函数
+//Read operation via AHB
 uint32_t ahbslave_read(uint32_t address)
 {
 	uint32_t *data;
@@ -46,7 +46,7 @@ uint32_t ahbslave_read(uint32_t address)
 	return *data;
 }
 
-//通过AHB写操作函数
+//Write operation via AHB
 void ahbslave_write(uint32_t *address, uint32_t data)
 {
 	*address = data; 
@@ -59,7 +59,7 @@ void AHB_readWrite_test(void)
 	uint32_t rData = 0;
 	uint32_t rwNum= 512;
 	
-	//读取AHB Slave ID
+	//Read AHB Slave ID
 	printf("read ahb slave0...\r\n");
 	id_ok = ahbslave_id_check();
 	if (id_ok == 0)
@@ -71,7 +71,7 @@ void AHB_readWrite_test(void)
 		printf("ahb slave ID error.\r\n");		
 	}
 	
-	//往FPGA RAM写入数据
+	//Write data to FPGA RAM
 	for (i = 0; i < rwNum; i++)
 	{
 		ahbslave_write((uint32_t *)(STAR_TARGEXP0_BASE + WR_ADDR_OFFSET), i);
@@ -79,7 +79,7 @@ void AHB_readWrite_test(void)
 		printf("Write:wAddress:%d, wData: %d\r\n", i, i);
 	}
 	delay_ms_soft(10);
-	//将写入的数据从FPGA RAM回读
+	//Read back the written data from FPGA RAM
 	for (i = 0; i < rwNum; i++)
 	{
 		ahbslave_write((uint32_t *)(STAR_TARGEXP0_BASE + RD_ADDR_OFFSET), i);

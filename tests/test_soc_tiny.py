@@ -1,10 +1,9 @@
-import os
 import tempfile
 
 import pytest
 
-from hqbuddy.soc.errors import SocError
 from hqbuddy.soc import tiny
+from hqbuddy.soc.errors import SocError
 
 
 def test_split_and_reassemble_lanes():

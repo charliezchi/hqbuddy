@@ -7,10 +7,10 @@ set HqDnLoadDir= D:\softInstall\HqFPGA\hq_xist_2.14.1_021923_win64\build\hqdnloa
 ::cd D:\softInstall\HqFPGA\hq_xist_2.14.1_021923_win64\build\hqdnload
 cd %HqDnLoadDir%
 
-::合并fpga和CM33的Bin文件
+::Merge the FPGA and CM33 Bin files
 cable.exe --merge %fpgaBinFileDir% --cm3file %cm3BinFileDir%
 
-::下载合并后的文件
+::Download the merged file
 cable.exe --sealion  %fpgaAndCm3BinFileDir% --model SA50K --Burst
 
 ::pause

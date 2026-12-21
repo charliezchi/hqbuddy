@@ -42,9 +42,11 @@ def _sha256(path: str) -> str | None:
 
 
 def _fentry(path: str) -> dict:
-    return {"path": path.replace(os.sep, "/"),
-            "size": os.path.getsize(path),
-            "sha256": _sha256(path)}
+    return {
+        "path": path.replace(os.sep, "/"),
+        "size": os.path.getsize(path),
+        "sha256": _sha256(path),
+    }
 
 
 def _hqprj_fingerprint(hqprj: str) -> str:
@@ -94,16 +96,17 @@ def compute_inputs(proj: dict, version: dict, probes: list, storage: dict) -> di
     ip_deps.sort(key=lambda e: e["path"])
 
     hqfpga_exe = version.get("hqfpga_path", "")
-    tool = {"name": version.get("name"),
-            "semver": version.get("semver"),
-            "build": version.get("build"),
-            "exe_mtime": os.path.getmtime(hqfpga_exe) if os.path.isfile(hqfpga_exe) else None}
+    tool = {
+        "name": version.get("name"),
+        "semver": version.get("semver"),
+        "build": version.get("build"),
+        "exe_mtime": os.path.getmtime(hqfpga_exe) if os.path.isfile(hqfpga_exe) else None,
+    }
 
     # constraints fingerprint (main-mode VLA builds carry no insight ddf)
     constraints = [_fentry(f) for f in (prj["tc"] + prj["pc"]) if os.path.isfile(f)]
 
-    ddf_sha = _sha256(proj["ddf"]) if proj.get("ddf") \
-        and os.path.isfile(proj["ddf"]) else None
+    ddf_sha = _sha256(proj["ddf"]) if proj.get("ddf") and os.path.isfile(proj["ddf"]) else None
 
     return {
         "project": _hqprj_fingerprint(proj["hqprj"]),
@@ -112,10 +115,13 @@ def compute_inputs(proj: dict, version: dict, probes: list, storage: dict) -> di
         "includes": includes,
         "ip_deps": ip_deps,
         "constraints": constraints,
-        "device": {"family": prj["family"], "die": prj["die"],
-                   "package": prj["fields"].get("PACKAGES", ""),
-                   "speed": prj["fields"].get("SPEEDS", ""),
-                   "condition": prj["fields"].get("CONDITION", "")},
+        "device": {
+            "family": prj["family"],
+            "die": prj["die"],
+            "package": prj["fields"].get("PACKAGES", ""),
+            "speed": prj["fields"].get("SPEEDS", ""),
+            "condition": prj["fields"].get("CONDITION", ""),
+        },
         "tool": tool,
         "probes": probes,
         "storage": storage,
@@ -147,6 +153,7 @@ def save(proj: dict, manifest: dict) -> str:
 
 def new_build_id() -> str:
     import time
+
     return time.strftime("%Y%m%d_%H%M%S")
 
 
@@ -154,7 +161,7 @@ def inputs_match(old: dict | None, new: dict) -> tuple:
     """Compare current inputs against a manifest.  Returns (fresh, diffs)
     where diffs is a list of human-readable change descriptions."""
     if old is None or "inputs" not in old:
-        return False, ["无历史构建清单"]
+        return False, ["No previous build manifest"]
     old = old["inputs"]
 
     diffs: list = []
@@ -163,69 +170,75 @@ def inputs_match(old: dict | None, new: dict) -> tuple:
         # older manifests recorded double-slash $WORK_DIR expansions —
         # normalize keys or a copied project shows up as a remove+add pair
         # of the same file (R7-D3)
-        return {os.path.normpath(e["path"]).replace(os.sep, "/"): e
-                for e in entries}
+        return {os.path.normpath(e["path"]).replace(os.sep, "/"): e for e in entries}
 
     # sources: order matters (file list order affects elaboration)
     if old.get("project") != new["project"]:
-        diffs.append("工程配置 (.hqprj 字段)")
+        diffs.append("Project configuration (.hqprj fields)")
 
     # path keys normalized: older manifests recorded double-slash $WORK_DIR
     # expansions which would read as remove+add of the same file (R7-D3)
-    os_ = [{**e, "path": os.path.normpath(e["path"]).replace(os.sep, "/")}
-           for e in old.get("sources", [])]
-    ns_ = [{**e, "path": os.path.normpath(e["path"]).replace(os.sep, "/")}
-           for e in new["sources"]]
+    os_ = [
+        {**e, "path": os.path.normpath(e["path"]).replace(os.sep, "/")}
+        for e in old.get("sources", [])
+    ]
+    ns_ = [{**e, "path": os.path.normpath(e["path"]).replace(os.sep, "/")} for e in new["sources"]]
     if [e["path"] for e in os_] != [e["path"] for e in ns_]:
         oldp, newp = {e["path"] for e in os_}, {e["path"] for e in ns_}
         removed, added = sorted(oldp - newp), sorted(newp - oldp)
         if removed:
-            diffs.append("移除源文件: " + ", ".join(os.path.basename(p) for p in removed))
+            diffs.append("Removed source files: " + ", ".join(os.path.basename(p) for p in removed))
         if added:
-            diffs.append("新增源文件: " + ", ".join(os.path.basename(p) for p in added))
+            diffs.append("Added source files: " + ", ".join(os.path.basename(p) for p in added))
     else:
         changed = [b["path"] for a, b in zip(os_, ns_) if a["sha256"] != b["sha256"]]
         if changed:
-            diffs.append("修改源文件: " + ", ".join(os.path.basename(p) for p in changed))
+            diffs.append(
+                "Modified source files: " + ", ".join(os.path.basename(p) for p in changed)
+            )
 
     if sorted(old.get("missing_sources", [])) != sorted(new["missing_sources"]):
-        diffs.append("缺失源文件集合变化")
+        diffs.append("Missing source file set changed")
 
     a, b = entry_map(old.get("includes", [])), entry_map(new["includes"])
     paths_a, paths_b = set(a), set(b)
     if paths_a != paths_b:
-        diffs.append("include 目录集合变化: "
-                     f"+{sorted(paths_b - paths_a) or '-'} / -{sorted(paths_a - paths_b) or '-'}")
+        diffs.append(
+            "Include directory set changed: "
+            f"+{sorted(paths_b - paths_a) or '-'} / -{sorted(paths_a - paths_b) or '-'}"
+        )
     else:
         chg = [p for p in paths_a if a[p]["sha256"] != b[p]["sha256"]]
         if chg:
-            diffs.append("include 内容变化: " + ", ".join(os.path.basename(p) for p in chg))
+            diffs.append("Include content changed: " + ", ".join(os.path.basename(p) for p in chg))
 
     a, b = entry_map(old.get("ip_deps", [])), entry_map(new["ip_deps"])
     if set(a) != set(b):
-        diffs.append("IP 依赖变化 (.hqip)")
+        diffs.append("IP dependencies changed (.hqip)")
     else:
         chg = [p for p in a if a[p]["sha256"] != b[p]["sha256"]]
         if chg:
-            diffs.append("IP 内容变化: " + ", ".join(os.path.basename(p) for p in chg))
+            diffs.append("IP content changed: " + ", ".join(os.path.basename(p) for p in chg))
 
     a, b = entry_map(old.get("constraints", [])), entry_map(new["constraints"])
     if set(a) != set(b):
-        diffs.append("约束文件集合变化 (SDC/UPC)")
+        diffs.append("Constraint file set changed (SDC/UPC)")
     else:
         chg = [p for p in a if a[p]["sha256"] != b[p]["sha256"]]
         if chg:
-            diffs.append("约束文件内容变化: " + ", ".join(os.path.basename(p) for p in chg))
+            diffs.append(
+                "Constraint file content changed: " + ", ".join(os.path.basename(p) for p in chg)
+            )
 
     if old.get("device") != new["device"]:
-        diffs.append("器件 (family/die/package/speed)")
+        diffs.append("Device (family/die/package/speed)")
     if old.get("tool") != new["tool"]:
-        diffs.append("工具版本")
+        diffs.append("Tool version")
     if old.get("probes") != new["probes"]:
-        diffs.append("探针选择")
+        diffs.append("Probe selection")
     if old.get("storage") != new["storage"]:
-        diffs.append("采样参数 (depth/windows/offset/level)")
+        diffs.append("Sampling parameters (depth/windows/offset/level)")
     if old.get("ddf") != new["ddf"]:
-        diffs.append(".ddf 内容")
+        diffs.append(".ddf content")
 
     return (not diffs), diffs

@@ -2,11 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#define APB_NO		0										//当前APB通道序号
-#define BASE_ADDR	STAR_TARGEXP0_BASE + APB_NO*0x04000000		//基地址，由通道基地址+接口序号对应的增量地址（64MB）
+#define APB_NO		0										//Current APB channel index
+#define BASE_ADDR	STAR_TARGEXP0_BASE + APB_NO*0x04000000		//Base address: channel base address + per-interface offset (64MB)
 
 
-//软件延时
+//Software delay
 int delay_ms_soft(int ms)
 {
 	int i,j;
@@ -18,7 +18,7 @@ int delay_ms_soft(int ms)
 	return 0;
 }
 
-//读取FPGA侧APB Slave reg
+//Read the APB Slave reg on the FPGA side
 uint32_t read_apb_reg(uint32_t addr)
 {
 	unsigned int *data;
@@ -26,14 +26,14 @@ uint32_t read_apb_reg(uint32_t addr)
 	return *data;
 }
 
-//写FPGA侧APB Slave reg
+//Write the APB Slave reg on the FPGA side
 void write_apb_reg(uint32_t addr, uint32_t data)
 {
 	*(uint32_t *)addr = data;
 }
 
 
-//APB 读写测试
+//APB read/write test
 void APB_readWrite_test()
 {
 	uint32_t data;

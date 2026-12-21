@@ -7,7 +7,7 @@ An all-in-one command-line toolkit for XiST HqFpga, covering the entire FPGA dev
 <!-- hqbuddy-version -->
 ## 当前版本
 
-3.75.0
+3.76.0
 
 ## 功能特点
 

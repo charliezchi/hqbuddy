@@ -1,4 +1,5 @@
 """Resolve one report directory and describe evidence of stale inputs."""
+
 from pathlib import Path
 
 from .hqprj_parser import _resolve, parse_hqprj
@@ -9,19 +10,22 @@ def project_context(target):
     if path.is_dir():
         projects = sorted(path.glob("*.hqprj"))
         if len(projects) > 1:
-            raise ValueError("目录包含多个工程，请明确指定 .hqprj")
+            raise ValueError("Directory contains multiple projects; specify a .hqprj explicitly")
         project = projects[0] if projects else None
     elif path.is_file() and path.suffix.lower() == ".hqprj":
         project, path = path, path.parent
     else:
-        raise ValueError(f"找不到工程或目录：{target}")
+        raise ValueError(f"Project or directory not found: {target}")
     return path, parse_hqprj(str(project)) if project else None
 
 
 def locations(root, project):
     run = Path(project["out_dir_abs"]) if project else root / "hq_run"
-    return list(dict.fromkeys([root / "hq_tcl", run, root / "hq_run", root,
-                               root / "hqins_run/hq_import/hqins_impl"]))
+    return list(
+        dict.fromkeys(
+            [root / "hq_tcl", run, root / "hq_run", root, root / "hqins_run/hq_import/hqins_impl"]
+        )
+    )
 
 
 def dependency_paths(listing, work_dir):
@@ -58,9 +62,19 @@ def provenance(root, project, paths):
         newer = sorted(p for p, t in stamps.items() if t > stamp)
         changed.update(newer)
         reports[key] = dict(mtime_ns=stamp, changed_files=newer)
-    status = ("stale" if changed else "unknown" if missing or not stamps or not reports
-              else "no_newer_inputs")
+    status = (
+        "stale"
+        if changed
+        else "unknown"
+        if missing or not stamps or not reports
+        else "no_newer_inputs"
+    )
     # Timestamps alone cannot prove that all artifacts share a build.
-    return dict(source=str(root), freshness=status,
-                valid_for_current_design=False if changed else None, changed_files=sorted(changed),
-                missing_inputs=missing, artifacts=reports)
+    return dict(
+        source=str(root),
+        freshness=status,
+        valid_for_current_design=False if changed else None,
+        changed_files=sorted(changed),
+        missing_inputs=missing,
+        artifacts=reports,
+    )

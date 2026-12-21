@@ -7,9 +7,9 @@
 
 /**
   *
-  * @brief: 将SPI初始化为默认配置。
+  * @brief: Initialize the SPI to its default configuration.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
   * 
   * @retVal: void
   */
@@ -30,11 +30,11 @@ void SPI_DeInit(SPI_TypeDef* SPIx)
 
 /**
   *
-  * @brief: SPI初始化配置。
+  * @brief: Configure the SPI initialization settings.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: SPI_InitStruct,SPI设置参数结构体变量，该结构体的成员变量包括传输数据的大小、SPI 工作模式、
-  *								时钟分频系数、传输方式（分时或同时）、数据宽度、为回环模式或正常传输。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: SPI_InitStruct, SPI configuration structure; its members include transfer data size, SPI operating mode,
+  *								clock prescaler, transfer mode (time-shared or simultaneous), data width, and loopback or normal transfer.
   * 
   * @retVal: void
   */
@@ -72,10 +72,10 @@ void SPI_Init(SPI_TypeDef* SPIx, SPI_InitTypeDef *SPI_InitStruct)
 
 /**
   *
-  * @brief: 设置SPI是否使能。
+  * @brief: Enable or disable the SPI.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: NewState,是否使能SPI，ENABLE - 使能； DISABLE - 不使能。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: NewState, whether to enable the SPI; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -96,10 +96,10 @@ void SPI_Cmd(SPI_TypeDef* SPIx, FunctionalState NewState)
 
 /**
   *
-  * @brief: 使用SPI发送数据。
+  * @brief: Transmit data over SPI.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: Data,需要发送的数据。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: Data, data to transmit.
   * 
   * @retVal: void
   */
@@ -112,11 +112,11 @@ void SPI_SendData(SPI_TypeDef* SPIx, uint16_t Data)
 
 /**
   *
-  * @brief: SPI接收数据。
+  * @brief: Receive data over SPI.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
   * 
-  * @retVal: 接收到的数据。
+  * @retVal: Data received.
   */
 uint16_t SPI_ReceiveData(SPI_TypeDef* SPIx)
 {
@@ -128,16 +128,16 @@ uint16_t SPI_ReceiveData(SPI_TypeDef* SPIx)
 
 /**
   *
-  * @brief: 确认SPI指定状态是否发生。
+  * @brief: Check whether the specified SPI status occurred.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: flag, 要获取的状态类型，可设置的值包括:
-  *						SPI_STATUS_TX_BSY - SPI 发送忙; 
-  *						SPI_STATUS_SPI_BSY - SPI忙;	
-  *						SPI_STATUS_RXFIFO_FULL - SPI接收FIFO满;	SPI_STATUS_RXFIFO_NOT_EMPTY - SPI 接收FIFO非空；
-  *						SPI_STATUS_TXFIFO_NOT_FULL - SPI发送FIFO非满;	SPI_STATUS_TXFIFO_EMPTY - SPI发送FIFO空；
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: flag, status type to check; valid values:
+  *						SPI_STATUS_TX_BSY - SPI transmit busy; 
+  *						SPI_STATUS_SPI_BSY - SPI busy;	
+  *						SPI_STATUS_RXFIFO_FULL - SPI receive FIFO full;	SPI_STATUS_RXFIFO_NOT_EMPTY - SPI receive FIFO not empty;
+  *						SPI_STATUS_TXFIFO_NOT_FULL - SPI transmit FIFO not full;	SPI_STATUS_TXFIFO_EMPTY - SPI transmit FIFO empty;
   * 
-  * @retVal: 获取到的状态，SET - 指定状态已发生；RESET - 指定状态未发生。
+  * @retVal: Status; SET - the specified status occurred; RESET - the specified status did not occur.
   */
 FlagStatus SPI_StatusFlag_Get(SPI_TypeDef* SPIx,uint8_t flag)
 {
@@ -155,10 +155,10 @@ FlagStatus SPI_StatusFlag_Get(SPI_TypeDef* SPIx,uint8_t flag)
 
 /**
   *
-  * @brief: 设置SPI接收数据个数。
+  * @brief: Set the number of data items to receive over SPI.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: RxNum,需要接收数据的个数。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: RxNum, number of data items to receive.
   * 
   * @retVal: void
   */
@@ -172,14 +172,14 @@ void SPI_ReceiveDataNum_Config(SPI_TypeDef* SPIx, uint32_t RxNum)
 
 /**
   *
-  * @brief: SPI中断设置。
+  * @brief: Configure SPI interrupts.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: SPI_INT,SPI中断类型，可设置的值包括：
-  *					SPI_INT_RX_OVR - 接收溢出中断； SPI_INT_RX_TIMEOUT - 接收超时中断；
-  *					SPI_INT_RX - 接收FIFO中断(接收FIFO半满或更少条件中断)；	SPI_INT_TX - 发送FIFO中断(发送FIFO半空或更少条件中断)；
-  *					SPI_INT_RX_AMFULL - 接收FIFO几乎满条件中断。
-  * @param: NewState,是否使能中断；ENABLE - 使能中断；DISABLE - 不使能中断。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: SPI_INT, SPI interrupt type; valid values:
+  *					SPI_INT_RX_OVR - receive overflow interrupt; SPI_INT_RX_TIMEOUT - receive timeout interrupt;
+  *					SPI_INT_RX - receive FIFO interrupt (triggered when receive FIFO is half full or less);	SPI_INT_TX - transmit FIFO interrupt (triggered when transmit FIFO is half empty or less);
+  *					SPI_INT_RX_AMFULL - receive FIFO almost full interrupt.
+  * @param: NewState, whether to enable the interrupt; ENABLE - enable interrupt; DISABLE - disable interrupt.
   * 
   * @retVal: void
   */
@@ -200,15 +200,15 @@ void SPI_Interrupt_Config(SPI_TypeDef* SPIx, uint16_t SPI_INT, FunctionalState N
 
 /**
   *
-  * @brief: 获取SPI指定的中断状态。
+  * @brief: Get the specified SPI interrupt status.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: SPI_INT,SPI中断类型，可设置的值包括：
-  *					SPI_INT_RX_OVR - 接收溢出中断； SPI_INT_RX_TIMEOUT - 接收超时中断；
-  *					SPI_INT_RX - 接收FIFO中断(接收FIFO半满或更少条件中断)；	SPI_INT_TX - 发送FIFO中断(发送FIFO半空或更少条件中断)；
-  *					SPI_INT_RX_AMFULL - 接收FIFO几乎满条件中断。。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: SPI_INT, SPI interrupt type; valid values:
+  *					SPI_INT_RX_OVR - receive overflow interrupt; SPI_INT_RX_TIMEOUT - receive timeout interrupt;
+  *					SPI_INT_RX - receive FIFO interrupt (triggered when receive FIFO is half full or less);	SPI_INT_TX - transmit FIFO interrupt (triggered when transmit FIFO is half empty or less);
+  *					SPI_INT_RX_AMFULL - receive FIFO almost full interrupt.
   * 
-  * @retVal: 获取到的状态，SET - 发生了指定的中断；RESET - 未发生指定的中断。
+  * @retVal: Status; SET - the specified interrupt occurred; RESET - the specified interrupt did not occur.
   */
 ITStatus SPI_Interrupt_StatusFlag_Get(SPI_TypeDef* SPIx,uint16_t SPI_INT)
 {
@@ -227,11 +227,11 @@ ITStatus SPI_Interrupt_StatusFlag_Get(SPI_TypeDef* SPIx,uint16_t SPI_INT)
 
 /**
   *
-  * @brief: 清除SPI中断。
+  * @brief: Clear the SPI interrupt.
   *
-  * @param: SPIx,使用哪组SPI；CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: SPI_INT,中断类型，可设置的值包括：
-  *						SPI_INT_RX_OVR - 接收溢出中断； SPI_INT_RX_TIMEOUT - 接收超时中断。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: SPI_INT, interrupt type; valid values:
+  *						SPI_INT_RX_OVR - receive overflow interrupt; SPI_INT_RX_TIMEOUT - receive timeout interrupt.
   * 
   * @retVal: void
   */
@@ -246,12 +246,12 @@ void SPI_Interrupt_Clear(SPI_TypeDef* SPIx, uint16_t SPI_INT)
 
 /**
   *
-  * @brief: SPI DMA使能设置。
+  * @brief: Configure SPI DMA enable.
   *
-  * @param: SPIx,使用哪组SPI;CM3有2组SPI:CM3DS_MPS2_SPI0和CM3DS_MPS2_SPI1。
-  * @param: SPI_DMA_TxRx,需要使能DMA的是SPI发送还是SPI接收，可设置的值包括： 
-  *						SPI_DMA_TX_ENABLE - SPI发送DMA使能；SPI_DMA_RX_ENABLE - SPI接收DMA使能。
-  * @param: NewState,是否使能DMA；可设置的值包括：ENABLE- 使能；DISABLE- 不使能。
+  * @param: SPIx, SPI instance to use; CM3 has two SPI instances: CM3DS_MPS2_SPI0 and CM3DS_MPS2_SPI1.
+  * @param: SPI_DMA_TxRx, whether to enable DMA for SPI transmit or receive; valid values: 
+  *						SPI_DMA_TX_ENABLE - enable SPI transmit DMA; SPI_DMA_RX_ENABLE - enable SPI receive DMA.
+  * @param: NewState, whether to enable DMA; valid values: ENABLE - enable; DISABLE - disable.
   *	
   * @retVal: void
   */

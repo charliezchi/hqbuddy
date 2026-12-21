@@ -10,9 +10,9 @@ TCL actually expresses are rewritten; every other .hqprj key is preserved
 import os
 import re
 import sys
+from pathlib import Path
 
 from . import projectedit, projectfile
-from pathlib import Path
 from .device import _DEVICE_PART_RE
 
 
@@ -31,12 +31,12 @@ def _tcl_words(s: str) -> list:
                 elif s[j] == "}":
                     depth -= 1
                 j += 1
-            words.append(s[i + 1:j - 1])
+            words.append(s[i + 1 : j - 1])
             i = j
         elif c == '"':
             j = s.find('"', i + 1)
             j = n if j < 0 else j
-            words.append(s[i + 1:j])
+            words.append(s[i + 1 : j])
             i = j + 1
         else:
             j = i
@@ -54,18 +54,28 @@ def _conv_bool(v: str) -> str:
 # tcl flag -> .hqprj key (hqprj2tcl writes on/off for all of these)
 _FLAG_MAP = {
     "ta.set": {
-        "-ira": "GLOBAL_1", "-dlb": "GLOBAL_2", "-cca": "GLOBAL_3",
-        "-analysis_type": "GLOBAL_4", "-actrl2q": "GLOBAL_6",
+        "-ira": "GLOBAL_1",
+        "-dlb": "GLOBAL_2",
+        "-cca": "GLOBAL_3",
+        "-analysis_type": "GLOBAL_4",
+        "-actrl2q": "GLOBAL_6",
         "-clock_name_style": "GLOBAL_8",
     },
     "rtl.set": {
-        "-infer_ram": "RTL_1", "-infer_rom": "RTL_2", "-fsm_opt": "RTL_3",
-        "-expr_opt": "RTL_4", "-mux_opt": "RTL_5", "-dsp_map": "RTL_6",
-        "-share_opt": "RTL_7", "-infer_srl": "RTL_10",
+        "-infer_ram": "RTL_1",
+        "-infer_rom": "RTL_2",
+        "-fsm_opt": "RTL_3",
+        "-expr_opt": "RTL_4",
+        "-mux_opt": "RTL_5",
+        "-dsp_map": "RTL_6",
+        "-share_opt": "RTL_7",
+        "-infer_srl": "RTL_10",
         "-macro_rebuild": "RTL_14",
     },
     "lo.slo.set": {
-        "-sweep": "RTL_8", "-clk_conv": "RTL_12", "-data_opt": "RTL_16",
+        "-sweep": "RTL_8",
+        "-clk_conv": "RTL_12",
+        "-data_opt": "RTL_16",
         "-merge": "RTL_17",
     },
     "lo.set": {"-cut_merge": "RTL_15"},
@@ -94,11 +104,20 @@ def parse_tcl(tcl_path: str) -> dict:
     file_lists: dict = {}
     warnings: list = []
     seen = {  # command-family presence gates (section absent -> keys untouched)
-        "ta.set": False, "rtl.set": False, "lo.slo.set": False,
-        "lo.set": False, "rtl.incpath.add": False, "design.rtlsyn": False,
-        "design.tdomap": False, "ioh": False, "design.pack": False,
-        "design.place": False, "design.route": False, "design.bitgen": False,
-        "incpath_comment": False, "ff_init": False,
+        "ta.set": False,
+        "rtl.set": False,
+        "lo.slo.set": False,
+        "lo.set": False,
+        "rtl.incpath.add": False,
+        "design.rtlsyn": False,
+        "design.tdomap": False,
+        "ioh": False,
+        "design.pack": False,
+        "design.place": False,
+        "design.route": False,
+        "design.bitgen": False,
+        "incpath_comment": False,
+        "ff_init": False,
     }
 
     def set_flag(cmd: str, args: list, table: dict) -> None:
@@ -200,15 +219,17 @@ def parse_tcl(tcl_path: str) -> dict:
                 seen["design.pack"] = True
                 for i, a in enumerate(args):
                     if a in ("-effort", "-ratio", "-iob_dff") and i + 1 < len(args):
-                        key = {"-effort": "PACK_6", "-ratio": "PACK_1",
-                               "-iob_dff": "PACK_2"}[a]
+                        key = {"-effort": "PACK_6", "-ratio": "PACK_1", "-iob_dff": "PACK_2"}[a]
                         updates[key] = args[i + 1]
                 continue
             if cmd == "design.place":
                 seen["design.place"] = True
                 if "-effort" in args:
-                    vals = [resolve(t) for t in args[args.index("-effort") + 1:]
-                            if not t.startswith("-")]
+                    vals = [
+                        resolve(t)
+                        for t in args[args.index("-effort") + 1 :]
+                        if not t.startswith("-")
+                    ]
                     if vals:
                         updates["PLACE_1"] = vals[0]
                     updates["PLACE_7"] = vals[1] if len(vals) > 1 else "NONE"
@@ -221,8 +242,7 @@ def parse_tcl(tcl_path: str) -> dict:
             if cmd == "design.bitgen" and args:
                 seen["design.bitgen"] = True
                 target = resolve(args[0])
-                updates["PROJ_NAME"] = os.path.splitext(
-                    os.path.basename(target))[0]
+                updates["PROJ_NAME"] = os.path.splitext(os.path.basename(target))[0]
                 flags, value_flags = [], {"-config", "-dclk"}
                 extras = []
                 i = 1
@@ -230,8 +250,7 @@ def parse_tcl(tcl_path: str) -> dict:
                     a = args[i]
                     if a in value_flags and i + 1 < len(args):
                         key = "-config" if a == "-config" else "-dclk"
-                        updates["BGEN_6" if a == "-config" else "BGEN_12"] = \
-                            resolve(args[i + 1])
+                        updates["BGEN_6" if a == "-config" else "BGEN_12"] = resolve(args[i + 1])
                         i += 2
                         continue
                     if a.startswith("-"):
@@ -240,11 +259,16 @@ def parse_tcl(tcl_path: str) -> dict:
                         extras.append(a)
                     i += 1
                 updates["BGEN_1"] = "true" if "-bin" in flags else "false"
-                for flag, key in (("-compress", "BGEN_2"), ("-nocrc", "BGEN_3"),
-                                  ("-rbin", "BGEN_4"), ("-v", "BGEN_5"),
-                                  ("-framecrc", "BGEN_7"),
-                                  ("-trans_mode", "BGEN_9"),
-                                  ("-sspi", "BGEN_10"), ("-i2c", "BGEN_11")):
+                for flag, key in (
+                    ("-compress", "BGEN_2"),
+                    ("-nocrc", "BGEN_3"),
+                    ("-rbin", "BGEN_4"),
+                    ("-v", "BGEN_5"),
+                    ("-framecrc", "BGEN_7"),
+                    ("-trans_mode", "BGEN_9"),
+                    ("-sspi", "BGEN_10"),
+                    ("-i2c", "BGEN_11"),
+                ):
                     updates[key] = "true" if flag in flags else "false"
                 updates["BGEN_6"] = updates.get("BGEN_6", "NONE")
                 updates["BGEN_12"] = updates.get("BGEN_12", "")  # template default
@@ -252,6 +276,7 @@ def parse_tcl(tcl_path: str) -> dict:
                 continue
             # flow-only commands (design.analyze/flatten, tc.clear, foreach,
             # sdc.read, ta.report, ...) carry no project state: ignore
+
     def sv(name: str) -> str:
         v = vars_.get(name)
         return v[0] if v else ""
@@ -282,8 +307,17 @@ def parse_tcl(tcl_path: str) -> dict:
         updates.setdefault("GLOBAL_4", "setup")
         updates.setdefault("GLOBAL_8", "pin")
     if seen["rtl.set"]:
-        for key in ("RTL_1", "RTL_2", "RTL_3", "RTL_4", "RTL_5", "RTL_6",
-                    "RTL_7", "RTL_10", "RTL_14"):
+        for key in (
+            "RTL_1",
+            "RTL_2",
+            "RTL_3",
+            "RTL_4",
+            "RTL_5",
+            "RTL_6",
+            "RTL_7",
+            "RTL_10",
+            "RTL_14",
+        ):
             updates.setdefault(key, "false")
     if seen["lo.slo.set"]:
         for key in ("RTL_8", "RTL_12", "RTL_16", "RTL_17"):
@@ -317,7 +351,7 @@ def _relativize(path: str, work_dir: str) -> str:
 def _first_value(lines: list, key: str) -> str | None:
     for ln in lines:
         if ln.startswith(key + "="):
-            return ln[len(key) + 1:]
+            return ln[len(key) + 1 :]
     return None
 
 
@@ -345,15 +379,14 @@ def sync_prj(tcl_path: str, hqprj_path: str) -> None:
         old = []
         for ln in lines:
             if ln.startswith(kind + "="):
-                old.append(ln[len(kind) + 1:])
+                old.append(ln[len(kind) + 1 :])
         if old != rel:
             new_files[kind] = rel
             print(f"  [SET] {kind}: {len(old)} -> {len(rel)} file(s)")
             changed += 1
 
     if not changed:
-        print("No changes — .hqprj already matches the TCL "
-              "(FILE_TIME refreshed).")
+        print("No changes — .hqprj already matches the TCL (FILE_TIME refreshed).")
 
     for key, val in parsed["updates"].items():
         done = False
@@ -370,9 +403,8 @@ def sync_prj(tcl_path: str, hqprj_path: str) -> None:
         if idxs:
             drop = set(idxs[1:])
             lines = [ln for i, ln in enumerate(lines) if i not in drop]
-            pos = next(i for i, ln in enumerate(lines)
-                       if ln.startswith(kind + "="))
-            lines[pos:pos + 1] = new_lines
+            pos = next(i for i, ln in enumerate(lines) if ln.startswith(kind + "="))
+            lines[pos : pos + 1] = new_lines
         else:
             lines.extend(new_lines)
 
@@ -392,4 +424,4 @@ def run_sync_prj(tcl_path: str, hqprj_path: str) -> None:
     try:
         sync_prj(tcl_path, hqprj_path)
     except (ValueError, OSError) as exc:
-        sys.exit(f"Error: 同步工程失败：{exc}")
+        sys.exit(f"Error: Failed to sync project: {exc}")

@@ -18,6 +18,7 @@ on pre-synthesis netlists, FT110126) cannot take down the remaining sections.
 Output formats are verified on 3.1.1 FT110126 (return-value commands are
 puts()'d; print-style commands are captured as-is).
 """
+
 import os
 import re
 import subprocess
@@ -26,7 +27,6 @@ import tempfile
 import time
 
 from . import launcher
-
 
 SECTIONS = [
     # (marker, report file base name)
@@ -42,21 +42,33 @@ _MARK = "@@ANALYZE:"
 
 
 def _usage() -> None:
-    print("Usage: hqbuddy -analyze [<.hqprj>] [--routed <布线后.xpn>] [-n N] [-detail] "
-          "[-toggle_rate X] [-o <dir>]")
-    print("       缺省：综合一次（不 P&R），输出实现前设计体检报告到 <工程根>/analysis/")
-    print("       --routed：对布线后 XPN 分析（功耗出真数据，跳过综合）")
-    print("  -n N           扇出排行取前 N（缺省 20）")
-    print("  -detail        扇出/时钟域报告附加逐 net 明细")
-    print("  -toggle_rate X 功耗翻转率（0~1，缺省工具默认；实现前仅能出 WARN，见 README）")
-    print("  -o <dir>       报告输出目录（缺省 <工程根>/analysis/）")
+    print(
+        "Usage: hqbuddy -analyze [<.hqprj>] [--routed <routed.xpn>] [-n N] [-detail] "
+        "[-toggle_rate X] [-o <dir>]"
+    )
+    print(
+        "       default: synthesize once (no P&R), write pre-implementation design health report to <project root>/analysis/"
+    )
+    print("       --routed: analyze a routed XPN (power uses real data, skips synthesis)")
+    print("  -n N           top N fanout entries (default 20)")
+    print("  -detail        add per-net details to fanout/clock-domain reports")
+    print(
+        "  -toggle_rate X power toggle rate (0~1, default tool default; pre-implementation can only WARN, see README)"
+    )
+    print("  -o <dir>       report output directory (default <project root>/analysis/)")
     sys.exit(1)
 
 
 def _parse_args(args: list) -> dict:
     """Position-independent: flags anywhere, .hqprj last (single positional)."""
-    opt = {"hqprj": None, "n": 20, "detail": False, "toggle_rate": None,
-           "outdir": None, "routed": None}
+    opt = {
+        "hqprj": None,
+        "n": 20,
+        "detail": False,
+        "toggle_rate": None,
+        "outdir": None,
+        "routed": None,
+    }
     i = 0
     while i < len(args):
         a = args[i]
@@ -64,10 +76,10 @@ def _parse_args(args: list) -> dict:
             try:
                 opt["n"] = int(args[i + 1])
             except ValueError:
-                print(f"Error: -n 需要整数，得到: {args[i + 1]}")
+                print(f"Error: -n requires an integer, got: {args[i + 1]}")
                 sys.exit(1)
             if opt["n"] < 1:
-                print("Error: -n 必须 >= 1")
+                print("Error: -n must be >= 1")
                 sys.exit(1)
             i += 2
         elif a == "-detail":
@@ -77,7 +89,7 @@ def _parse_args(args: list) -> dict:
             try:
                 opt["toggle_rate"] = float(args[i + 1])
             except ValueError:
-                print(f"Error: -toggle_rate 需要数值（0~1），得到: {args[i + 1]}")
+                print(f"Error: -toggle_rate requires a number (0~1), got: {args[i + 1]}")
                 sys.exit(1)
             i += 2
         elif a == "-o" and i + 1 < len(args):
@@ -100,9 +112,15 @@ def _parse_args(args: list) -> dict:
 
 def _read_project(hqprj: str) -> dict:
     from .hqprj_parser import parse_hqprj
+
     p = parse_hqprj(hqprj)
-    return {"top": p["top"], "family": p["family"], "srcs": p["sources"],
-            "sdc": p["tc"][-1] if p["tc"] else None, "work": p["work_dir"]}
+    return {
+        "top": p["top"],
+        "family": p["family"],
+        "srcs": p["sources"],
+        "sdc": p["tc"][-1] if p["tc"] else None,
+        "work": p["work_dir"],
+    }
 
 
 def _build_tcl(prj: dict, opt: dict) -> str:
@@ -110,23 +128,26 @@ def _build_tcl(prj: dict, opt: dict) -> str:
     if opt["detail"]:
         fanout_cmd += " -detail"
     clkdom_cmd = "nl.clkdom.report -detail" if opt["detail"] else "nl.clkdom.report"
-    power_cmd = ("nl.power.report -toggle_rate %g" % opt["toggle_rate"]
-                 if opt["toggle_rate"] is not None else "nl.power.report")
+    power_cmd = (
+        "nl.power.report -toggle_rate %g" % opt["toggle_rate"]
+        if opt["toggle_rate"] is not None
+        else "nl.power.report"
+    )
     sdc_line = ""
     if prj["sdc"]:
-        sdc_line = (f'if {{[catch {{sdc.read {{{prj["sdc"]}}}}} e]}} '
-                    f'{{ puts "SDC-ERROR: $e" }}\n')
+        sdc_line = f'if {{[catch {{sdc.read {{{prj["sdc"]}}}}} e]}} {{ puts "SDC-ERROR: $e" }}\n'
 
     def guarded(cmd: str) -> str:
-        return (f'if {{[catch {{{cmd}}} e]}} {{ puts "SECTION-ERROR: $e" }}\n')
+        return f'if {{[catch {{{cmd}}} e]}} {{ puts "SECTION-ERROR: $e" }}\n'
 
     def guarded_ret(cmd: str, tag: str) -> str:
         # return-value style command: puts() its result ourselves
-        return (f'if {{[catch {{set r [{cmd}]; puts "{tag} $r"}} e]}} '
-                f'{{ puts "SECTION-ERROR: $e" }}\n')
+        return (
+            f'if {{[catch {{set r [{cmd}]; puts "{tag} $r"}} e]}} {{ puts "SECTION-ERROR: $e" }}\n'
+        )
 
     if prj.get("routed_xpn"):
-        tcl = f"""xpn.read {{{prj['routed_xpn']}}}
+        tcl = f"""xpn.read {{{prj["routed_xpn"]}}}
 """
     else:
         tcl = f"""if {{[catch {{
@@ -157,17 +178,21 @@ if {{[catch {{nl.flatten -nmnc}} e]}} {{ puts "FLATTEN-WARN: $e" }}
 
 
 def _run(hqfpga_path: str, tcl_text: str, work: str) -> str:
-    tf = tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False,
-                                     encoding="gbk")
+    tf = tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False, encoding="gbk")
     tf.write(tcl_text)
     tf.close()
     try:
-        proc = subprocess.run(launcher.side_session_cmd(hqfpga_path, tf.name),
-                              cwd=work,
-                              capture_output=True, text=True, encoding="gbk",
-                              errors="replace", timeout=1800)
+        proc = subprocess.run(
+            launcher.side_session_cmd(hqfpga_path, tf.name),
+            cwd=work,
+            capture_output=True,
+            text=True,
+            encoding="gbk",
+            errors="replace",
+            timeout=1800,
+        )
     except subprocess.TimeoutExpired:
-        print("Error: hqfpga analyze 超时（1800s）——设计可能过大或工具挂起。")
+        print("Error: hqfpga analyze timed out (1800s)--design may be too large or tool hung.")
         sys.exit(1)
     finally:
         try:
@@ -178,7 +203,7 @@ def _run(hqfpga_path: str, tcl_text: str, work: str) -> str:
         # design.rtlsyn failed (empty emsg happens): every section would only
         # print confusing FOBJ003 "Top view is NULL" — fail fast instead
         tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-12:])
-        print(f"Error: 设计分析失败，hqfpga 输出尾部：\n{tail}")
+        print(f"Error: design analysis failed; tail of hqfpga output:\n{tail}")
         sys.exit(1)
     return proc.stdout or ""
 
@@ -198,8 +223,11 @@ def _section(out: str, mark: str) -> str:
 def _digest(out_dir: str, secs: dict, opt: dict) -> None:
     print("")
     print("=" * 64)
-    print("设计分析摘要（布线后数据库）" if opt.get("_routed")
-          else "设计分析摘要（实现前：已综合，未布局布线）")
+    print(
+        "Design analysis summary (routed database)"
+        if opt.get("_routed")
+        else "Design analysis summary (pre-implementation: synthesized, not placed/routed)"
+    )
     print("=" * 64)
 
     # clocks
@@ -208,22 +236,28 @@ def _digest(out_dir: str, secs: dict, opt: dict) -> None:
     defined = re.search(r"DEFINED-CLOCKS: (.*)", c)
     uncst = re.search(r"UNCST-CLOCKS: (.*)", c)
     if "SDC-ERROR" in c:
-        print(f"[时钟] SDC 读取失败，时钟约束检查不可用")
+        print("[clocks] SDC load failed; clock constraint check unavailable")
     elif det is None:
-        print("[时钟] nl.clock.detect 无输出（该命令在此版本/网表上不产数据）")
+        print(
+            "[clocks] nl.clock.detect produced no output (command yields no data on this version/netlist)"
+        )
     else:
         nets = det.group(1).split()
-        names = (defined.group(1).split() if defined else [])
-        unc = (uncst.group(1).split() if uncst else [])
-        print(f"[时钟] 网表检测时钟 {len(nets)} 个: {' '.join(nets) or '-'}")
+        names = defined.group(1).split() if defined else []
+        unc = uncst.group(1).split() if uncst else []
+        print(f"[clocks] netlist detected {len(nets)} clocks: {' '.join(nets) or '-'}")
         if not opt.get("_has_sdc"):
-            print("[时钟] 工程无 FILE_TC（无时序约束）—— 约束检查跳过；"
-                  "可用 hqbuddy -autosdc 生成时钟约束")
+            print(
+                "[clocks] project has no FILE_TC (no timing constraints)--constraint check skipped; "
+                "use hqbuddy -autosdc to generate clock constraints"
+            )
         else:
-            print(f"[时钟] SDC 已定义 {len(names)} 个; 漏约束 "
-                  f"{len(unc)} 个{'  <-- 需补约束!' if unc else ' (OK)'}")
+            print(
+                f"[clocks] SDC defines {len(names)}; unconstrained "
+                f"{len(unc)}{'  <-- missing constraints!' if unc else ' (OK)'}"
+            )
             if unc:
-                print("[时钟] 漏约束清单:")
+                print("[clocks] unconstrained list:")
                 for u in unc:
                     print(f"         - {u}")
 
@@ -233,51 +267,63 @@ def _digest(out_dir: str, secs: dict, opt: dict) -> None:
         m = re.match(r"(Data|Control|Clock|Mixed|Const)\s+(\d+)\s+(\d+)\s+(\d+)", ln.strip())
         if m:
             typ, cnt, total, mx = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
-            print(f"[扇出] {typ:<8} top-max {mx:>5}  (前{cnt}条, 总sink {total})")
+            print(f"[fanout] {typ:<8} top-max {mx:>5}  (top {cnt}, total sinks {total})")
     if "SECTION-ERROR" in f:
-        print("[扇出] nl.stat.fanout 报错，详见 fanout.rpt")
+        print("[fanout] nl.stat.fanout failed, see fanout.rpt")
 
     # clock domains
     cd = secs.get("CLKDOM", "")
     doms = re.findall(r"Resources in (?:MULTIPLE )?clock domains? <([^>]*)>", cd)
     multi = cd.count("Resources in MULTIPLE clock domains")
     if doms:
-        print(f"[时钟域] {len(doms)} 个域; 跨域(MULTIPLE)资源组 {multi} 处"
-              f"{'  <-- CDC 排查线索, 详见 clkdom.rpt' if multi else ''}")
+        print(
+            f"[clkdom] {len(doms)} domains; cross-domain (MULTIPLE) resource groups: {multi}"
+            f"{'  <-- CDC investigation lead, see clkdom.rpt' if multi else ''}"
+        )
         if multi:
-            print("[提示] 修复跨域: 优先 RTL 手写同步链（-synopt -set cdc_sync=on 依赖的厂商 "
-                  "命令在 FT110126 批处理会话静默无效果）")
+            print(
+                "[hint] fixing cross-domain: prefer hand-written RTL synchronizer chains (-synopt -set cdc_sync=on relies on vendor "
+                "commands that silently no-op in FT110126 batch sessions)"
+            )
     elif "SECTION-ERROR" in cd:
-        print("[时钟域] nl.clkdom.report 报错，详见 clkdom.rpt")
+        print("[clkdom] nl.clkdom.report failed, see clkdom.rpt")
 
     # hierarchy
     h = secs.get("HIER", "")
     if h.strip():
-        print(f"[层次] 报告已生成 ({len(h.splitlines())} 行)")
+        print(f"[hier] report generated ({len(h.splitlines())} lines)")
     else:
-        print("[层次] nl.hier.report 无输出（本版本对该网表不产报告，已跳过）")
+        print(
+            "[hier] nl.hier.report produced no output (this version yields no report for this netlist; skipped)"
+        )
 
     # power
     p = secs.get("POWER", "")
     if "PWR001" in p:
-        print("[功耗] 需布线后设计才能估算 —— 本次跳过"
-              f"{'（--routed 模式不应出现此告警，请反馈）' if opt.get('_routed') else '（用 --routed <布线后.xpn> 出真数据）'}")
+        print(
+            "[power] requires a routed design to estimate--skipped this run"
+            f"{' (--routed mode should not warn; please report)' if opt.get('_routed') else ' (use --routed <routed.xpn> for real data)'}"
+        )
     elif p.strip():
-        print(f"[功耗] 报告已生成 ({len(p.splitlines())} 行)")
+        print(f"[power] report generated ({len(p.splitlines())} lines)")
 
     # loops
     lp = secs.get("LOOP", "")
     m = re.search(r"there is (\d+) combinational loop", lp)
     if m:
         n = int(m.group(1))
-        print(f"[组合环] {n} 个{'  <-- 需处理! 详见 loop.rpt' if n else ' (OK)'}")
+        print(
+            f"[loop] {n} combinational loops{'  <-- action needed! see loop.rpt' if n else ' (OK)'}"
+        )
     elif lp.strip():
-        print(f"[组合环] 报告已生成")
+        print("[loop] report generated")
 
     print("-" * 64)
-    print(f"明细报告: {os.path.abspath(out_dir)}")
+    print(f"Detailed reports: {os.path.abspath(out_dir)}")
     if not opt.get("_routed"):
-        print("注意: 本次为综合后(未布局布线)数据；扇出/组合环结论在布局布线后可能变化。")
+        print(
+            "Note: this is post-synthesis (not placed/routed) data; fanout/loop conclusions may change after P&R."
+        )
 
 
 def run_analyze(args: list) -> None:
@@ -294,17 +340,22 @@ def run_analyze(args: list) -> None:
             print(f"Error: file not found: {xpn}")
             sys.exit(1)
         hqprj = opt["hqprj"]
-        work = (os.path.dirname(os.path.abspath(hqprj))
-                if hqprj and os.path.isfile(hqprj)
-                else os.path.dirname(xpn))
-        prj = (_read_project(hqprj) if hqprj and os.path.isfile(hqprj) else {
-            "top": None, "family": None, "srcs": [], "sdc": None, "work": work})
+        work = (
+            os.path.dirname(os.path.abspath(hqprj))
+            if hqprj and os.path.isfile(hqprj)
+            else os.path.dirname(xpn)
+        )
+        prj = (
+            _read_project(hqprj)
+            if hqprj and os.path.isfile(hqprj)
+            else {"top": None, "family": None, "srcs": [], "sdc": None, "work": work}
+        )
         prj["routed_xpn"] = xpn.replace("\\", "/")
         out_dir = os.path.abspath(opt["outdir"] or os.path.join(work, "analysis"))
         version = launcher.require_hqfpga_version()
         tcl = _build_tcl(prj, opt)
         print(f"Analyzing (routed): {xpn}")
-        print(f"  报告目录: {out_dir}")
+        print(f"  Report directory: {out_dir}")
         sys.stdout.flush()
         started = time.time()
         out = _run(version["hqfpga_path"], tcl, work)
@@ -318,12 +369,13 @@ def run_analyze(args: list) -> None:
     hqprj = opt["hqprj"]
     if not hqprj:
         import glob
+
         cands = sorted(glob.glob("*.hqprj"))
         if not cands:
-            print("Error: 未指定 .hqprj 且当前目录没有工程文件")
+            print("Error: no .hqprj specified and no project file in current directory")
             sys.exit(1)
         if len(cands) > 1:
-            print("Error: 当前目录有多个 .hqprj，请显式指定一个:")
+            print("Error: multiple .hqprj files in current directory; specify one explicitly:")
             for cand in cands:
                 print(f"  {cand}")
             sys.exit(1)
@@ -335,37 +387,44 @@ def run_analyze(args: list) -> None:
 
     prj = _read_project(hqprj)
     if not prj["top"] or prj["top"] == "NONE":
-        print("Error: .hqprj 未设置 TOP_MODULE，无法综合。")
+        print("Error: .hqprj has no TOP_MODULE; cannot synthesize.")
         sys.exit(1)
     if not prj["srcs"]:
-        print("Error: .hqprj 无 FILE_SRC（没有源文件），无法综合。")
+        print("Error: .hqprj has no FILE_SRC (no source files); cannot synthesize.")
         sys.exit(1)
     missing = [s for s in prj["srcs"] if not os.path.isfile(s)]
     if missing:
-        print(f"Error: {len(missing)} 个源文件不存在（工程引用路径无法解析）:")
+        print(
+            f"Error: {len(missing)} source files do not exist (project reference paths cannot be resolved):"
+        )
         for s in missing:
             print(f"  {s}")
         sys.exit(1)
     opt["_has_sdc"] = bool(prj["sdc"])
     if prj["sdc"] and not os.path.isfile(prj["sdc"]):
-        print(f"Warning: FILE_TC 不存在，时钟约束段将无数据: {prj['sdc']}")
+        print(
+            f"Warning: FILE_TC does not exist; clock constraint section will have no data: {prj['sdc']}"
+        )
 
     out_dir = os.path.abspath(opt["outdir"] or os.path.join(prj["work"], "analysis"))
 
     version = launcher.require_hqfpga_version()
     from .rtl import options, setup
+
     try:
         _, prj["synthesis"] = setup(options(["resources", hqprj]), synthesis=True)
     except (OSError, ValueError) as exc:
-        print(f"Error: 无法配置综合，{exc}")
+        print(f"Error: cannot configure synthesis: {exc}")
         sys.exit(1)
     tcl = _build_tcl(prj, opt)
 
     print(f"Analyzing: {hqprj}")
-    print(f"  top={prj['top']}  family={prj['family'] or 'SEAL'}  "
-          f"srcs={len(prj['srcs'])}  sdc={'yes' if prj['sdc'] else 'no'}")
-    print(f"  报告目录: {out_dir}")
-    print("  (综合中，无 P&R —— 请稍候)")
+    print(
+        f"  top={prj['top']}  family={prj['family'] or 'SEAL'}  "
+        f"srcs={len(prj['srcs'])}  sdc={'yes' if prj['sdc'] else 'no'}"
+    )
+    print(f"  Report directory: {out_dir}")
+    print("  (synthesizing, no P&R--please wait)")
     sys.stdout.flush()
     started = time.time()
     with tempfile.TemporaryDirectory(prefix="hq_analyze_") as temp:
@@ -375,7 +434,9 @@ def run_analyze(args: list) -> None:
 
     _digest(out_dir, secs, opt)
     if "SECTION-ERROR" in out and not any(s.strip() for s in secs.values()):
-        print("Error: 所有分析段均失败，请把上述输出反馈给厂商/检查工具版本。")
+        print(
+            "Error: all analysis sections failed; report the output above to the vendor or check the tool version."
+        )
         sys.exit(1)
     print(f"Done in {elapsed:.0f}s.")
 
@@ -395,8 +456,10 @@ def _write_reports(out_dir: str, out: str) -> dict:
                     print(f"Warning: could not remove stale report {f}: {e}")
         unknown = [f for f in stale if f not in our_rpts]
         if unknown:
-            print(f"Note: {len(unknown)} 个非本工具文件保留在报告目录: "
-                  f"{', '.join(sorted(unknown)[:5])}{' ...' if len(unknown) > 5 else ''}")
+            print(
+                f"Note: {len(unknown)} non-tool files kept in report directory: "
+                f"{', '.join(sorted(unknown)[:5])}{' ...' if len(unknown) > 5 else ''}"
+            )
     os.makedirs(out_dir, exist_ok=True)
 
     secs = {}

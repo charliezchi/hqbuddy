@@ -1,14 +1,14 @@
 import configparser
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
 from hqbuddy.hqip_gen import gen_default_hqip
 
 
 class DefaultHqipTest(unittest.TestCase):
     def test_defaults_follow_device_and_dependent_enum(self):
-        meta_xml = '''\
+        meta_xml = """\
 <root>
   <cfg_group name="MEMORY">
     <cfg name="PACKAGE_TYPE">
@@ -40,7 +40,7 @@ class DefaultHqipTest(unittest.TestCase):
     </cfg>
   </cfg_group>
 </root>
-'''
+"""
         with TemporaryDirectory() as directory:
             meta = Path(directory) / "controller.xml"
             meta.write_text(meta_xml, encoding="utf-8")

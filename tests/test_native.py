@@ -1,20 +1,25 @@
 """Exercise both flow layouts with no vendor installation or GUI."""
+
 import json
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-from hqbuddy import __main__ as cli, flow, native, report
+from hqbuddy import __main__ as cli
+from hqbuddy import flow, native, report
 
 
 @pytest.fixture
 def project(tmp_path):
     p = tmp_path / "design.hqprj"
-    p.write_text("PROJ_NAME=design\nOUT_DIR=hq_run\nFILE_TC=NONE\nFILE_PC=NONE\n"
-                 "TOP_MODULE=top\nSTEP_CURR=stateRunSynthesisBeginNeed\nSTEP_STATUS=\n"
-                 "UNKNOWN=keep\nPLACE_1=std\nBGEN_1=true\nFILE_SRC=$WORK_DIR$top.v\n"
-                 "FILE_TIME=1\n", encoding="utf8")
+    p.write_text(
+        "PROJ_NAME=design\nOUT_DIR=hq_run\nFILE_TC=NONE\nFILE_PC=NONE\n"
+        "TOP_MODULE=top\nSTEP_CURR=stateRunSynthesisBeginNeed\nSTEP_STATUS=\n"
+        "UNKNOWN=keep\nPLACE_1=std\nBGEN_1=true\nFILE_SRC=$WORK_DIR$top.v\n"
+        "FILE_TIME=1\n",
+        encoding="utf8",
+    )
     (tmp_path / "top.v").write_text("module top; endmodule")
     return p
 
@@ -25,20 +30,27 @@ def engine(project):
     tcl = root / "build/win_x64/hqui/resources/app/public/tcl"
     tcl.mkdir(parents=True)
     for name in native.SOURCES:
-        (tcl / (name + ".tcl")).write_text("".join(
-            f"proc run{proc}CmdPublic {{}} {{}}\n" for proc in native.PROCS))
+        (tcl / (name + ".tcl")).write_text(
+            "".join(f"proc run{proc}CmdPublic {{}} {{}}\n" for proc in native.PROCS)
+        )
     exe = root / "hqfpga.exe"
     exe.write_bytes(b"engine")
-    tool = native.Native(project, dict(path=root, hqfpga_path=exe,
-                                       semver="3.1.1", build="FT121326"))
+    tool = native.Native(
+        project, dict(path=root, hqfpga_path=exe, semver="3.1.1", build="FT121326")
+    )
 
     def invoke(i):
         for name in native.outputs(i, tool.cfg):
             f = tool.run / name
             f.parent.mkdir(exist_ok=True)
             f.write_text(name + " validated")
-        return "".join(f"logSeg:{key}:Begin\nWARN(test)\nlogSeg:{key}:End\nFLAG:{flag}\n"
-                       for key, flag in zip(native.SEGMENTS[i], native.FLAGS[i])) + "HQBUDDY_RETURNED"
+        return (
+            "".join(
+                f"logSeg:{key}:Begin\nWARN(test)\nlogSeg:{key}:End\nFLAG:{flag}\n"
+                for key, flag in zip(native.SEGMENTS[i], native.FLAGS[i])
+            )
+            + "HQBUDDY_RETURNED"
+        )
 
     tool.invoke = Mock(side_effect=invoke)
     return tool
@@ -63,10 +75,17 @@ def test_resume_and_handoff(engine):
     assert not (engine.run / "single.lock").exists()
 
 
-@pytest.mark.parametrize("change", ["top.v", "design.hqprj", "hqprjUI.json",
-                                    "hq_run/hq_temp/_step_run_mapping.dump",
-                                    "hq_run/hq_temp/_step_run_mapping.dumpValidation",
-                                    "hq_run/_route.rpt"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "top.v",
+        "design.hqprj",
+        "hqprjUI.json",
+        "hq_run/hq_temp/_step_run_mapping.dump",
+        "hq_run/hq_temp/_step_run_mapping.dumpValidation",
+        "hq_run/_route.rpt",
+    ],
+)
 def test_refuse_stale(engine, change):
     engine.build("syn", False)
     path = engine.folder / change
@@ -97,7 +116,9 @@ def test_lock_and_archive(engine):
     with pytest.raises(ValueError):
         engine.build("syn", False)
     engine.build("syn", True)
-    assert next((engine.folder / ".hqbuddy-backups").glob("*/hq_run/old.bin")).read_bytes() == b"old"
+    assert (
+        next((engine.folder / ".hqbuddy-backups").glob("*/hq_run/old.bin")).read_bytes() == b"old"
+    )
 
 
 def test_include_dependency(engine):
@@ -120,8 +141,11 @@ def test_missing_done_or_artifact(tmp_path):
     with pytest.raises(ValueError):
         native.validate(2, "HQBUDDY_RETURNED", [])
     with pytest.raises(ValueError):
-        native.validate(2, "logSeg:bitGen:Begin\nlogSeg:bitGen:End\nFLAG:bitGenDone\n"
-                        "HQBUDDY_RETURNED", [tmp_path / "new.bin"])
+        native.validate(
+            2,
+            "logSeg:bitGen:Begin\nlogSeg:bitGen:End\nFLAG:bitGenDone\nHQBUDDY_RETURNED",
+            [tmp_path / "new.bin"],
+        )
 
 
 def test_tcl_layout_and_lookup(project, monkeypatch):

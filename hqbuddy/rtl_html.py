@@ -1,4 +1,5 @@
 """Standalone source hierarchy browser, independent of the optimized netlist."""
+
 import json
 
 from .rtl import BASES, display, number
@@ -8,8 +9,14 @@ def render(report):
     data = {"top": report["top"], "modules": {}}
     for name, source in report["modules"].items():
         module = {k: v for k, v in source.items() if k not in ("clocks", "domains")}
-        module["clockPins"] = sorted({pin for clk in source.get("clocks", [])
-                                      for inst, pin, _ in clk["endpoints"] if not inst})
+        module["clockPins"] = sorted(
+            {
+                pin
+                for clk in source.get("clocks", [])
+                for inst, pin, _ in clk["endpoints"]
+                if not inst
+            }
+        )
         blocks = len(source.get("children", {})) + len(source.get("logic", {}))
         signals = len(source.get("links", []))
         if blocks > 64 or signals > 180:
@@ -17,8 +24,11 @@ def render(report):
         data["modules"][name] = module
     if report.get("resource_report"):
         resources = report["resource_report"]
-        data["usage"] = {"source": resources.get("file", resources["source"]),
-                         "freshness": resources["freshness"], "rows": resources["rows"]}
+        data["usage"] = {
+            "source": resources.get("file", resources["source"]),
+            "freshness": resources["freshness"],
+            "rows": resources["rows"],
+        }
     # Compute once per distinct raw value using the CLI parser, including wide vectors.
     values = {}
     for module in data["modules"].values():
@@ -32,8 +42,13 @@ def render(report):
             text = row["ASCII"]
             n, width = parsed
             size = (max(width, n.bit_length()) + 7) // 8
-            if (n >= 0 and width % 8 == 0 and len(text) == size and size >= 3
-                    and any(c.isalpha() for c in text)):
+            if (
+                n >= 0
+                and width % 8 == 0
+                and len(text) == size
+                and size >= 3
+                and any(c.isalpha() for c in text)
+            ):
                 row["auto"] = "ASCII"
             values[raw] = row
     if values:
@@ -42,7 +57,7 @@ def render(report):
 
 
 PAGE = r"""<!doctype html>
-<html lang="zh"><meta charset="utf-8"><title>Block Diagram · hqbuddy</title>
+<html lang="en"><meta charset="utf-8"><title>Block Diagram · hqbuddy</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;color:#203543;font:13px "Segoe UI","Microsoft Yahei",sans-serif;height:100vh;display:grid;grid-template-rows:34px 1fr 26px;min-width:1081px}
@@ -96,15 +111,15 @@ button.active{border-color:#6087a9;background:#d8ebfa}.atomic{margin:42px auto;p
 #res small{color:#546878}#res strong{color:#934607}
 </style>
 <header><b>Block Diagram</b> │ <span id="title"></span></header>
-<main><section><nav><b>设计层次</b><input type="search" id="find" placeholder="筛选实例或模块"><button id="next">展开一级</button><button id="fold">全部折叠</button></nav>
-<article><table><thead><tr><th>实例</th><th>模块</th></tr></thead><tbody id="tree"></tbody></table></article></section>
-<section><nav><b>模块框图</b><button id="home">顶层</button><button id="up">上一级</button>
-<label><input type="checkbox" id="showClock" checked>时钟</label><button id="minus">−</button><button id="plus">＋</button><button id="fit">适应宽度</button></nav>
+<main><section><nav><b>Design Hierarchy</b><input type="search" id="find" placeholder="Filter instances or modules"><button id="next">Expand one level</button><button id="fold">Collapse all</button></nav>
+<article><table><thead><tr><th>Instance</th><th>Module</th></tr></thead><tbody id="tree"></tbody></table></article></section>
+<section><nav><b>Module Diagram</b><button id="home">Top</button><button id="up">Parent</button>
+<label><input type="checkbox" id="showClock" checked>Clock</label><button id="minus">−</button><button id="plus">+</button><button id="fit">Fit width</button></nav>
 <div id="center"><div id="locator"><code id="scope"></code>
-<input type="search" id="lookup" placeholder="查找本层模块、逻辑或信号" aria-label="查找当前框图" title="Enter 下一项，Shift+Enter 上一项，Esc 清空">
-<span id="hits" aria-live="polite"></span><button id="back" title="上一项">↑</button><button id="forward" title="下一项">↓</button>
+<input type="search" id="lookup" placeholder="Find module, logic, or signal in this level" aria-label="Search current diagram" title="Enter next match, Shift+Enter previous match, Esc clear">
+<span id="hits" aria-live="polite"></span><button id="back" title="Previous match">↑</button><button id="forward" title="Next match">↓</button>
 </div><div id="wire" hidden></div><article id="canvas"><div id="diagram"></div></article></div></section>
-<section><nav><button id="paramsTab">参数 / 单元详情</button><button id="ioTab">I/O</button><button id="resTab" hidden>资源</button></nav>
+<section><nav><button id="paramsTab">Parameters / Cell Details</button><button id="ioTab">I/O</button><button id="resTab" hidden>Resources</button></nav>
 <div class="panels"><article id="info"></article><article id="io" hidden></article><article id="res" hidden></article></div></section></main><footer id="path"></footer>
 <script type="application/json" id="report">__REPORT__</script>
 <script>
@@ -139,12 +154,12 @@ $('resTab').onclick=()=>tab('res')
 function resourcePanel(path,type){
  const target=[R.top,...path].join('.'), row=usage.get(target)
  let html='<code>'+esc(target)+'</code>'
- if(['stale','unknown'].includes(R.usage.freshness))html+='<p><strong>报告可能过期或时效未知</strong></p>'
+ if(['stale','unknown'].includes(R.usage.freshness))html+='<p><strong>Report may be stale or of unknown freshness</strong></p>'
  if(!row||row.module.replace(/:\d+$/,'')!==type.replace(/:\d+$/,'')){
-  html+='<p>未找到唯一匹配的综合实例。</p>'
+  html+='<p>No unique matching synthesis instance found.</p>'
  }else{
-  html+='<table><tr><th>资源</th><th>含子层</th><th>仅本层</th></tr>'+Object.entries(row.resources).map(([k,n])=>
-   '<tr><td>'+esc(k)+'</td><td>'+n+'</td><td>'+(row.self_resources[k]??'—')+'</td></tr>').join('')+'</table><small>— 表示报告未提供。含子层的数值不可跨层相加。</small>'
+  html+='<table><tr><th>Resource</th><th>Incl. children</th><th>Self only</th></tr>'+Object.entries(row.resources).map(([k,n])=>
+   '<tr><td>'+esc(k)+'</td><td>'+n+'</td><td>'+(row.self_resources[k]??'—')+'</td></tr>').join('')+'</table><small>— means the report did not provide it. Values including children cannot be summed across levels.</small>'
  }
  $('res').innerHTML=html+'<p><small>'+esc(R.usage.source)+'</small></p>'
  $('res').scrollTop=0
@@ -157,12 +172,12 @@ function select(path,type){
   html+='<small>'+esc(m.file)+' : '+esc(m.line)+'</small>'
   if(m.boundary)html+='<p><b>'+esc(m.boundary.kind)+'</b> · '+esc(m.boundary.reason)+'</p>'
   let rows=Object.entries(m.params)
-  html+=rows.length?'<table><tr><th>名称</th><th>实际值</th><th>格式</th></tr>'+rows.map(([k,v],i)=>{
+  html+=rows.length?'<table><tr><th>Name</th><th>Actual value</th><th>Format</th></tr>'+rows.map(([k,v],i)=>{
    const base=formats.get(key([...path,k]))||R.formats?.[v]?.auto||'RAW'
    const options=bases.map(b=>'<option'+(b===base?' selected':'')+'>'+b+'</option>').join('')
-   return '<tr><td>'+esc(k)+'</td><td title="'+esc(v)+'">'+esc(format(v,base))+'</td><td><select data-param="'+i+'" aria-label="'+esc(k)+' 显示格式">'+options+'</select></td></tr>'
-  }).join('')+'</table>':'<p>此模块没有导出的参数。</p>'
- }else html+='<p>没有独立模块记录，无法获取参数。</p>'
+   return '<tr><td>'+esc(k)+'</td><td title="'+esc(v)+'">'+esc(format(v,base))+'</td><td><select data-param="'+i+'" aria-label="'+esc(k)+' display format">'+options+'</select></td></tr>'
+  }).join('')+'</table>':'<p>This module has no exported parameters.</p>'
+ }else html+='<p>No standalone module record; cannot retrieve parameters.</p>'
  $('info').innerHTML=html
  const pins=Object.entries(m?.ports||{}),clk=new Set(m?.clockPins||[])
  const parent=path.slice(0,-1).reduce((n,k)=>lookup(n).children[k],R.top)
@@ -170,7 +185,7 @@ function select(path,type){
   if(l.roles.includes('clock'))for(const [inst,pin] of l.endpoints)if(inst===path.at(-1))clk.add(pin)
  }
  $('ioTab').disabled=false
- $('io').innerHTML='<code>'+esc(type)+'</code>'+(pins.length?'<table><tr><th>端口</th><th>方向</th><th>位宽</th></tr>'+pins.map(([k,[d,w]])=>'<tr><td>'+(clk.has(k)?'<span class="clk">CLK </span>':'')+esc(k)+'</td><td>'+esc(d)+'</td><td>'+w+'</td></tr>').join('')+'</table>':'<p>没有导出的端口。</p>')
+ $('io').innerHTML='<code>'+esc(type)+'</code>'+(pins.length?'<table><tr><th>Port</th><th>Direction</th><th>Width</th></tr>'+pins.map(([k,[d,w]])=>'<tr><td>'+(clk.has(k)?'<span class="clk">CLK </span>':'')+esc(k)+'</td><td>'+esc(d)+'</td><td>'+w+'</td></tr>').join('')+'</table>':'<p>No exported ports.</p>')
  $('io').scrollTop=0
  $('resTab').disabled=false
  if(R.usage)resourcePanel(path,type)
@@ -179,15 +194,15 @@ function select(path,type){
 function describeLogic(id,group){
  const title=group.line?'RTL · L'+group.line:'RTL · '+id.slice(4)
  const kinds=Object.entries(group.types).map(([k,n])=>[k.replace('HQ_$PRIM_DFF$','DFF').replace(/^HQ_/,'').replace(/_+$/,''),n])
- return [title,kinds.length===1?kinds[0][0]+(kinds[0][1]>1?' × '+kinds[0][1]:''):group.cells.length+' 个逻辑单元']
+ return [title,kinds.length===1?kinds[0][0]+(kinds[0][1]>1?' × '+kinds[0][1]:''):group.cells.length+' logic cells']
 }
 function showLogic(id,g){
  tab('info');$('ioTab').disabled=true;$('resTab').disabled=true
  const [title,sub]=describeLogic(id,g)
  $('path').textContent=[R.top,...scope,id].join('.')
- $('info').innerHTML='<code><b>'+esc(title)+'</b><br>'+esc(sub)+'</code><small>'+esc(g.file?g.file+' : '+g.line:'未导出源位置')+'</small>'+
- '<table><tr><th>单元类型</th><th>数量</th></tr>'+Object.entries(g.types).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v+'</td></tr>').join('')+'</table>'+
- '<details><summary>网表单元</summary>'+g.cells.map(esc).join('<br>')+'</details>'
+ $('info').innerHTML='<code><b>'+esc(title)+'</b><br>'+esc(sub)+'</code><small>'+esc(g.file?g.file+' : '+g.line:'Source location not exported')+'</small>'+
+ '<table><tr><th>Cell type</th><th>Count</th></tr>'+Object.entries(g.types).map(([k,v])=>'<tr><td>'+esc(k)+'</td><td>'+v+'</td></tr>').join('')+'</table>'+
+ '<details><summary>Netlist cells</summary>'+g.cells.map(esc).join('<br>')+'</details>'
 }
 let scope=[]
 function scopeType(){return scope.reduce((n,k)=>lookup(n).children[k],R.top)}
@@ -210,7 +225,7 @@ function diagram(){
  search.disabled=!!m.collapsed||!ids.length
  for(const id of ['fit','minus','plus'])$(id).disabled=m.collapsed||!ids.length
  if(m.collapsed||!ids.length){
-  $('diagram').innerHTML='<div class="atomic"><b>'+esc(type)+'</b><p>'+(m.collapsed?'当前层超过绘图上限，请使用 -rtl tree 查询子层。':'本层没有可绘制的内部模块。')+'</p></div>'
+  $('diagram').innerHTML='<div class="atomic"><b>'+esc(type)+'</b><p>'+(m.collapsed?'Current level exceeds the drawing limit; use -rtl tree to query child levels.':'This level has no internal modules to draw.')+'</p></div>'
   return
  }
  const nodes=ids.map((id,i)=>{
@@ -367,7 +382,7 @@ function diagram(){
    pos=0
   }else if(matches.length)pos=(pos+step+matches.length)%matches.length
   $('back').disabled=$('forward').disabled=matches.length<2
-  $('hits').textContent=!q?'':matches.length?(pos+1)+'/'+matches.length:'无匹配'
+  $('hits').textContent=!q?'':matches.length?(pos+1)+'/'+matches.length:'No match'
   if(!matches.length){focus(null,null);return}
   const g=matches[pos].g
   if(g.hasAttribute('data-box'))focus(nodes[g.dataset.box].id)
@@ -410,7 +425,7 @@ function draw(){
  add([],R.top)
  $('tree').innerHTML=visible.slice(0,limit).map(({path,type,open,branch},i)=>
   '<tr data-i="'+i+'" class="'+(key(path)===key(selected)?'active':'')+'"><td style="padding-left:'+(6+path.length*18)+'px"><button '+(branch?'':'disabled')+'>'+(branch?(open?'−':'+'):'·')+'</button>'+esc(path.at(-1)||R.top)+'</td><td>'+esc(tag(type)+type)+'</td></tr>').join('')+
-  (visible.length>limit?'<tr><td colspan="2"><button style="width:auto" id="more">显示更多</button></td></tr>':'')
+  (visible.length>limit?'<tr><td colspan="2"><button style="width:auto" id="more">Show more</button></td></tr>':'')
  if($('more'))$('more').onclick=()=>{limit+=300;draw()}
 }
 $('tree').onclick=e=>{

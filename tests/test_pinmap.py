@@ -33,8 +33,13 @@ IO = E4, site = PIO, tile = PT7D, bank = 4, desc = IO
 
 
 def entry(signal, ball, iotype="SSTL15"):
-    return {"signal": signal, "ball": ball, "attrs": [("IO_TYPE", iotype)],
-            "force": False, "soft": False}
+    return {
+        "signal": signal,
+        "ball": ball,
+        "attrs": [("IO_TYPE", iotype)],
+        "force": False,
+        "soft": False,
+    }
 
 
 def toy_model(entries, select=lambda s, b: True):
@@ -49,8 +54,7 @@ class NameTests(unittest.TestCase):
 
     def test_dq_and_dqs_get_distinct_labels(self):
         labels = pinmap.group_labels(["em_ddr_dq[0]", "em_ddr_dqs[1]", "em_ddr_dm[2]"])
-        self.assertEqual(labels, {"em_ddr_dq": "DQ", "em_ddr_dqs": "DQS",
-                                  "em_ddr_dm": "DM"})
+        self.assertEqual(labels, {"em_ddr_dq": "DQ", "em_ddr_dqs": "DQS", "em_ddr_dm": "DM"})
         self.assertEqual(pinmap.pin_label("em_ddr_dqs[1]", labels), "DQS1")
 
     def test_prefix_is_only_cut_on_underscore(self):
@@ -65,8 +69,9 @@ class NameTests(unittest.TestCase):
         colors = pinmap.assign_colors(["em_ddr_dq", "em_ddr_dqs"])
         self.assertEqual(colors["em_ddr_dqs"], "#b03a9e")
         self.assertEqual(colors["em_ddr_dq"], "#4472c4")
-        self.assertEqual(len(set(pinmap.assign_colors(
-            ["s%d" % i for i in range(12)]).values())), 12)
+        self.assertEqual(
+            len(set(pinmap.assign_colors(["s%d" % i for i in range(12)]).values())), 12
+        )
 
     def test_match_is_prefix_or_glob(self):
         sigs = ["em_ddr_dq[0]", "em_ddr_dqs[1]", "clk_in", "u_x/em_ddr_dm[2]"]
@@ -80,21 +85,31 @@ class DeviceModelTests(unittest.TestCase):
     def test_balls_are_parsed_with_tile_and_site(self):
         balls = pinmap.parse_balls(PKG_TEXT)
         self.assertEqual(len(balls), 20)
-        self.assertEqual(balls["A1"], {"tile": "PT1", "site": "A", "bank": "3",
-                                       "desc": "IO|DIFFM|BDQS0_0"})
+        self.assertEqual(
+            balls["A1"], {"tile": "PT1", "site": "A", "bank": "3", "desc": "IO|DIFFM|BDQS0_0"}
+        )
 
     def test_edge_rows_hold_io_and_hard_tiles_in_column_order(self):
         edges = pinmap.edge_items(SITE_GRID)
         self.assertEqual(list(edges), [0])
-        self.assertEqual(edges[0], [(0, "io", "PT1"), (3, "io", "PT2"),
-                                    (6, "hard", "XCTRL0"), (7, "io", "PT5"),
-                                    (10, "io", "PT6"), (13, "io", "PT7")])
+        self.assertEqual(
+            edges[0],
+            [
+                (0, "io", "PT1"),
+                (3, "io", "PT2"),
+                (6, "hard", "XCTRL0"),
+                (7, "io", "PT5"),
+                (10, "io", "PT6"),
+                (13, "io", "PT7"),
+            ],
+        )
 
     def test_negative_side_is_the_paired_site(self):
         balls = pinmap.parse_balls(PKG_TEXT)
         neg = pinmap.resolve_negatives(
-            [entry("dqs[0]", "A1", "SSTL15D_R"), entry("clk", "B3", "LVDS"),
-             entry("dq[0]", "A3")], balls)
+            [entry("dqs[0]", "A1", "SSTL15D_R"), entry("clk", "B3", "LVDS"), entry("dq[0]", "A3")],
+            balls,
+        )
         self.assertEqual(neg, {"A1": "A2", "B3": "B4"})
 
     def test_negative_side_falls_back_to_function_tags(self):
@@ -106,34 +121,52 @@ class DeviceModelTests(unittest.TestCase):
 
     def test_differential_standard_names(self):
         diff = pinmap._DIFF_P_RE
-        for t in ("SSTL15D_R", "SSTL135D_R", "HSTL12D", "LVCMOS12D", "HSUL12D",
-                  "LVDS25", "BLVDS25E", "MLVDS25E", "TMDS33", "PPDS25", "RSDS25E"):
+        for t in (
+            "SSTL15D_R",
+            "SSTL135D_R",
+            "HSTL12D",
+            "LVCMOS12D",
+            "HSUL12D",
+            "LVDS25",
+            "BLVDS25E",
+            "MLVDS25E",
+            "TMDS33",
+            "PPDS25",
+            "RSDS25E",
+        ):
             self.assertTrue(diff.search(t), t)
         for t in ("SSTL15", "LVCMOS15", "LVCMOS15R25", "HSTL15_I", "HSTL18_II", "PCI33"):
             self.assertFalse(diff.search(t), t)
 
     def test_single_ended_pins_get_no_negative(self):
-        neg = pinmap.resolve_negatives([entry("dq[0]", "A3")],
-                                       pinmap.parse_balls(PKG_TEXT))
+        neg = pinmap.resolve_negatives([entry("dq[0]", "A3")], pinmap.parse_balls(PKG_TEXT))
         self.assertEqual(neg, {})
 
     def test_panels_cover_whole_bank_and_reach_hard_tiles(self):
-        m = toy_model([entry("em_ddr_dq[0]", "A3"), entry("em_ddr_dq[1]", "C1"),
-                       entry("em_ddr_dqs[0]", "A1", "SSTL15D_R")])
+        m = toy_model(
+            [
+                entry("em_ddr_dq[0]", "A3"),
+                entry("em_ddr_dq[1]", "C1"),
+                entry("em_ddr_dqs[0]", "A1", "SSTL15D_R"),
+            ]
+        )
         by_bank = {p["bank"]: p for p in m["panels"]}
         self.assertEqual(sorted(by_bank), ["3", "4"])
-        self.assertEqual([n for k, n, _ in by_bank["3"]["cols"] if k != "gap"],
-                         ["PT1", "PT2", "XCTRL0"])
-        self.assertEqual([n for k, n, _ in by_bank["4"]["cols"] if k != "gap"],
-                         ["XCTRL0", "PT5", "PT6", "PT7"])
+        self.assertEqual(
+            [n for k, n, _ in by_bank["3"]["cols"] if k != "gap"], ["PT1", "PT2", "XCTRL0"]
+        )
+        self.assertEqual(
+            [n for k, n, _ in by_bank["4"]["cols"] if k != "gap"], ["XCTRL0", "PT5", "PT6", "PT7"]
+        )
         self.assertEqual([k for k, _, _ in by_bank["3"]["cols"]].count("gap"), 0)
 
     def test_panel_stops_at_another_bank(self):
         # bank 4 selected only: its panel reaches the hard tile, never bank 3's tiles
         m = toy_model([entry("em_ddr_dq[1]", "C1")])
         self.assertEqual([p["bank"] for p in m["panels"]], ["4"])
-        self.assertEqual([n for k, n, _ in m["panels"][0]["cols"] if k != "gap"],
-                         ["XCTRL0", "PT5", "PT6", "PT7"])
+        self.assertEqual(
+            [n for k, n, _ in m["panels"][0]["cols"] if k != "gap"], ["XCTRL0", "PT5", "PT6", "PT7"]
+        )
 
     def test_select_filters_pins_and_banks(self):
         entries = [entry("em_ddr_dq[0]", "A3"), entry("clk_in", "C1")]
@@ -144,8 +177,7 @@ class DeviceModelTests(unittest.TestCase):
         self.assertEqual([p["bank"] for p in m["panels"]], ["4"])
 
     def test_negative_pins_are_marked_unconstrained(self):
-        m = toy_model([entry("em_ddr_dqs[0]", "A1", "SSTL15D_R"),
-                       entry("em_ddr_dq[0]", "A3")])
+        m = toy_model([entry("em_ddr_dqs[0]", "A1", "SSTL15D_R"), entry("em_ddr_dq[0]", "A3")])
         self.assertTrue(m["pins"]["A1"]["constrained"])
         self.assertFalse(m["pins"]["A2"]["constrained"])
         self.assertEqual(m["pins"]["A2"]["label"], "DQS0N")
@@ -168,12 +200,28 @@ class PackageTests(unittest.TestCase):
 
 class HtmlTests(unittest.TestCase):
     def test_page_lists_every_selected_pin_with_its_ball(self):
-        entries = [entry("em_ddr_dq[0]", "A3"), entry("em_ddr_dq[1]", "C1"),
-                   entry("em_ddr_dqs[0]", "A1", "SSTL15D_R"), entry("em_ddr_clk", "B3", "SSTL15D_R")]
+        entries = [
+            entry("em_ddr_dq[0]", "A3"),
+            entry("em_ddr_dq[1]", "C1"),
+            entry("em_ddr_dqs[0]", "A1", "SSTL15D_R"),
+            entry("em_ddr_clk", "B3", "SSTL15D_R"),
+        ]
         m = toy_model(entries)
         page = pinmap.build_html("TOY-1", "toy.upc", m, pinmap.parse_balls(PKG_TEXT))
-        for text in (">DQ0<", ">DQ1<", ">DQS0<", ">DQS0N<", ">CLK<", ">CLKN<",
-                     "C A3", "A C1", "XCTRL0", "Bank 3", "Bank 4", "toy.upc"):
+        for text in (
+            ">DQ0<",
+            ">DQ1<",
+            ">DQS0<",
+            ">DQS0N<",
+            ">CLK<",
+            ">CLKN<",
+            "C A3",
+            "A C1",
+            "XCTRL0",
+            "Bank 3",
+            "Bank 4",
+            "toy.upc",
+        ):
             self.assertIn(text, page)
         self.assertIn('stroke-dasharray="5 3"', page)
 

@@ -1,4 +1,4 @@
-"""Launch HqFpga tools and resolve tool paths."""
+"""Launch HqFpga tools and resolve the selected installation."""
 
 import os
 import subprocess
@@ -10,48 +10,62 @@ from .utils import wait_process
 
 
 def side_log_dir() -> str:
-    """Fixed directory for internal side-session hqfpga logs.  Without
-    -outdir hqfpga writes hqfpga.log into its cwd — for the wrapped side
-    sessions (doctor/udev/device/pincsv/...) that is the user's cwd, which
-    used to pollute every project the tool touched."""
+    """Fixed directory for internal side-session hqfpga logs.
+
+    Without -outdir hqfpga writes hqfpga.log into the user's cwd for wrapped
+    side sessions (doctor/udev/device/pincsv/...), which polluted every
+    project the tool touched.
+    """
     d = os.path.join(tempfile.gettempdir(), "hqbuddy", "hq_logs")
     os.makedirs(d, exist_ok=True)
     return d
 
 
 def side_session_cmd(hqfpga_path: str, tcl_path: str) -> list:
-    """hqfpga command line for internal side sessions: the session log goes
-    to %TEMP%/hqbuddy/hq_logs/hqfpga.log (last session wins) instead of the
+    """Command line for internal side sessions.
+
+    The session log goes to %TEMP%/hqbuddy/hq_logs/hqfpga.log instead of the
     user's cwd.  Only for capture-and-parse sessions; product flows (-build,
-    -flow, -cmd passthrough) keep native cwd semantics."""
-    return [hqfpga_path, "-outdir", side_log_dir(), "-log", "hqfpga.log",
-            "-cmd", tcl_path]
+    -flow, -cmd passthrough) keep native cwd semantics.
+    """
+    return [hqfpga_path, "-outdir", side_log_dir(), "-log", "hqfpga.log", "-cmd", tcl_path]
+
+
+def resolve_selection(cfg: dict | None = None) -> dict:
+    """Return the full unified selection result for the current configuration."""
+    return scanner.resolve_selection(cfg)
 
 
 def resolve_hqfpga_version() -> dict | None:
-    """
-    Resolve the selected (or latest) HqFPGA version dict.
-
-    Returns:
-        Version dict, or None if no versions found.
-    """
-    cfg = config.load_config()
-    versions = scanner.scan_all(cfg)
-    if not versions:
-        return None
-    return scanner.get_selected_version(versions, cfg.get("selected_build"))
+    """Resolve the selected installation version dict, or None when unavailable."""
+    selection = scanner.resolve_selection(config.load_config())
+    return selection.get("version")
 
 
 def resolve_hqfpga_root() -> str | None:
-    """Resolve the selected (or latest) HqFPGA install root path."""
+    """Resolve the selected HqFpga install root path."""
     v = resolve_hqfpga_version()
-    return v['path'] if v else None
+    return v["path"] if v else None
+
+
+def selection_error() -> tuple[str, str]:
+    """Return ``(message, next)`` for the currently failing selection."""
+    try:
+        selection = scanner.resolve_selection(config.load_config())
+    except config.ConfigError as exc:
+        return str(exc), "hqbuddy -cfg edit"
+    return (
+        selection.get("message") or "No HqFpga installation found.",
+        selection.get("next") or "hqbuddy -cfg scan",
+    )
 
 
 def die_no_versions() -> None:
-    """Print the standard 'no versions' error and exit."""
-    print("Error: no HqFPGA versions found.")
-    print("Tip: Use 'hqbuddy -cfg' to edit the scan roots in config.json.")
+    """Print the standard selection failure and exit non-zero."""
+    message, next_step = selection_error()
+    print("Error: " + message, file=sys.stderr)
+    if next_step:
+        print("Next: " + next_step, file=sys.stderr)
     sys.exit(1)
 
 
@@ -64,40 +78,42 @@ def require_hqfpga_version() -> dict:
 
 
 def launch_tool(version: dict, tool: str, extra_args: list) -> None:
-    """
-    Launch hqfpga, hqui, hqdnload, or cable for a given version.
+    """Launch hqfpga, hqui, hqdnload, or cable for a given version.
 
     Args:
         version: Version dict from scanner.
         tool: 'hqfpga', 'hqui', 'hqdnload', or 'cable'.
         extra_args: Additional command-line arguments to pass to the tool.
     """
-    tool_key = f'{tool}_path'
-    has_key = f'has_{tool}'
+    tool_key = f"{tool}_path"
+    has_key = f"has_{tool}"
 
     if tool_key not in version:
-        print(f"Error: Unknown tool '{tool}'")
+        print(f"Error: Unknown tool '{tool}'", file=sys.stderr)
         sys.exit(1)
 
     if not version.get(has_key, False):
-        print(f"Error: {tool}.exe not found in {version['path']}")
+        print(f"Error: {tool}.exe not found in {version['path']}", file=sys.stderr)
         sys.exit(1)
 
     exe_path = version[tool_key]
     if not os.path.exists(exe_path):
-        print(f"Error: Executable not found: {exe_path}")
+        print(f"Error: Executable not found: {exe_path}", file=sys.stderr)
         sys.exit(1)
 
     cmd = [exe_path] + extra_args
 
     try:
-        if tool in ('hqui', 'hqdnload'):
+        if tool in ("hqui", "hqdnload"):
             # Electron can reattach to the parent's console after DETACHED_PROCESS.
             # Give HQUI a hidden console and explicit NUL handles instead.
-            if tool == 'hqui':
+            if tool == "hqui":
                 subprocess.Popen(
-                    cmd, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    cmd,
+                    creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     close_fds=True,
                 )
             else:
@@ -109,5 +125,5 @@ def launch_tool(version: dict, tool: str, extra_args: list) -> None:
             proc = subprocess.Popen(cmd)
             wait_process(proc)
     except Exception as e:
-        print(f"Error launching {tool}: {e}")
+        print(f"Error launching {tool}: {e}", file=sys.stderr)
         sys.exit(1)

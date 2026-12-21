@@ -1,33 +1,44 @@
+import json
 import tempfile
 import unittest
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from hqbuddy import insight_x as x, xinstrument as xi, xhardware as hw
+from hqbuddy import insight_x as x
+from hqbuddy import xhardware as hw
+from hqbuddy import xinstrument as xi
 
 
 def module(name, insts, *signals):
-    return {"module": {"name": name, "inst_mod": [
-        {"inst_name": i, "mod_name": m} for i, m in insts]},
-        "normal_signals": [{"name": n, "range_msb": hi, "range_lsb": 0} for n, hi in signals]}
+    return {
+        "module": {"name": name, "inst_mod": [{"inst_name": i, "mod_name": m} for i, m in insts]},
+        "normal_signals": [{"name": n, "range_msb": hi, "range_lsb": 0} for n, hi in signals],
+    }
 
 
 @pytest.fixture
 def tree():
-    return xi.hierarchy([
-        module("top", [("a", "mid"), ("b", "mid")], ("clk", 0)),
-        module("mid", [("u", "leaf[1]")], ("go", 0)),
-        module("leaf[1]", [], ("en", 0), ("q", 7)),
-        module("unused", [], ("absent", 0))], "top")
+    return xi.hierarchy(
+        [
+            module("top", [("a", "mid"), ("b", "mid")], ("clk", 0)),
+            module("mid", [("u", "leaf[1]")], ("go", 0)),
+            module("leaf[1]", [], ("en", 0), ("q", 7)),
+            module("unused", [], ("absent", 0)),
+        ],
+        "top",
+    )
 
 
 @pytest.fixture
 def config():
-    return dict(clock="top/clk", period_ns=10, watch={"count": "top/b/u/q[5:3]"},
-                drive={"left": "top/a/u/en", "right": "top/b/u/en"})
+    return dict(
+        clock="top/clk",
+        period_ns=10,
+        watch={"count": "top/b/u/q[5:3]"},
+        drive={"left": "top/a/u/en", "right": "top/b/u/en"},
+    )
 
 
 RTL = r"""module top( clk );
@@ -62,12 +73,22 @@ def test_instance_specialization_and_single_core(tree, config):
         xi.instrument(RTL + "JTAGF tap();", tree, spec, 1)
 
 
-@pytest.mark.parametrize("field, value", [
-    ("watch", {"left": "top/clk"}), ("watch", {"bad": "top/b/u/q[8]"}),
-    ("clock", "top/a/u/q"), ("clock", "top/b/u/en"),
-    ("drive", {"x": "top/clk"}), ("drive", {"x": "top/a/u/en[0]"}),
-    ("depth", 234), ("position", 1023), ("period_ns", float("nan")),
-    ("watch", {"bad": "top/absent"}), ("watch", {"AND": "top/clk"})])
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("watch", {"left": "top/clk"}),
+        ("watch", {"bad": "top/b/u/q[8]"}),
+        ("clock", "top/a/u/q"),
+        ("clock", "top/b/u/en"),
+        ("drive", {"x": "top/clk"}),
+        ("drive", {"x": "top/a/u/en[0]"}),
+        ("depth", 234),
+        ("position", 1023),
+        ("period_ns", float("nan")),
+        ("watch", {"bad": "top/absent"}),
+        ("watch", {"AND": "top/clk"}),
+    ],
+)
 def test_invalid_plans(tree, config, field, value):
     with pytest.raises(ValueError):
         xi.plan(tree, {**config, field: value})
@@ -75,7 +96,7 @@ def test_invalid_plans(tree, config, field, value):
 
 def test_reject_output_override(tree, config):
     config["drive"] = {"bad": "top/a/u/q"}
-    with pytest.raises(ValueError, match="输入端口"):
+    with pytest.raises(ValueError, match="input port"):
         xi.instrument(RTL, tree, xi.plan(tree, config), 1)
 
 
@@ -91,7 +112,7 @@ def test_partial_write_release_tag_and_bit_order(tree, config):
     assert read["active"] == dict(left=0, right=1)
     assert x.update(spec, w, ["right"], True) == 2
     assert x.update(spec, w, [], True) == 0
-    with pytest.raises(ValueError, match="标识"):
+    with pytest.raises(ValueError, match="Hardware ID"):
         x.decode(spec, bits, 124)
     for bad in (["left=-1"], ["right=2"], ["count=1"], ["left=0", "left=1"]):
         with pytest.raises(ValueError):
@@ -100,8 +121,10 @@ def test_partial_write_release_tag_and_bit_order(tree, config):
 
 def test_command_frame_preserves_drive_only_in_tdi(tmp_path):
     f = tmp_path / "arm.svf"
-    f.write_text("SIR 8 TDI (13);\nSDR 10 TDI (243) TDO (243) MASK (000);\n"
-                 "SIR 8 TDI (14);\nSDR 10 TDI (000);\n")
+    f.write_text(
+        "SIR 8 TDI (13);\nSDR 10 TDI (243) TDO (243) MASK (000);\n"
+        "SIR 8 TDI (14);\nSDR 10 TDI (000);\n"
+    )
     hw._pad_la_command_frames(str(f), 4, command_ir=0x13, drive=14)
     assert "SDR 14 TDI (2437) TDO (2430) MASK (0000);" in f.read_text()
     assert "SDR 10 TDI (000);" in f.read_text()
@@ -119,8 +142,13 @@ def test_capture_timeout_restores_previous_vector(tmp_path, tree, config, monkey
 
     monkeypatch.setattr(x.insight, "run_capture", timeout)
     with pytest.raises(SystemExit):
-        x.capture("test", {"spec": spec}, tmp_path,
-                  SimpleNamespace(when=None, force=True, timeout=1, assign=["right=1"]), {"vector": 2})
+        x.capture(
+            "test",
+            {"spec": spec},
+            tmp_path,
+            SimpleNamespace(when=None, force=True, timeout=1, assign=["right=1"]),
+            {"vector": 2},
+        )
     assert calls == [14, 2]
 
 
@@ -138,7 +166,12 @@ def test_nested_include_and_manifest_tampering(tmp_path, monkeypatch):
     src.write_text("first")
     (folder / "hqins_run/hq_srcfile.f").write_text(str(src), encoding="utf8")
     project = tmp_path / "p.hqprj"
-    m = dict(build_id="run_test", dependencies=x.dependencies(folder), project=str(project), fingerprint="sig")
+    m = dict(
+        build_id="run_test",
+        dependencies=x.dependencies(folder),
+        project=str(project),
+        fingerprint="sig",
+    )
     monkeypatch.setattr(x, "fingerprint", lambda *args: "sig")
     assert x.fresh_build(project, {}, {}, m)
     src.write_text("second")
@@ -149,14 +182,16 @@ def test_nested_include_and_manifest_tampering(tmp_path, monkeypatch):
     x.save_json(tmp_path / "current.json", dict(id="run_test", sha256=x.digest(manifest)))
     assert x.current(tmp_path)[1] == m
     manifest.write_text("{}")
-    with pytest.raises(ValueError, match="清单"):
+    with pytest.raises(ValueError, match="manifest"):
         x.current(tmp_path)
 
 
 def test_alias_wave_summary(tmp_path):
     f = tmp_path / "raw.vcd"
-    f.write_text("$var wire 2 ! top/probe0[1:0] $end\n$enddefinitions $end\n"
-                 "#0\nb00 !\n#1\nb10 !\n#2\nb01 !\n")
+    f.write_text(
+        "$var wire 2 ! top/probe0[1:0] $end\n$enddefinitions $end\n"
+        "#0\nb00 !\n#1\nb10 !\n#2\nb01 !\n"
+    )
     spec = {"position": 1, "probes": [{"port": "probe0", "alias": "sample", "width": 2}]}
     summary = x.describe_capture(f, spec)
     assert summary["changes"]["sample"] == 2
@@ -166,18 +201,23 @@ def test_alias_wave_summary(tmp_path):
 
 class JointCaptureFrameTests(unittest.TestCase):
     def test_only_la_command_register_gets_zero_vio_field(self):
-        pure = ("SIR 8 TDI (E0);\nSDR 32 TDI (00000000) TDO (0C30C7FD) MASK (FFFFFFFF);\n"
-                "SIR 8 TDI (32);\nSDR 10 TDI (227);\n"
-                "SDR 10 TDI (223) TDO (223) MASK (000);\n"
-                "SIR 8 TDI (38);\nSDR 10 TDI (304);\n")
+        pure = (
+            "SIR 8 TDI (E0);\nSDR 32 TDI (00000000) TDO (0C30C7FD) MASK (FFFFFFFF);\n"
+            "SIR 8 TDI (32);\nSDR 10 TDI (227);\n"
+            "SDR 10 TDI (223) TDO (223) MASK (000);\n"
+            "SIR 8 TDI (38);\nSDR 10 TDI (304);\n"
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "arm.svf"
             path.write_text(pure, encoding="ascii")
             hw._pad_la_command_frames(str(path), 5)
-            self.assertEqual(path.read_text(encoding="ascii"),
-                             pure.replace("SDR 10 TDI (227)", "SDR 15 TDI (44E0)")
-                                 .replace("SDR 10 TDI (223) TDO (223) MASK (000)",
-                                          "SDR 15 TDI (4460) TDO (4460) MASK (0000)"))
+            self.assertEqual(
+                path.read_text(encoding="ascii"),
+                pure.replace("SDR 10 TDI (227)", "SDR 15 TDI (44E0)").replace(
+                    "SDR 10 TDI (223) TDO (223) MASK (000)",
+                    "SDR 15 TDI (4460) TDO (4460) MASK (0000)",
+                ),
+            )
 
     def test_unrecognized_frame_is_rejected_before_file_changes(self):
         contents = "SIR 8 TDI (32);\nSDR 11 TDI (227);\n"
@@ -196,12 +236,13 @@ def test_verify_only_accepted_build_files(tmp_path, target):
     ip = tmp_path / "hbix_debug.hqip"
     bit.write_bytes(b"accepted")
     ip.write_bytes(b"contract")
-    m = dict(outputs=dict(bin=str(bit), bin_sha256=x.digest(bit),
-                          vla=dict(contract_sha256=x.digest(ip))))
+    m = dict(
+        outputs=dict(bin=str(bit), bin_sha256=x.digest(bit), vla=dict(contract_sha256=x.digest(ip)))
+    )
     (tmp_path / "other.hqip").write_bytes(b"unrelated")
     hw.verify(tmp_path, m)
     (bit if target == bit.name else ip).write_bytes(b"changed")
-    with pytest.raises(ValueError, match="校验失败"):
+    with pytest.raises(ValueError, match="verification failed"):
         hw.verify(tmp_path, m)
 
 
@@ -209,14 +250,14 @@ def test_verify_only_accepted_build_files(tmp_path, target):
 def test_bad_readback_is_rejected(monkeypatch, tdo):
     monkeypatch.setattr(hw, "context", lambda prj: {})
     monkeypatch.setattr(hw, "transfer", lambda *args: tdo)
-    with pytest.raises(ValueError, match="读回"):
+    with pytest.raises(ValueError, match="readback"):
         hw.read("p", {"spec": {"inputs": 8}})
 
 
 def test_single_vector_bit_order(monkeypatch):
     monkeypatch.setattr(hw, "context", lambda prj: {})
     monkeypatch.setattr(hw, "transfer", lambda *args: ["01", "03"])
-    assert hw.read("p", {"spec": {"inputs": 8}}) == 0xc0
+    assert hw.read("p", {"spec": {"inputs": 8}}) == 0xC0
     assert "4'b0011" in hw.write_op(4, 3)
     with pytest.raises(ValueError):
         hw.write_op(4, 16)

@@ -3,15 +3,15 @@
 uint32_t TimingDelay = 0;
 
 /**
-* @brief 启动系统滴答定时器SysTick
-* @param 无
-* @retval 无
+* @brief Start the system tick timer SysTick
+* @param None
+* @retval None
 */
 void SysTick_Init(void)
 {
-	/* SystemFrequency / 1000 1ms 中断一次
-	* SystemFrequency / 100000 10us 中断一次
-	* SystemFrequency / 1000000 1us 中断一次
+	/* SystemFrequency / 1000: interrupt every 1ms
+	* SystemFrequency / 100000: interrupt every 10us
+	* SystemFrequency / 1000000: interrupt every 1us
 	*/
 	if (SysTick_Config(SystemCoreClock / 1000)) {
 	/* Capture error */
@@ -20,10 +20,10 @@ void SysTick_Init(void)
 }
 
 /**
-* @brief us 延时程序,10us 为一个单位
+* @brief Microsecond delay routine, with 10us as one unit
 * @param
-* @arg nTime: Delay_us( 1 ) 则实现的延时为1 * 10us = 10us
-* @retval 无
+* @arg nTime: Delay_us( 1 ) produces a delay of 1 * 10us = 10us
+* @retval None
 */
 void Delay_ms(uint32_t nTime)
 {

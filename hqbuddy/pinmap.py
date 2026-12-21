@@ -51,27 +51,49 @@ _DIFF_P_RE = re.compile(r"(?<![A-Z])D(_|$)|LVDS|TMDS|PPDS|RSDS", re.I)
 _DIFF_TAG_RE = re.compile(r"BDQSN?\d_\d")
 _SITE_PARTNER = {"A": "B", "B": "A", "C": "D", "D": "C"}
 
-HARD_COLOR = "#c62828"      # hard tiles embedded in an IO row (DDRCTRL ...)
+HARD_COLOR = "#c62828"  # hard tiles embedded in an IO row (DDRCTRL ...)
 BANK_COLOR = "#dce6f1"
-OTHER_COLOR = "#e4e7ec"     # IO tiles of banks that are not drawn
+OTHER_COLOR = "#e4e7ec"  # IO tiles of banks that are not drawn
 UNUSED_COLOR = "#e4e7ec"
 # group colours, assigned by descending pin count
-PALETTE = ["#4472c4", "#b03a9e", "#4e9a5e", "#e8a33d", "#8064a8", "#2a9d8f",
-           "#7b6f64", "#d98cb3", "#5b7fa6", "#8fbf5f", "#1f4e79", "#6c5b7b",
-           "#1f7a8c", "#a24936", "#5e6f2e", "#9b59b6"]
+PALETTE = [
+    "#4472c4",
+    "#b03a9e",
+    "#4e9a5e",
+    "#e8a33d",
+    "#8064a8",
+    "#2a9d8f",
+    "#7b6f64",
+    "#d98cb3",
+    "#5b7fa6",
+    "#8fbf5f",
+    "#1f4e79",
+    "#6c5b7b",
+    "#1f7a8c",
+    "#a24936",
+    "#5e6f2e",
+    "#9b59b6",
+]
 # Signal-name keywords -> fixed colour (checked in order, so DQS never falls
 # into the DQ rule): memory-style buses get the same colours on every design.
-KEYWORD_COLORS = [("dqs", "#b03a9e"), ("dq", "#4472c4"), ("addr", "#4e9a5e"),
-                  ("ba", "#a9d18e"), ("dm", "#8064a8"), ("clk", "#e8a33d")]
+KEYWORD_COLORS = [
+    ("dqs", "#b03a9e"),
+    ("dq", "#4472c4"),
+    ("addr", "#4e9a5e"),
+    ("ba", "#a9d18e"),
+    ("dm", "#8064a8"),
+    ("clk", "#e8a33d"),
+]
 
-TW, SH, BH = 64, 44, 26     # panel: tile column width, site cell height, band height
-U = 9                       # overview: pixels per tile-grid column
-CU, CH = 84, 24             # overview: minimum width / height of a hard-tile block
-PANEL_REACH = 16            # columns looked past a bank for neighbouring hard tiles
-GAP_AFTER = 6               # a hole wider than one IO tile slot (3 columns) is shown as "…"
+TW, SH, BH = 64, 44, 26  # panel: tile column width, site cell height, band height
+U = 9  # overview: pixels per tile-grid column
+CU, CH = 84, 24  # overview: minimum width / height of a hard-tile block
+PANEL_REACH = 16  # columns looked past a bank for neighbouring hard tiles
+GAP_AFTER = 6  # a hole wider than one IO tile slot (3 columns) is shown as "…"
 
 
 # --------------------------------------------------------------------- model
+
 
 def base_name(signal: str) -> str:
     """'em_ddr_dq[12]' -> 'em_ddr_dq'."""
@@ -90,8 +112,8 @@ def group_labels(signals: list) -> dict:
     bases = sorted({base_name(s) for s in signals})
     leaves = [b.rsplit("/", 1)[-1] for b in bases]
     pre = os.path.commonprefix(leaves) if len(leaves) > 1 else ""
-    pre = pre[:max(pre.rfind("_"), -1) + 1]
-    return {b: (leaf[len(pre):] or leaf).upper() for b, leaf in zip(bases, leaves)}
+    pre = pre[: max(pre.rfind("_"), -1) + 1]
+    return {b: (leaf[len(pre) :] or leaf).upper() for b, leaf in zip(bases, leaves)}
 
 
 def pin_label(signal: str, labels: dict) -> str:
@@ -106,8 +128,7 @@ def match_signals(signals: list, pattern: str) -> list:
     for s in signals:
         leaf = s.rsplit("/", 1)[-1]
         for name in (s, leaf):
-            if (name == pattern or name.startswith(pattern)
-                    or fnmatch.fnmatchcase(name, pattern)):
+            if name == pattern or name.startswith(pattern) or fnmatch.fnmatchcase(name, pattern):
                 out.append(s)
                 break
     return out
@@ -122,8 +143,12 @@ def parse_balls(pkg_text: str) -> dict:
             continue
         io, _site, tile, bank, desc = (g.strip() for g in m.groups())
         t = _PKG_TILE_RE.match(tile)
-        balls[io] = {"tile": t.group(1) if t else tile,
-                     "site": t.group(2) if t else "", "bank": bank, "desc": desc}
+        balls[io] = {
+            "tile": t.group(1) if t else tile,
+            "site": t.group(2) if t else "",
+            "bank": bank,
+            "desc": desc,
+        }
     return balls
 
 
@@ -135,8 +160,11 @@ def edge_items(site_grid: list) -> dict:
     left to right in device-architecture coordinates."""
     edges = {}
     for r, row in enumerate(site_grid):
-        items = [(c, "io" if _IO_TILE_RE.fullmatch(v) else "hard", v)
-                 for c, v in enumerate(row) if v not in (".", "")]
+        items = [
+            (c, "io" if _IO_TILE_RE.fullmatch(v) else "hard", v)
+            for c, v in enumerate(row)
+            if v not in (".", "")
+        ]
         if any(k == "io" for _, k, _ in items):
             edges[r] = sorted(items)
     return edges
@@ -182,8 +210,9 @@ def resolve_negatives(entries: list, balls: dict) -> dict:
         m = _DIFF_TAG_RE.search(b["desc"])
         if m:
             tag = m.group(0)
-            n = by_tag.get(tag.replace("BDQSN", "BDQS") if "BDQSN" in tag
-                           else tag.replace("BDQS", "BDQSN"))
+            n = by_tag.get(
+                tag.replace("BDQSN", "BDQS") if "BDQSN" in tag else tag.replace("BDQS", "BDQSN")
+            )
             if n and n != e["ball"]:
                 neg[e["ball"]] = n
     return neg
@@ -196,11 +225,12 @@ def package_grid(balls: dict):
     rows = {m.group(1) for m in named}
     # BGA rows are one or two letters (A..Y, AA..); 'PIN1'/'IO13' style
     # names of other packages match the pattern but have longer row labels
-    if (not named or len(named) < 0.9 * len(balls) or len(rows) < 2
-            or max(len(r) for r in rows) > 2):
+    if not named or len(named) < 0.9 * len(balls) or len(rows) < 2 or max(len(r) for r in rows) > 2:
         return None
     # BGA rows run A..Y (I, O, ... skipped) then AA, AB, ...: single letters first
-    return sorted({m.group(1) for m in named}, key=lambda r: (len(r), r)),         max(int(m.group(2)) for m in named)
+    return sorted({m.group(1) for m in named}, key=lambda r: (len(r), r)), max(
+        int(m.group(2)) for m in named
+    )
 
 
 def bank_panel(bank: str, row: int, items: list, own: set) -> dict:
@@ -231,8 +261,7 @@ def bank_panel(bank: str, row: int, items: list, own: set) -> dict:
             cols.append(("gap", "", c))
         cols.append(("tile" if k == "io" else "hard", n, c))
         last = c
-    return {"bank": bank, "row": row, "cols": cols,
-            "span": (min(cols_own), max(cols_own))}
+    return {"bank": bank, "row": row, "cols": cols, "span": (min(cols_own), max(cols_own))}
 
 
 def assign_colors(order: list) -> dict:
@@ -270,14 +299,24 @@ def build_model(entries: list, balls: dict, site_grid: list, select) -> dict:
     pins = {}
     for e in chosen:
         b = balls.get(e["ball"])
-        pins[e["ball"]] = {"label": pin_label(e["signal"], labels), "ball": e["ball"],
-                           "group": base_name(e["signal"]), "signal": e["signal"],
-                           "attrs": " ".join("%s=%s" % kv for kv in e["attrs"]),
-                           "constrained": True, "bank": b["bank"] if b else ""}
+        pins[e["ball"]] = {
+            "label": pin_label(e["signal"], labels),
+            "ball": e["ball"],
+            "group": base_name(e["signal"]),
+            "signal": e["signal"],
+            "attrs": " ".join("%s=%s" % kv for kv in e["attrs"]),
+            "constrained": True,
+            "bank": b["bank"] if b else "",
+        }
     for p, n in neg.items():
-        pins[n] = dict(pins[p], label=pins[p]["label"] + "N", ball=n,
-                       signal="(N of %s)" % pins[p]["signal"],
-                       constrained=False, bank=balls[n]["bank"])
+        pins[n] = dict(
+            pins[p],
+            label=pins[p]["label"] + "N",
+            ball=n,
+            signal="(N of %s)" % pins[p]["signal"],
+            constrained=False,
+            bank=balls[n]["bank"],
+        )
 
     sites = tile_balls(balls)
     edges = edge_items(site_grid)
@@ -288,25 +327,43 @@ def build_model(entries: list, balls: dict, site_grid: list, select) -> dict:
 
     panels = []
     for row, items in sorted(edges.items()):
-        for bank in sorted({bk for _c, _k, n in items for bk in tile_bank.get(n, ())},
-                           key=lambda bk: (len(bk), bk)):
+        for bank in sorted(
+            {bk for _c, _k, n in items for bk in tile_bank.get(n, ())}, key=lambda bk: (len(bk), bk)
+        ):
             own = {n for _c, k, n in items if k == "io" and bank in tile_bank.get(n, ())}
-            hit = any(p["bank"] == bank for n in own
-                      for p in (pins[b] for b in sites.get(n, {}).values() if b in pins))
+            hit = any(
+                p["bank"] == bank
+                for n in own
+                for p in (pins[b] for b in sites.get(n, {}).values() if b in pins)
+            )
             if own and hit:
                 panels.append(bank_panel(bank, row, items, own))
-    return {"pins": pins, "groups": labels, "counts": counts, "colors": colors,
-            "neg": neg, "edges": edges, "sites": sites, "tile_bank": tile_bank,
-            "panels": panels, "n_total": len(entries), "n_chosen": len(chosen),
-            "missing": [e["signal"] for e in chosen if e["ball"] not in balls],
-            "unplaced": [e["signal"] for e in chosen
-                         if e["ball"] in balls and balls[e["ball"]]["tile"] not in edge_tiles]}
+    return {
+        "pins": pins,
+        "groups": labels,
+        "counts": counts,
+        "colors": colors,
+        "neg": neg,
+        "edges": edges,
+        "sites": sites,
+        "tile_bank": tile_bank,
+        "panels": panels,
+        "n_total": len(entries),
+        "n_chosen": len(chosen),
+        "missing": [e["signal"] for e in chosen if e["ball"] not in balls],
+        "unplaced": [
+            e["signal"]
+            for e in chosen
+            if e["ball"] in balls and balls[e["ball"]]["tile"] not in edge_tiles
+        ],
+    }
 
 
 # ------------------------------------------------------------------ rendering
 
+
 def _luma(hex_color: str) -> int:
-    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    r, g, b = (int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
     return (299 * r + 587 * g + 114 * b) // 1000
 
 
@@ -320,17 +377,20 @@ def _pin_tip(p: dict) -> str:
 
 
 def _dashed(p: dict, scale: str) -> str:
-    return "" if p["constrained"] else (
-        ' stroke="#fff" stroke-width="2.5" stroke-dasharray="%s"' % scale)
+    return (
+        ""
+        if p["constrained"]
+        else (' stroke="#fff" stroke-width="2.5" stroke-dasharray="%s"' % scale)
+    )
 
 
 def _edge_title(row: int, rows: list) -> str:
-    """'上边' / '下边' for the outermost IO rows, else just the row number."""
+    """'top' / 'bottom' for the outermost IO rows, else just the row number."""
     if len(rows) > 1 and row == rows[0]:
-        return "上边（IO 行 %d）" % row
+        return "top (IO row %d)" % row
     if len(rows) > 1 and row == rows[-1]:
-        return "下边（IO 行 %d）" % row
-    return "IO 行 %d" % row
+        return "bottom (IO row %d)" % row
+    return "IO row %d" % row
 
 
 def _overview(row: int, items: list, model: dict) -> str:
@@ -357,8 +417,9 @@ def _overview(row: int, items: list, model: dict) -> str:
     out = []
     for (c, k, n), (x, w) in zip(items, xs):
         if k == "hard":
-            out.append('<rect x="%d" y="0" width="%d" height="%d" fill="%s"/>'
-                       % (x, w, CH, HARD_COLOR))
+            out.append(
+                '<rect x="%d" y="0" width="%d" height="%d" fill="%s"/>' % (x, w, CH, HARD_COLOR)
+            )
             out.append('<text x="%d" y="16" class="hdr">%s</text>' % (x + w / 2, escape(n)))
             continue
         own = sorted(tile_bank.get(n, ()))
@@ -368,17 +429,24 @@ def _overview(row: int, items: list, model: dict) -> str:
         out.append('<rect x="%d" y="4" width="%d" height="18" fill="%s"/>' % (x, w, fill))
         hit = next((pins[b] for b in sites.get(n, {}).values() if b in pins), None)
         if hit:
-            out.append('<rect x="%d" y="4" width="%d" height="18" fill="none" stroke="%s" stroke-width="2"/>'
-                       % (x, w, model["colors"][hit["group"]]))
+            out.append(
+                '<rect x="%d" y="4" width="%d" height="18" fill="none" stroke="%s" stroke-width="2"/>'
+                % (x, w, model["colors"][hit["group"]])
+            )
     for p in panels:
-        tiles = [i for i, (c, k, n) in enumerate(items)
-                 if k == "io" and p["bank"] in tile_bank.get(n, ())]
+        tiles = [
+            i
+            for i, (c, k, n) in enumerate(items)
+            if k == "io" and p["bank"] in tile_bank.get(n, ())
+        ]
         a, z = xs[tiles[0]][0], xs[tiles[-1]][0] + xs[tiles[-1]][1]
         out.append('<rect x="%d" y="30" width="%d" height="5" fill="#90a4ae"/>' % (a, z - a))
         out.append('<text x="%d" y="49" class="tn">Bank %s</text>' % ((a + z) / 2, p["bank"]))
-    return ('<h2>IO 行全貌 — %s</h2><div class="x"><svg width="%d" height="54" '
-            'style="max-width:none">%s</svg></div>'
-            % (_edge_title(row, sorted(model["edges"])), x + 2, "".join(out)))
+    return (
+        '<h2>IO Row Overview — %s</h2><div class="x"><svg width="%d" height="54" '
+        'style="max-width:none">%s</svg></div>'
+        % (_edge_title(row, sorted(model["edges"])), x + 2, "".join(out))
+    )
 
 
 def _panel(pnl: dict, model: dict, balls: dict, rows: list) -> str:
@@ -392,53 +460,80 @@ def _panel(pnl: dict, model: dict, balls: dict, rows: list) -> str:
     W = x
     Y0, YT, YS = 18, 18 + BH + 20, 18 + BH + 24
     H = YS + 4 * SH + 6
-    parts = ['<rect x="0" y="0" width="%d" height="18" fill="url(#hatch)"/>' % W,
-             '<text x="%d" y="13" class="die">die core</text>' % (W / 2)]
+    parts = [
+        '<rect x="0" y="0" width="%d" height="18" fill="url(#hatch)"/>' % W,
+        '<text x="%d" y="13" class="die">die core</text>' % (W / 2),
+    ]
     for kind, name, c in cols:
         x, w = xs[c], TW if kind != "gap" else 26
         if kind == "gap":
             parts.append('<text x="%d" y="%d" class="tn">…</text>' % (x + w / 2, YT))
             continue
         if kind == "hard":
-            parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>'
-                         % (x, Y0, w, BH, HARD_COLOR))
+            parts.append(
+                '<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>'
+                % (x, Y0, w, BH, HARD_COLOR)
+            )
         else:
-            parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>'
-                         % (x, Y0, w, BH,
-                            BANK_COLOR if bank in tile_bank.get(name, ()) else OTHER_COLOR))
+            parts.append(
+                '<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>'
+                % (x, Y0, w, BH, BANK_COLOR if bank in tile_bank.get(name, ()) else OTHER_COLOR)
+            )
         parts.append('<text x="%d" y="%d" class="tn">%s</text>' % (x + w / 2, YT, escape(name)))
         if kind == "hard":
-            parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s" '
-                         'data-tip="%s：IO 行内夹在 IO tile 之间的硬核 tile"/>'
-                         % (x, YS, w, 4 * SH, HARD_COLOR, escape(name)))
+            parts.append(
+                '<rect x="%d" y="%d" width="%d" height="%d" fill="%s" '
+                'data-tip="%s: hard-core tile embedded between IO tiles in the IO row"/>'
+                % (x, YS, w, 4 * SH, HARD_COLOR, escape(name))
+            )
             continue
         for i, site in enumerate("ABCD"):
             y = YS + i * SH
             ball = sites.get(name, {}).get(site)
             if ball is None:
-                parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="#f7f7f5"/>'
-                             % (x, y, w, SH - 2))
+                parts.append(
+                    '<rect x="%d" y="%d" width="%d" height="%d" fill="#f7f7f5"/>'
+                    % (x, y, w, SH - 2)
+                )
                 continue
             p = pins.get(ball)
             if p:
                 f = model["colors"][p["group"]]
-                parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s"%s data-tip="%s"/>'
-                             % (x, y, w, SH - 2, f, _dashed(p, "5 3"), _pin_tip(p)))
-                parts.append('<text x="%d" y="%d" class="sig" fill="%s">%s</text>'
-                             % (x + w / 2, y + 18, _fg(f), escape(p["label"])))
+                parts.append(
+                    '<rect x="%d" y="%d" width="%d" height="%d" fill="%s"%s data-tip="%s"/>'
+                    % (x, y, w, SH - 2, f, _dashed(p, "5 3"), _pin_tip(p))
+                )
+                parts.append(
+                    '<text x="%d" y="%d" class="sig" fill="%s">%s</text>'
+                    % (x + w / 2, y + 18, _fg(f), escape(p["label"]))
+                )
             else:
-                parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s" '
-                             'data-tip="%s&lt;br&gt;bank %s（未分配）"/>'
-                             % (x, y, w, SH - 2, UNUSED_COLOR, ball, balls[ball]["bank"]))
-            parts.append('<text x="%d" y="%d" class="ball">%s</text>' % (x + w / 2, y + 35, site + " " + ball))
+                parts.append(
+                    '<rect x="%d" y="%d" width="%d" height="%d" fill="%s" '
+                    'data-tip="%s&lt;br&gt;bank %s (unassigned)"/>'
+                    % (x, y, w, SH - 2, UNUSED_COLOR, ball, balls[ball]["bank"])
+                )
+            parts.append(
+                '<text x="%d" y="%d" class="ball">%s</text>'
+                % (x + w / 2, y + 35, site + " " + ball)
+            )
     a, z = pnl["span"]
-    parts.append('<text x="%d" y="%d" class="bank">Bank %s</text>'
-                 % ((xs[a] + xs[z] + TW) / 2, Y0 + 18, bank))
+    parts.append(
+        '<text x="%d" y="%d" class="bank">Bank %s</text>'
+        % ((xs[a] + xs[z] + TW) / 2, Y0 + 18, bank)
+    )
     for xx in (xs[a], xs[z] + TW):
-        parts.append('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="2.5"/>'
-                     % (xx, Y0, xx, H - 2, HARD_COLOR))
-    return ('<h2>Bank %s — %s</h2><div class="x"><svg width="%d" height="%d">%s</svg></div>'
-            % (bank, _edge_title(pnl["row"], rows), W, H, "".join(parts)))
+        parts.append(
+            '<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s" stroke-width="2.5"/>'
+            % (xx, Y0, xx, H - 2, HARD_COLOR)
+        )
+    return '<h2>Bank %s — %s</h2><div class="x"><svg width="%d" height="%d">%s</svg></div>' % (
+        bank,
+        _edge_title(pnl["row"], rows),
+        W,
+        H,
+        "".join(parts),
+    )
 
 
 def _package(model: dict, balls: dict) -> str:
@@ -455,20 +550,35 @@ def _package(model: dict, balls: dict) -> str:
             p = pins.get(ball)
             if p:
                 f = model["colors"][p["group"]]
-                cells.append('<rect x="%d" y="%d" width="30" height="30" rx="4" fill="%s"%s data-tip="%s"/>'
-                             '<text x="%d" y="%d" class="pkg" fill="%s">%s</text>'
-                             % (col * 30, ri * 30, f, _dashed(p, "4 3"), _pin_tip(p),
-                                col * 30 + 15, ri * 30 + 19, _fg(f), escape(p["label"])))
+                cells.append(
+                    '<rect x="%d" y="%d" width="30" height="30" rx="4" fill="%s"%s data-tip="%s"/>'
+                    '<text x="%d" y="%d" class="pkg" fill="%s">%s</text>'
+                    % (
+                        col * 30,
+                        ri * 30,
+                        f,
+                        _dashed(p, "4 3"),
+                        _pin_tip(p),
+                        col * 30 + 15,
+                        ri * 30 + 19,
+                        _fg(f),
+                        escape(p["label"]),
+                    )
+                )
             elif ball in balls:
-                cells.append('<circle cx="%d" cy="%d" r="4" fill="#c9cdd3" data-tip="%s"/>'
-                             % (col * 30 + 15, ri * 30 + 15, ball))
+                cells.append(
+                    '<circle cx="%d" cy="%d" r="4" fill="#c9cdd3" data-tip="%s"/>'
+                    % (col * 30 + 15, ri * 30 + 15, ball)
+                )
     W, H = (n_cols + 1) * 30 + 12, len(rows) * 30 + 12
-    return ('<h2>封装球图（顶视，A1 在左上角）</h2>'
-            '<div class="sub">虚线框 = N 端：UPC 只约束了 P 端，N 端按 P 端所在 tile 的配对 site 补出。</div>'
-            '<svg viewBox="0 0 %d %d" style="width:min(100%%,760px)">'
-            '<rect x="2" y="2" width="%d" height="%d" rx="14" fill="#e9ebee" stroke="#9aa0a6" stroke-width="1.5"/>'
-            '%s<circle cx="31" cy="31" r="11" fill="none" stroke="#000" stroke-width="1.5"/></svg>'
-            % (W, H, W - 4, H - 4, "".join(cells)))
+    return (
+        "<h2>Package Ball Map (top view, A1 at top-left)</h2>"
+        '<div class="sub">Dashed outline = N side: the UPC constrains only the P side; the N side is inferred from the paired site in the P side\'s tile.</div>'
+        '<svg viewBox="0 0 %d %d" style="width:min(100%%,760px)">'
+        '<rect x="2" y="2" width="%d" height="%d" rx="14" fill="#e9ebee" stroke="#9aa0a6" stroke-width="1.5"/>'
+        '%s<circle cx="31" cy="31" r="11" fill="none" stroke="#000" stroke-width="1.5"/></svg>'
+        % (W, H, W - 4, H - 4, "".join(cells))
+    )
 
 
 _CSS = """
@@ -495,31 +605,47 @@ def build_html(part: str, source: str, model: dict, balls: dict) -> str:
     """The complete page."""
     rows = sorted(model["edges"])
     order = sorted(model["groups"], key=lambda b: (-model["counts"][b], b))
-    legend = "".join('<span><i style="background:%s"></i>%s（%d）</span>'
-                     % (model["colors"][b], escape(model["groups"][b]), model["counts"][b])
-                     for b in order)
+    legend = "".join(
+        '<span><i style="background:%s"></i>%s (%d)</span>'
+        % (model["colors"][b], escape(model["groups"][b]), model["counts"][b])
+        for b in order
+    )
     if model["neg"]:
-        legend += ('<span><i style="background:#fff;border:2px dashed #000"></i>'
-                   'N 端（UPC 未约束，按 P 端配对补出，%d 个）</span>' % len(model["neg"]))
-    legend += ('<span><i style="background:%s"></i>IO 行内的硬核 tile（DDRCTRL 等）</span>'
-               '<span><i style="background:%s"></i>未分配的 IO</span>' % (HARD_COLOR, UNUSED_COLOR))
+        legend += (
+            '<span><i style="background:#fff;border:2px dashed #000"></i>'
+            "N side (unconstrained by UPC, inferred from P-side pairing, %d)</span>"
+            % len(model["neg"])
+        )
+    legend += (
+        '<span><i style="background:%s"></i>Hard-core tiles in IO rows (DDRCTRL, etc.)</span>'
+        '<span><i style="background:%s"></i>Unassigned IO</span>' % (HARD_COLOR, UNUSED_COLOR)
+    )
     overviews = "".join(_overview(r, model["edges"][r], model) for r in rows)
     panels = "".join(_panel(p, model, balls, rows) for p in model["panels"])
-    meta = ("器件 %s &middot; 约束源 %s &middot; pin.set 共 %d 条，画出 %d 条%s，补出 N 端 %d 个"
-            % (escape(part), escape(source), model["n_total"], model["n_chosen"],
-               ("，分布在 Bank " + " / ".join(p["bank"] for p in model["panels"]))
-               if model["panels"] else "", len(model["neg"])))
-    return """<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
-<title>%(title)s — 管脚位置图</title><style>%(css)s</style></head><body>
+    meta = (
+        "Device %s &middot; Constraint source %s &middot; %d pin.set entries, %d drawn%s, %d N sides inferred"
+        % (
+            escape(part),
+            escape(source),
+            model["n_total"],
+            model["n_chosen"],
+            (", in Banks " + " / ".join(p["bank"] for p in model["panels"]))
+            if model["panels"]
+            else "",
+            len(model["neg"]),
+        )
+    )
+    return """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>%(title)s — Pin Location Map</title><style>%(css)s</style></head><body>
 <svg width="0" height="0"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
 <rect width="6" height="6" fill="#eef1f4"/><line x1="0" y1="0" x2="0" y2="6" stroke="#d3dae2" stroke-width="2"/></pattern></defs></svg>
-<h1>%(part)s — 管脚位置图</h1>
+<h1>%(part)s — Pin Location Map</h1>
 <div class="sub">%(meta)s</div>
 <div class="legend">%(legend)s</div>
 %(overviews)s%(panels)s%(pkg)s
-<p class="note">坐标为 HqFpga 器件架构坐标（'udev.report 网格：自上而下为行、自左向右为列），与封装朝向的对应关系未核对；
-site A–D 按字母自上而下排列，未对应实际物理排布。列间的“…”是省略的无引脚 tile；
-全貌图里硬核 tile 的色块为了放下名称画得比实际宽，其余 tile 按真实列间距等比排列。</p>
+<p class="note">Coordinates use HqFpga device-architecture coordinates ('udev.report grid: rows top to bottom, columns left to right); their correspondence to the package orientation is unverified.
+sites A–D are listed alphabetically top to bottom and do not map to actual physical placement. The "..." between columns marks omitted pinless tiles;
+in the overview, hard-core tile blocks are drawn wider than actual so their names fit; all other tiles are scaled to true column spacing.</p>
 <div id="tip"></div>
 <script>
 const tip=document.getElementById('tip');
@@ -527,11 +653,19 @@ document.querySelectorAll('[data-tip]').forEach(e=>{e.addEventListener('mousemov
 tip.style.display='block';tip.style.left=(ev.clientX+14)+'px';tip.style.top=(ev.clientY+14)+'px';});
 e.addEventListener('mouseleave',()=>tip.style.display='none');});
 </script></body></html>""" % dict(
-        title=escape(part), css=_CSS, part=escape(part), meta=meta, legend=legend,
-        overviews=overviews, panels=panels, pkg=_package(model, balls))
+        title=escape(part),
+        css=_CSS,
+        part=escape(part),
+        meta=meta,
+        legend=legend,
+        overviews=overviews,
+        panels=panels,
+        pkg=_package(model, balls),
+    )
 
 
 # ----------------------------------------------------------------------- CLI
+
 
 def _single_project() -> str | None:
     cands = sorted(glob.glob("*.hqprj"))
@@ -541,8 +675,10 @@ def _single_project() -> str | None:
 def run_pinmap(args: list) -> None:
     """Entry for 'hqbuddy -pinmap [<.hqprj>|<.upc>] [-match <pattern>]
     [-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]'."""
-    usage = ("Usage: hqbuddy -pinmap [<.hqprj>|<.upc>] [-match <pattern>] "
-             "[-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]")
+    usage = (
+        "Usage: hqbuddy -pinmap [<.hqprj>|<.upc>] [-match <pattern>] "
+        "[-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]"
+    )
     target = out = part = pattern = None
     banks = None
     open_page = True
@@ -563,8 +699,9 @@ def run_pinmap(args: list) -> None:
             if flag == "-match":
                 pattern = val
             elif flag == "-bank":
-                banks = [re.sub(r"(?i)^bank\s*", "", b.strip())
-                        for b in val.split(",") if b.strip()]
+                banks = [
+                    re.sub(r"(?i)^bank\s*", "", b.strip()) for b in val.split(",") if b.strip()
+                ]
             elif flag == "-device":
                 part = val
             else:
@@ -586,7 +723,9 @@ def run_pinmap(args: list) -> None:
     if target is None:
         target = _single_project()
         if not target:
-            print("Error: 未指定 .hqprj/.upc 且当前目录不是唯一工程目录，请显式指定。")
+            print(
+                "Error: No .hqprj/.upc specified and the current directory is not a unique project directory; specify one explicitly."
+            )
             sys.exit(1)
     if not os.path.isfile(target):
         print(f"Error: file not found: {target}")
@@ -598,14 +737,18 @@ def run_pinmap(args: list) -> None:
         if not part:
             hq = _single_project()
             if not hq:
-                print("Error: 输入是 .upc 时无法确定器件——请给 -device <part>，"
-                      "或在含唯一 .hqprj 的目录下运行。")
+                print(
+                    "Error: Cannot determine the device from a .upc input—provide -device <part>, "
+                    "or run in a directory containing a single .hqprj."
+                )
                 sys.exit(1)
             part = device.get_device(hq)
     else:
         prj = parse_hqprj(target)
         if not prj["pc"]:
-            print("Error: 工程无 FILE_PC（物理约束）——没有可画的管脚分配。")
+            print(
+                "Error: Project has no FILE_PC (physical constraints)—no pin assignments to draw."
+            )
             sys.exit(1)
         upc_path = prj["pc"][0]
         work_dir = prj["work_dir"]
@@ -620,23 +763,23 @@ def run_pinmap(args: list) -> None:
     # ---- data: evaluated UPC + package table + tile grid
     entries, _calls = parse_upc(upc_path)
     if not entries:
-        print(f"Error: {upc_path} 求值后没有 phycst.pin.set 管脚分配。")
+        print(f"Error: {upc_path} has no phycst.pin.set pin assignments after evaluation.")
         sys.exit(1)
     print(f"Device: {part} (family {family})")
-    print(f"UPC: {upc_path}  ({len(entries)} 条 pin.set，已按 TCL 求值)")
+    print(f"UPC: {upc_path}  ({len(entries)} pin.set entries, evaluated as TCL)")
     print("Reading device package table + tile grid ('udev.pkg.report / 'udev.report) ...")
     sys.stdout.flush()
     with tempfile.TemporaryDirectory(prefix="hqbuddy_pinmap_") as td:
-        sections = udev._run_hqfpga_sections(
-            family, part, ["pkg", "arch"], os.path.join(td, part))
+        sections = udev._run_hqfpga_sections(family, part, ["pkg", "arch"], os.path.join(td, part))
     balls = parse_balls(sections["pkg"])
     _tile_grid, site_grid = udev._parse_grids(sections["arch"])
     if not balls or not site_grid:
-        print("Error: 器件封装表或 tile 网格为空——无法定位管脚（检查器件型号）。")
+        print(
+            "Error: Device package table or tile grid is empty—cannot locate pins (check the device part)."
+        )
         sys.exit(1)
 
-    matched = (set(match_signals([e["signal"] for e in entries], pattern))
-               if pattern else set())
+    matched = set(match_signals([e["signal"] for e in entries], pattern)) if pattern else set()
 
     def select(signal, bank):
         if pattern and signal not in matched:
@@ -645,14 +788,17 @@ def run_pinmap(args: list) -> None:
 
     model = build_model(entries, balls, site_grid, select)
     if not model["pins"]:
-        print("Error: 没有符合条件的管脚可画"
-              + ("（-match %s" % pattern if pattern else "")
-              + (" -bank %s" % ",".join(banks) if banks else "") + "）。")
+        print(
+            "Error: No matching pins to draw"
+            + (" (-match %s" % pattern if pattern else "")
+            + (" -bank %s" % ",".join(banks) if banks else "")
+            + ")."
+        )
         sys.exit(1)
     for s in model["missing"]:
-        print(f"Warning: 球不在器件封装表中，无法定位: {s}")
+        print(f"Warning: Ball is not in the device package table; cannot locate: {s}")
     for s in model["unplaced"]:
-        print(f"Warning: 球所在的 tile 不在器件 IO 行上，无法定位: {s}")
+        print(f"Warning: Ball's tile is not on a device IO row; cannot locate: {s}")
 
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(build_html(part, upc_path, model, balls))
@@ -660,10 +806,16 @@ def run_pinmap(args: list) -> None:
     for p in model["panels"]:
         own = [n for k, n, _c in p["cols"] if k == "tile"]
         hard = [n for k, n, _c in p["cols"] if k == "hard"]
-        print(f"     Bank {p['bank']}: {len(own)} 个 IO tile"
-              + (f"，相邻硬核 tile {' / '.join(hard)}" if hard else ""))
-    print(f"     画出 {model['n_chosen']} 条 pin.set，补出 N 端 {len(model['neg'])} 个；分组: "
-          + ", ".join("%s %d" % (model["groups"][b], model["counts"][b])
-                      for b in sorted(model["groups"], key=lambda b: -model["counts"][b])))
+        print(
+            f"     Bank {p['bank']}: {len(own)} IO tile(s)"
+            + (f", adjacent hard-core tiles {' / '.join(hard)}" if hard else "")
+        )
+    print(
+        f"     Drew {model['n_chosen']} pin.set entries, inferred {len(model['neg'])} N sides; groups: "
+        + ", ".join(
+            "%s %d" % (model["groups"][b], model["counts"][b])
+            for b in sorted(model["groups"], key=lambda b: -model["counts"][b])
+        )
+    )
     if open_page:
         webbrowser.open("file:///" + out_path.replace(os.sep, "/"))

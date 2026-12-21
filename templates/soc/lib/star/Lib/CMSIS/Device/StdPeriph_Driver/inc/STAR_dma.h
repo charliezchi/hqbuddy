@@ -9,18 +9,18 @@ extern "C" {
 	
 typedef struct
 {	
-	uint32_t	DMA_Source_Addr;		//源地址
-	uint32_t	DMA_Destination_Addr;	//目的地址
-	uint8_t		DMA_SourceAddr_Inc;		//源地址是否递增
-	uint8_t 	DMA_DestinationAddr_Inc;//目的地址是否递增
-	uint8_t		DMA_SourceDataWidth;		//源地址数据宽度
-	uint8_t		DMA_DestinationDataWidth;	//目的地址数据宽度
-	uint8_t		DMA_SourceBurstSize;		//源地址数据突发传输的数据个数
-	uint8_t		DMA_DestinationBurstSize;	//源地址数据突发传输的数据个数
-	uint8_t		DMA_Transfertype;			//传输类型
-	uint8_t		DMA_DestinationPeripheral;	//目的地址外设
-	uint8_t		DMA_SourcePeripheral;		//源地址外设
-	uint8_t		DMA_TCInterruptEnable;		//TC中断使能
+	uint32_t	DMA_Source_Addr;		//Source address
+	uint32_t	DMA_Destination_Addr;	//Destination address
+	uint8_t		DMA_SourceAddr_Inc;		//Source address increment enable
+	uint8_t 	DMA_DestinationAddr_Inc;//Destination address increment enable
+	uint8_t		DMA_SourceDataWidth;		//Source data width
+	uint8_t		DMA_DestinationDataWidth;	//Destination data width
+	uint8_t		DMA_SourceBurstSize;		//Number of data items in a source burst transfer
+	uint8_t		DMA_DestinationBurstSize;	//Number of data items in a source burst transfer
+	uint8_t		DMA_Transfertype;			//Transfer type
+	uint8_t		DMA_DestinationPeripheral;	//Destination peripheral
+	uint8_t		DMA_SourcePeripheral;		//Source peripheral
+	uint8_t		DMA_TCInterruptEnable;		//TC interrupt enable
 }DMA_InitTypedef;
 
 typedef enum

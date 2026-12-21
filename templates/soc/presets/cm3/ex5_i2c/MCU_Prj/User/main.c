@@ -11,14 +11,14 @@
 uint8_t Tx_Buffer[512];
 uint8_t Rx_Buffer[512];
 
-/*EEPROM 写保护WP控制管脚*/
+/* EEPROM write-protect WP control pin */
 #define EEPROM_WP_PORT CM3DS_MPS2_GPIO0
 #define EEPROM_WP_PIN	GPIO_Pin_31	
 					  
-/*关闭EEPROM写保护*/
+/* Disable EEPROM write protection */
 #define EEPROM_WP_DISABLE 	GPIO_ResetBit(EEPROM_WP_PORT,EEPROM_WP_PIN)	
 					  
-/*EEPROM I2C设备地址*/
+/* EEPROM I2C device address */
 #define EEPROM_DEV_ADDR 0xa0					  
 
 //LED2 GPIO0_0
@@ -28,11 +28,11 @@ uint8_t Rx_Buffer[512];
 #define LED3_PORT	CM3DS_MPS2_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED开启
+// Turn LED on
 #define LED2_ON		GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
-//LED关闭
+// Turn LED off
 #define LED2_OFF	GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_SetBit(LED3_PORT,LED3_PIN)
 
@@ -57,13 +57,13 @@ void EEPROM_I2C_init(void)
 {
 	I2C_DeInit(CM3DS_MPS2_I2C);
 	
-	/*将对应的GPIO复用为I2C的管脚*/
+	/* Configure the corresponding GPIO pins for I2C */
 	GPIO_Mode_Set(CM3DS_MPS2_GPIO0,GPIO_Pin_15,GPIO_Mode_AF);
 	GPIO_AF_Config( CM3DS_MPS2_GPIO0, GPIO_AF_I2C0SCL, ENABLE); //GPIO[15]
 	
 	GPIO_Mode_Set(CM3DS_MPS2_GPIO0,GPIO_Pin_16,GPIO_Mode_AF);
 	GPIO_AF_Config( CM3DS_MPS2_GPIO0, GPIO_AF_I2C0SDA, ENABLE); //GPIO[16]
-	/*I2C配置: I2C主模式*/
+	/* I2C configuration: I2C master mode */
 	I2C_Init(CM3DS_MPS2_I2C,I2C_CLK_FREQ,I2C_Ack_Enable, I2C_Mode_Master, CM3_I2C_OWN_ADDR);
 }
 
@@ -71,11 +71,11 @@ int main(void)
 {		
 	int j=0;
 	int err_flag = 0;
-	int data_num=1; //开发板使用的EEPROM PageSize为16byte
+	int data_num=1; // EEPROM page size on the development board is 16 bytes
 	
 	GPIO_DeInit(CM3DS_MPS2_GPIO0);
 	
-	/*LED GPIO模式设置*/
+	/* LED GPIO mode configuration */
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	
@@ -91,14 +91,14 @@ int main(void)
 	uart0_init(115200);
 	
 	GPIO_Mode_Set(EEPROM_WP_PORT,EEPROM_WP_PIN,GPIO_Mode_Output);
-	EEPROM_WP_DISABLE;	//关闭EEPROM写保护
+	EEPROM_WP_DISABLE;	// Disable EEPROM write protection
 	EEPROM_I2C_init();
 	
 	
-	while(data_num != 17)//开发板使用的EEPROM PageSize为16byte
+	while(data_num != 17)// EEPROM page size on the development board is 16 bytes
 	{
 		err_flag = 0;
-		/*向EEPROM的0地址开始写入指定字节数据*/
+		/* Write the specified bytes starting at EEPROM address 0 */
 		printf("I2C write data to EEPROM...\r\n");
 		for(j=0;j<data_num;j++)
 		{	
@@ -112,7 +112,7 @@ int main(void)
 		
 		delay_ms(100);	
 		
-		/*从EEPROM的0地址连续读取指定字节数据，验证之前写入的数据*/
+		/* Read the specified bytes from EEPROM address 0 to verify the written data */
 		printf("I2C read data from EEPROM...\r\n");
 		memset(Rx_Buffer,0x0,sizeof(Rx_Buffer));
 		I2C_EEPROM_RandomRead(EEPROM_DEV_ADDR,0x00,Rx_Buffer,data_num);

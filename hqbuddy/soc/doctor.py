@@ -19,13 +19,19 @@ from .errors import SocError
 
 VALID_PURPOSES = ("new", "fpga", "mcu", "merge", "smoke", "firmware", "all")
 PURPOSE_FOR_CAP = {
-    "new": "new", "fpga": "fpga", "mcu": "mcu", "merge": "merge",
-    "sim_smoke": "smoke", "sim_firmware": "firmware", "build_all": "all",
+    "new": "new",
+    "fpga": "fpga",
+    "mcu": "mcu",
+    "merge": "merge",
+    "sim_smoke": "smoke",
+    "sim_firmware": "firmware",
+    "build_all": "all",
 }
 
 
-def _resolve(project_path: Optional[str], target_id: Optional[str],
-             *, explicit_project: bool = False) -> tuple[Optional[project_mod.Project], Optional[targets_mod.TargetSpec]]:
+def _resolve(
+    project_path: Optional[str], target_id: Optional[str], *, explicit_project: bool = False
+) -> tuple[Optional[project_mod.Project], Optional[targets_mod.TargetSpec]]:
     project = None
     if explicit_project or project_path:
         project = project_mod.find_project(explicit=project_path)
@@ -38,43 +44,64 @@ def _resolve(project_path: Optional[str], target_id: Optional[str],
             project = None
     spec = project.spec if project else (targets_mod.get_target(target_id) if target_id else None)
     if project and target_id and project.target_id != targets_mod.get_target(target_id).id:
-        raise SocError("TARGET_MISMATCH",
-                       f"--target {target_id} 与工程 target={project.target_id} 冲突",
-                       stage="doctor", next="去掉冲突的 --target 或使用正确工程")
+        raise SocError(
+            "TARGET_MISMATCH",
+            f"--target {target_id} conflicts with project target={project.target_id}",
+            stage="doctor",
+            next="Remove the conflicting --target or use the correct project",
+        )
     return project, spec
 
 
-def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = None,
-                   project_path: Optional[str] = None,
-                   explicit_project: bool = False,
-                   cfg: Optional[dict] = None,
-                   root: Optional[str] = None,
-                   runner=None,
-                   verify_compile: bool = False) -> dict:
+def run_soc_doctor(
+    *,
+    target_id: Optional[str] = None,
+    purpose: Optional[str] = None,
+    project_path: Optional[str] = None,
+    explicit_project: bool = False,
+    cfg: Optional[dict] = None,
+    root: Optional[str] = None,
+    runner=None,
+    verify_compile: bool = False,
+) -> dict:
     cfg = cfg if cfg is not None else config_mod.load_config()
     runner = runner or runner_mod.get_runner()
     if purpose is not None and purpose not in VALID_PURPOSES:
-        raise SocError("BAD_ARGUMENT",
-                       f"未知 --for '{purpose}'；可用: {'|'.join(VALID_PURPOSES)}",
-                       stage="doctor", next="hqbuddy -soc doctor --help")
+        raise SocError(
+            "BAD_ARGUMENT",
+            f"Unknown --for '{purpose}'; available: {'|'.join(VALID_PURPOSES)}",
+            stage="doctor",
+            next="hqbuddy -soc doctor --help",
+        )
     project, spec = _resolve(project_path, target_id, explicit_project=explicit_project)
     checks: list[dict] = []
     capability_rows: list[dict] = []
     not_checked = False
     if purpose is not None:
         if spec is not None:
-            checks = preflight.collect_checks(project, purpose, cfg=cfg, root=root,
-                                              runner=runner, verify_compile=verify_compile,
-                                              target_id=spec.id)
+            checks = preflight.collect_checks(
+                project,
+                purpose,
+                cfg=cfg,
+                root=root,
+                runner=runner,
+                verify_compile=verify_compile,
+                target_id=spec.id,
+            )
         elif project is None:
             # No target/project: environment-only union of available targets,
             # skipping target-capability gates.
             seen = set()
             for tid in targets_mod.TARGET_ORDER:
-                for c in preflight.collect_checks(None, purpose, cfg=cfg, root=root,
-                                                  runner=runner,
-                                                  verify_compile=verify_compile,
-                                                  target_id=tid):
+                for c in preflight.collect_checks(
+                    None,
+                    purpose,
+                    cfg=cfg,
+                    root=root,
+                    runner=runner,
+                    verify_compile=verify_compile,
+                    target_id=tid,
+                ):
                     if c.get("id", "").startswith("capability_"):
                         continue
                     key = (c.get("id"), c.get("name"))
@@ -84,12 +111,22 @@ def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = 
                     checks.append(c)
         if project is None:
             not_checked = True
-            checks.append({
-                "id": "project", "name": "工程项", "required": False, "ok": True,
-                "status": "not-checked", "source": "", "path": "", "version": "",
-                "reason": "未指定工程，未检查工程项（项目 Makefile/CMSIS/包装器等）",
-                "fix": "", "recheck": "--project <DIR>", "code": "",
-            })
+            checks.append(
+                {
+                    "id": "project",
+                    "name": "Project items",
+                    "required": False,
+                    "ok": True,
+                    "status": "not-checked",
+                    "source": "",
+                    "path": "",
+                    "version": "",
+                    "reason": "No project specified; project items (project Makefile/CMSIS/wrapper, etc.) not checked",
+                    "fix": "",
+                    "recheck": "--project <DIR>",
+                    "code": "",
+                }
+            )
             not_checked = True
     else:
         # Default: list capabilities with local readiness for the selected target(s)
@@ -97,42 +134,70 @@ def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = 
         cache: dict = {}
         seen = set()
         for s in specs:
-            for stage in ("new", "fpga", "mcu", "build_all", "merge",
-                          "sim_smoke", "sim_firmware"):
+            for stage in ("new", "fpga", "mcu", "build_all", "merge", "sim_smoke", "sim_firmware"):
                 cap = s.capability(stage)
-                row = {"target": s.id, "stage": stage, "capability": cap,
-                       "ready": cap in ("supported", "experimental") if cap != "unsupported" else False,
-                       "missing": []}
+                row = {
+                    "target": s.id,
+                    "stage": stage,
+                    "capability": cap,
+                    "ready": cap in ("supported", "experimental")
+                    if cap != "unsupported"
+                    else False,
+                    "missing": [],
+                }
                 if cap == "unsupported":
                     row["ready"] = False
-                    row["note"] = "未开放/不受支持"
+                    row["note"] = "Not enabled/unsupported"
                 else:
                     p = PURPOSE_FOR_CAP.get(stage)
                     key = (s.id, p)
                     if key not in cache:
-                        cache[key] = preflight.collect_checks(project, p, cfg=cfg, root=root,
-                                                              runner=runner,
-                                                              verify_compile=verify_compile,
-                                                              target_id=s.id) if project is None or p else []
+                        cache[key] = (
+                            preflight.collect_checks(
+                                project,
+                                p,
+                                cfg=cfg,
+                                root=root,
+                                runner=runner,
+                                verify_compile=verify_compile,
+                                target_id=s.id,
+                            )
+                            if project is None or p
+                            else []
+                        )
                     for c in cache[key]:
                         cid = c.get("id")
                         if cid and cid not in seen and not cid.startswith("capability_"):
                             seen.add(cid)
                             checks.append(c)
-                    missing = [c for c in cache[key]
-                               if c.get("required") and not c.get("ok")
-                               and not c.get("id", "").startswith("capability_")]
+                    missing = [
+                        c
+                        for c in cache[key]
+                        if c.get("required")
+                        and not c.get("ok")
+                        and not c.get("id", "").startswith("capability_")
+                    ]
                     row["ready"] = len(missing) == 0 and cap != "unsupported"
                     row["missing"] = [c.get("id") for c in missing]
                 capability_rows.append(row)
         if project is None:
             not_checked = True
-            checks.append({
-                "id": "project", "name": "工程项", "required": False, "ok": True,
-                "status": "not-checked", "source": "", "path": "", "version": "",
-                "reason": "未指定工程，未检查工程项（项目 Makefile/CMSIS/包装器等）",
-                "fix": "", "recheck": "--project <DIR>", "code": "",
-            })
+            checks.append(
+                {
+                    "id": "project",
+                    "name": "Project items",
+                    "required": False,
+                    "ok": True,
+                    "status": "not-checked",
+                    "source": "",
+                    "path": "",
+                    "version": "",
+                    "reason": "No project specified; project items (project Makefile/CMSIS/wrapper, etc.) not checked",
+                    "fix": "",
+                    "recheck": "--project <DIR>",
+                    "code": "",
+                }
+            )
     # Deduplicate checks by id+name
     dedup = []
     seen = set()
@@ -144,12 +209,15 @@ def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = 
         dedup.append(c)
     checks = dedup
     required_failures = [c for c in checks if c.get("required") and not c.get("ok")]
-    invalid_explicit = [c for c in checks if c.get("source") == "explicit"
-                        and c.get("status") == "invalid"]
+    invalid_explicit = [
+        c for c in checks if c.get("source") == "explicit" and c.get("status") == "invalid"
+    ]
     ok = True
     exit_code = 0
     code = "OK"
-    message = "环境检查通过" if purpose else "能力与环境检查完成"
+    message = (
+        "Environment check passed" if purpose else "Capability and environment check completed"
+    )
     stage_out = "doctor"
     next_cmd = None
     if purpose is not None and required_failures:
@@ -157,9 +225,9 @@ def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = 
         exit_code = 3
         first = required_failures[0]
         code = first.get("code") or "TOOL_MISSING"
-        message = first.get("reason") or f"{first.get('name')} 不可用"
+        message = first.get("reason") or f"{first.get('name')} unavailable"
         if len(required_failures) > 1:
-            message += f"（另有 {len(required_failures)-1} 项必需检查未通过）"
+            message += f" ({len(required_failures) - 1} additional required checks failed)"
         next_cmd = first.get("fix") or None
         stage_out = first.get("id") or "doctor"
     elif invalid_explicit:
@@ -167,7 +235,7 @@ def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = 
         exit_code = 3
         first = invalid_explicit[0]
         code = first.get("code") or "TOOL_CONFIG_INVALID"
-        message = first.get("reason") or first.get("message") or "显式配置路径无效"
+        message = first.get("reason") or first.get("message") or "Explicit config path is invalid"
         next_cmd = first.get("fix") or None
         stage_out = first.get("id") or "doctor"
     return {
@@ -185,7 +253,6 @@ def run_soc_doctor(*, target_id: Optional[str] = None, purpose: Optional[str] = 
         "capabilities": capability_rows,
         "checks": checks,
         "tools": checks,
-        "warnings": [c.get("reason") for c in checks
-                     if not c.get("ok") and not c.get("required")],
+        "warnings": [c.get("reason") for c in checks if not c.get("ok") and not c.get("required")],
         "artifacts": [],
     }

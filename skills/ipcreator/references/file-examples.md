@@ -39,11 +39,11 @@
 
 ```python
 TRANS_TABLE = (
-    ('IP_TITLE', '极性示例'),
-    ('GROUP_LOGIC', '逻辑'),
-    ('OUTPUT_POLARITY', '输出极性'),
-    ('PASS', '直通'),
-    ('INVERT', '反相'),
+    ("IP_TITLE", "极性示例"),
+    ("GROUP_LOGIC", "逻辑"),
+    ("OUTPUT_POLARITY", "输出极性"),
+    ("PASS", "直通"),
+    ("INVERT", "反相"),
 )
 ```
 

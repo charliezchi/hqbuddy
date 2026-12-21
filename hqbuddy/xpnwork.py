@@ -1,9 +1,10 @@
 """Project-local ownership, history and atomic publication of XPN artifacts."""
+
 import gzip
 import json
-from pathlib import Path
 import re
 import zlib
+from pathlib import Path
 
 from .native import digest, require, write
 from .physical import Index, sha
@@ -26,15 +27,19 @@ def root_for(path):
 def read_json(path, default=None):
     if not path.exists() and default is not None:
         return default
+
     def unique(pairs):
         obj = dict(pairs)
-        require(len(pairs) == len(obj), f"JSON 含重复字段 {path}。")
+        require(len(pairs) == len(obj), f"JSON contains duplicate field {path}.")
         return obj
+
     return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
 
 
 def revision(text):
-    require(isinstance(text, str) and re.fullmatch("[a-f0-9]{64}", text), "历史索引损坏。")
+    require(
+        isinstance(text, str) and re.fullmatch("[a-f0-9]{64}", text), "History index is corrupted."
+    )
     return text
 
 
@@ -43,7 +48,7 @@ def commit(changes):
     old = {}
     try:
         for path, data in changes.items():
-            require(not path.is_symlink(), f"拒绝写入链接 {path}")
+            require(not path.is_symlink(), f"Refusing to write through a link: {path}")
             previous = path.read_bytes() if path.exists() else None
             if data is None:
                 path.unlink(missing_ok=True)
@@ -70,15 +75,19 @@ class Workspace:
         self.root = root_for(base)
         self.work = self.root / ".work"
         self.eco = self.root / (base.stem + "_eco.xpn")
-        require(self.work.resolve() == self.work, "工作目录不支持链接或重定向。")
+        require(
+            self.work.resolve() == self.work, "Working directory must not use links or redirection."
+        )
         self.work.mkdir(parents=True, exist_ok=True)
         self.meta = self.work / "manifest.json"
         self.records = read_json(self.meta, {})
         self.record = self.records.setdefault(str(base), {})
         for other, record in self.records.items():
             if record.get("history") and Path(other) != base:
-                require(not (Path(other).stem.casefold() == base.stem.casefold()),
-                        "不同基线的 ECO 输出重名，请使用独立工作目录。")
+                require(
+                    not (Path(other).stem.casefold() == base.stem.casefold()),
+                    "ECO outputs from different baselines have the same name; use a separate working directory.",
+                )
         self.stack = self.record.setdefault("history", [])
 
     def index(self, path):
@@ -99,11 +108,16 @@ class Workspace:
         return idx
 
     def active(self):
-        require(self.base.is_file(), f"缺少基线 {self.base}")
+        require(self.base.is_file(), f"Baseline missing: {self.base}")
         if self.stack:
-            require(digest(self.base) == self.record["base_sha256"], "基线变化，拒绝继续 ECO。")
-            require(self.eco.is_file() and digest(self.eco) == self.stack[-1]["after"],
-                    "ECO 文件缺失或已在外部修改。")
+            require(
+                digest(self.base) == self.record["base_sha256"],
+                "Baseline changed; refusing to continue ECO.",
+            )
+            require(
+                self.eco.is_file() and digest(self.eco) == self.stack[-1]["after"],
+                "ECO file is missing or was modified externally.",
+            )
             return self.eco
         return self.base
 
@@ -112,7 +126,10 @@ class Workspace:
             if receipt["source"] == str(source):
                 path = Path(name)
                 if path == self.root / (source.stem + ".bin") and path.is_file():
-                    require(digest(path) == receipt["sha256"], f"BIN 已被外部修改，拒绝替换 {path}")
+                    require(
+                        digest(path) == receipt["sha256"],
+                        f"BIN was modified externally; refusing to replace {path}",
+                    )
                     changes[path] = None
                 del self.record["bins"][name]
 
@@ -122,12 +139,16 @@ class Workspace:
 
     def export(self, idx, origin, overwrite):
         same = self.base.exists() and digest(self.base) == idx.key
-        require(same or not self.stack, "存在 ECO 修改，请先回滚或另选 -o 导出。")
+        require(
+            same or not self.stack, "ECO edits exist; roll back first or choose another -o export."
+        )
         changes = {}
         if not same:
             if self.base.exists():
-                require(overwrite or self.record.get("export_sha256") == digest(self.base),
-                        f"目标未受管理或已被修改，请另选 -o 或显式 --overwrite：{self.base}")
+                require(
+                    overwrite or self.record.get("export_sha256") == digest(self.base),
+                    f"Target is unmanaged or has been modified; choose another -o or pass --overwrite explicitly: {self.base}",
+                )
             self.invalidate(self.base, changes)
             changes[self.base] = idx.data
         self.record.update(origin=origin, export_sha256=idx.key)
@@ -136,11 +157,17 @@ class Workspace:
     def save_bin(self, source, dest, data, receipt, overwrite, origin=None):
         bins = self.record.setdefault("bins", {})
         prior = bins.get(str(dest), {})
-        require(self.work not in dest.parents, "请勿覆盖内部工作文件。")
+        require(self.work not in dest.parents, "Do not overwrite internal working files.")
         if dest.exists():
-            require(overwrite or (prior.get("source") == str(source) and prior.get("sha256") == digest(dest)),
-                    f"BIN 已存在且来源不同或内容被改动，请另选 -o 或显式 --overwrite：{dest}")
-        require(digest(source) == receipt["source_sha256"], "生成期间 XPN 已变化，未发布。")
+            require(
+                overwrite
+                or (prior.get("source") == str(source) and prior.get("sha256") == digest(dest)),
+                f"BIN already exists with different origin or modified content; choose another -o or pass --overwrite explicitly: {dest}",
+            )
+        require(
+            digest(source) == receipt["source_sha256"],
+            "XPN changed during generation; not published.",
+        )
         entry = dict(receipt, source=str(source))
         if origin:
             entry["origin"] = origin
@@ -148,9 +175,11 @@ class Workspace:
         self.publish({dest: data})
 
     def apply(self, before, after, patch):
-        require(digest(self.active()) == before.key, "操作期间输入发生变化。")
-        require(before.key != after.key, "修改没有产生变化。")
-        require(not self.eco.exists() or self.stack, f"目标已有其他文件 {self.eco}")
+        require(digest(self.active()) == before.key, "Input changed during the operation.")
+        require(before.key != after.key, "The edit changed nothing.")
+        require(
+            not self.eco.exists() or self.stack, f"Target already contains another file: {self.eco}"
+        )
         changes = {}
         if self.stack:
             changes[self.work / "history" / (before.key + ".gz")] = gzip.compress(before.data, 1)
@@ -165,18 +194,20 @@ class Workspace:
         self.prune()
 
     def rollback(self, all_steps):
-        require(self.stack, "没有可回滚的修改。")
+        require(self.stack, "No edits to roll back.")
         self.active()
         key = self.stack[-1]["before"]
         if all_steps or key == self.record["base_sha256"]:
             self.stack.clear()
             data = None
         else:
-            data = gzip.decompress((self.work / "history" / (revision(key)+".gz")).read_bytes())
-            require(sha(data) == key, "历史文件校验失败。")
+            data = gzip.decompress((self.work / "history" / (revision(key) + ".gz")).read_bytes())
+            require(sha(data) == key, "History file verification failed.")
             self.stack.pop()
             if not self.stack:
-                self.stack.append(dict(before=self.record["base_sha256"], after=key, patch="checkpoint"))
+                self.stack.append(
+                    dict(before=self.record["base_sha256"], after=key, patch="checkpoint")
+                )
         changes = {self.eco: data}
         self.invalidate(self.eco, changes)
         self.publish(changes)

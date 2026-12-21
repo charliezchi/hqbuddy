@@ -23,7 +23,7 @@ from . import device as device_mod
 from . import launcher
 
 # ipdepot location inside an HqFpGA installation
-_IPDEPOT_RELPATH = os.path.join('build', 'ipcreator', 'sup_files', 'ipdepot')
+_IPDEPOT_RELPATH = os.path.join("build", "ipcreator", "sup_files", "ipdepot")
 
 
 # ---------------------------------------------------------------
@@ -47,9 +47,9 @@ def _strip_quotes(s):
 
 
 def parse_meta_xml(xml_file):
-    '''Returns (items, cfgs):
-       items - ordered top-level list of ('cfg', name) / ('group', gname, [members])
-       cfgs  - hier_name -> Cfg'''
+    """Returns (items, cfgs):
+    items - ordered top-level list of ('cfg', name) / ('group', gname, [members])
+    cfgs  - hier_name -> Cfg"""
     tree = ET.parse(xml_file)
     root = tree.getroot()
 
@@ -57,44 +57,49 @@ def parse_meta_xml(xml_file):
     cfgs = {}
 
     def parse_cfg(elem, prefix):
-        name = elem.get('name')
-        hier = '%s.%s' % (prefix, name) if prefix else name
-        cfg = Cfg(hier,
-                  hide=(elem.get('hide') == '1'),
-                  disp_only=(elem.get('disp_only') == '1'))
-        cond_elem = elem.find('active_cond')
+        name = elem.get("name")
+        hier = "%s.%s" % (prefix, name) if prefix else name
+        cfg = Cfg(hier, hide=(elem.get("hide") == "1"), disp_only=(elem.get("disp_only") == "1"))
+        cond_elem = elem.find("active_cond")
         if cond_elem is not None and cond_elem.text:
             cfg.cond = cond_elem.text.strip()
-        for values in elem.findall('values'):
-            cond = next((field.text.strip() for field in values
-                         if field.tag in ('cond', 'active_cond', 'vcond') and field.text), None)
-            vtype = values.get('type', 'enum')
-            default = values.get('default')
-            vals = [v.text.strip() for v in values.findall('value')
-                    if v.text and v.text.strip()]
-            descs = [re.sub(r'\{%.*?%\}', '', v.get('desc', '')).strip()
-                     for v in values.findall('value')
-                     if v.text and v.text.strip()]
+        for values in elem.findall("values"):
+            cond = next(
+                (
+                    field.text.strip()
+                    for field in values
+                    if field.tag in ("cond", "active_cond", "vcond") and field.text
+                ),
+                None,
+            )
+            vtype = values.get("type", "enum")
+            default = values.get("default")
+            vals = [v.text.strip() for v in values.findall("value") if v.text and v.text.strip()]
+            descs = [
+                re.sub(r"\{%.*?%\}", "", v.get("desc", "")).strip()
+                for v in values.findall("value")
+                if v.text and v.text.strip()
+            ]
             cfg.values_blocks.append((cond, vtype, default, vals, descs))
         cfgs[hier] = cfg
         return cfg
 
     for elem in root:
-        if elem.tag == 'cfg':
+        if elem.tag == "cfg":
             cfg = parse_cfg(elem, None)
-            items.append(('cfg', cfg))
-        elif elem.tag == 'cfg_group':
-            gname = elem.get('name')
+            items.append(("cfg", cfg))
+        elif elem.tag == "cfg_group":
+            gname = elem.get("name")
             members = []
             for sub in elem:
-                if sub.tag == 'cfg':
+                if sub.tag == "cfg":
                     members.append(parse_cfg(sub, gname))
-                elif sub.tag == 'cfg_group':
+                elif sub.tag == "cfg_group":
                     # nested group: flatten with hierarchical names
                     for sub2 in sub:
-                        if sub2.tag == 'cfg':
-                            members.append(parse_cfg(sub2, '%s.%s' % (gname, sub.get('name'))))
-            items.append(('group', gname, members))
+                        if sub2.tag == "cfg":
+                            members.append(parse_cfg(sub2, "%s.%s" % (gname, sub.get("name"))))
+            items.append(("group", gname, members))
         # other top-level elements (name/desc/port/...) are not needed
 
     return items, cfgs
@@ -113,59 +118,77 @@ class Resolver(object):
         self.names = sorted(cfgs.keys(), key=len, reverse=True)
 
     def eval_expr(self, expr):
-        '''Evaluate a meta expression with cfg names replaced by values.'''
+        """Evaluate a meta expression with cfg names replaced by values."""
         # meta-expression extension: X startswith "str"  ->  X.startswith("str")
-        expr = re.sub(r'([a-zA-Z_][a-zA-Z0-9_\.]*)\s+startswith\s+(["\'])(.*?)\2',
-                      r'\1.startswith("\3")', expr, flags=re.IGNORECASE)
+        expr = re.sub(
+            r'([a-zA-Z_][a-zA-Z0-9_\.]*)\s+startswith\s+(["\'])(.*?)\2',
+            r'\1.startswith("\3")',
+            expr,
+            flags=re.IGNORECASE,
+        )
 
         def repl(m):
             token = m.group(0)
-            if token == 'ip_device':
+            if token == "ip_device":
                 return repr(self.device)
-            if token == 'ip_device.startswith':
-                return repr(self.device) + '.startswith'
+            if token == "ip_device.startswith":
+                return repr(self.device) + ".startswith"
             if token in self.cfgs:
                 return repr(self.resolve(token))
-            if token.endswith('.startswith'):
-                base = token[:-len('.startswith')]
+            if token.endswith(".startswith"):
+                base = token[: -len(".startswith")]
                 if base in self.cfgs:
-                    return repr(self.resolve(base)) + '.startswith'
+                    return repr(self.resolve(base)) + ".startswith"
                 return "''.startswith"
-            if token in ('and', 'or', 'not', 'if', 'else', 'in',
-                         'log2', 'pow2', 'log', 'pow', 'int', 'float',
-                         'double', 'startswith'):
+            if token in (
+                "and",
+                "or",
+                "not",
+                "if",
+                "else",
+                "in",
+                "log2",
+                "pow2",
+                "log",
+                "pow",
+                "int",
+                "float",
+                "double",
+                "startswith",
+            ):
                 return token
             # Unresolved identifiers are represented as empty values.
             return "''"
+
         # only replace identifiers OUTSIDE string literals
         parts = re.split(r'("[^"]*"|\'[^\']*\')', expr)
         for i in range(0, len(parts), 2):
-            parts[i] = re.sub(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', repl, parts[i])
-        py_expr = ''.join(parts)
+            parts[i] = re.sub(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", repl, parts[i])
+        py_expr = "".join(parts)
         funcs = {
-            'log2': lambda x: int(math.log2(x)),
-            'pow2': lambda x: 2 ** int(x),
-            'log': math.log,
-            'pow': pow,
-            'int': int,
-            'float': float,
-            'double': float,
-            'true': True,
-            'false': False,
+            "log2": lambda x: int(math.log2(x)),
+            "pow2": lambda x: 2 ** int(x),
+            "log": math.log,
+            "pow": pow,
+            "int": int,
+            "float": float,
+            "double": float,
+            "true": True,
+            "false": False,
         }
-        return eval(py_expr, {'__builtins__': {}}, funcs)
+        return eval(py_expr, {"__builtins__": {}}, funcs)
 
     def convert(self, raw, vtype):
         raw = raw.strip()
-        if vtype == 'bool':
-            return raw.lower() in ('true', '1')
-        if vtype == 'int':
+        if vtype == "bool":
+            return raw.lower() in ("true", "1")
+        if vtype == "int":
             try:
                 return int(raw)
             except ValueError:
                 return int(self.eval_expr(raw))
         # enum / text / file: keep as string, but evaluate if it is an expression
-        if re.search(r'[A-Za-z_]\w*\.[A-Za-z_]\w*', raw) or re.search(r'[+\-*/()%]', raw):
+        if re.search(r"[A-Za-z_]\w*\.[A-Za-z_]\w*", raw) or re.search(r"[+\-*/()%]", raw):
             try:
                 v = self.eval_expr(raw)
                 return v
@@ -240,14 +263,14 @@ class Resolver(object):
         if first_fallback is not None:
             return self.convert(first_fallback[1], first_fallback[0])
         # nothing resolvable (e.g. empty file values): empty string
-        return ''
+        return ""
 
 
 def value_to_str(v):
     if v is None:
-        return ''
+        return ""
     if isinstance(v, bool):
-        return 'TRUE' if v else 'FALSE'
+        return "TRUE" if v else "FALSE"
     return str(v)
 
 
@@ -256,35 +279,38 @@ def value_to_str(v):
 # append_outinfo_to_ini / append_ipinfo_to_ini)
 # ---------------------------------------------------------------
 def get_ini_content(items, resolver):
-    s = ''
+    s = ""
     prv_was_cfg = False
     for item in items:
-        if item[0] == 'cfg':
+        if item[0] == "cfg":
             cfg = item[1]
             if cfg.hide:
                 continue  # hidden cfgs do not affect the prev-item state
             if not cfg.disp_only:
-                s += '%s=%s\n' % (cfg.hier_name, value_to_str(resolver.resolve(cfg.hier_name)))
+                s += "%s=%s\n" % (cfg.hier_name, value_to_str(resolver.resolve(cfg.hier_name)))
             prv_was_cfg = True
         else:  # group
             # NOTE: hidden cfgs inside a group ARE written (the original
             # get_ini_content_aux only skips display_only for group members)
             members = item[2]
             if prv_was_cfg and members:
-                s += '\n'
-            body = ''
+                s += "\n"
+            body = ""
             for cfg in members:
                 if not cfg.disp_only:
-                    body += '%s=%s\n' % (cfg.hier_name, value_to_str(resolver.resolve(cfg.hier_name)))
+                    body += "%s=%s\n" % (
+                        cfg.hier_name,
+                        value_to_str(resolver.resolve(cfg.hier_name)),
+                    )
             if body:
-                s += body + '\n'
+                s += body + "\n"
             prv_was_cfg = False
     return s
 
 
 def load_internal_ini(xml_file):
-    '''Load name=value pairs from the optional <xmlroot>.ii file ([General] section).'''
-    ii_file = os.path.splitext(xml_file)[0] + '.ii'
+    """Load name=value pairs from the optional <xmlroot>.ii file ([General] section)."""
+    ii_file = os.path.splitext(xml_file)[0] + ".ii"
     if not (os.path.exists(ii_file) and os.path.isfile(ii_file)):
         return []
     cp = configparser.ConfigParser()
@@ -309,28 +335,28 @@ def gen_default_hqip(meta_file, hqip_file, device):
     module_name = os.path.splitext(os.path.basename(hqip_file))[0]
 
     os.makedirs(os.path.dirname(hqip_file), exist_ok=True)
-    with open(hqip_file, 'w', encoding='utf-8') as f:
+    with open(hqip_file, "w", encoding="utf-8") as f:
         # [General]
-        print('[General]', file=f)
+        print("[General]", file=f)
         if ii_pairs:
-            print(';internal ini values', file=f)
-            print(';-----------------------------', file=f)
+            print(";internal ini values", file=f)
+            print(";-----------------------------", file=f)
             for nm, val in ii_pairs:
-                print('%s=%s' % (nm, val), file=f)
-            print(';-----------------------------', file=f)
+                print("%s=%s" % (nm, val), file=f)
+            print(";-----------------------------", file=f)
         print(ini_content, file=f)
 
         # [File]
-        print('[File]', file=f)
-        print('output_module=%s' % module_name, file=f)
+        print("[File]", file=f)
+        print("output_module=%s" % module_name, file=f)
 
         # [IP]
-        print('', file=f)
-        print('[IP]', file=f)
-        print('#! device from HqFpga project', file=f)
-        print('device=%s' % device, file=f)
-        print('meta_file=%s' % meta_file.replace('\\', '/'), file=f)
-        print('', file=f)
+        print("", file=f)
+        print("[IP]", file=f)
+        print("#! device from HqFpga project", file=f)
+        print("device=%s" % device, file=f)
+        print("meta_file=%s" % meta_file.replace("\\", "/"), file=f)
+        print("", file=f)
 
     return hqip_file
 
@@ -342,21 +368,22 @@ def apply_hqip_sets(hqip_file: str, sets: list) -> None:
     Unknown keys abort with the available key list so typos are caught
     before an ipgen run burns minutes on a bad config.
     """
-    with open(hqip_file, 'r', encoding='utf-8') as f:
+    with open(hqip_file, "r", encoding="utf-8") as f:
         lines = f.readlines()
 
-    keys_in_file = [ln.split('=', 1)[0] for ln in lines
-                    if '=' in ln and not ln.lstrip().startswith(('#', ';'))]
+    keys_in_file = [
+        ln.split("=", 1)[0] for ln in lines if "=" in ln and not ln.lstrip().startswith(("#", ";"))
+    ]
 
     for item in sets:
-        if '=' not in item:
+        if "=" not in item:
             print(f"Error: --set expects key=value, got: {item}")
             sys.exit(1)
-        key, val = item.split('=', 1)
+        key, val = item.split("=", 1)
         key = key.strip()
         hit = False
         for i, ln in enumerate(lines):
-            if ln.startswith(key + '='):
+            if ln.startswith(key + "="):
                 lines[i] = f"{key}={val}\n"
                 hit = True
                 break
@@ -368,7 +395,7 @@ def apply_hqip_sets(hqip_file: str, sets: list) -> None:
             sys.exit(1)
         print(f"[OK] {key}={val}")
 
-    with open(hqip_file, 'w', encoding='utf-8', newline='') as f:
+    with open(hqip_file, "w", encoding="utf-8", newline="") as f:
         f.writelines(lines)
 
 
@@ -384,22 +411,23 @@ def _parse_ip_head(xml_file):
 
     def _text(tag):
         elem = root.find(tag)
-        return elem.text.strip() if elem is not None and elem.text else ''
+        return elem.text.strip() if elem is not None and elem.text else ""
 
-    name = _text('name')
+    name = _text("name")
     if not name:
         return None
-    desc = re.sub(r'\{%.*?%\}', '', _text('desc')).strip()
-    categories = [c.text.strip() for c in root.findall('./categories/category')
-                  if c.text and c.text.strip()]
+    desc = re.sub(r"\{%.*?%\}", "", _text("desc")).strip()
+    categories = [
+        c.text.strip() for c in root.findall("./categories/category") if c.text and c.text.strip()
+    ]
     return {
-        'xml': xml_file,
-        'name': name,
-        'desc': desc,
-        'categories': categories,
-        'devices': _text('devices'),
-        'exclusive_devices': _text('exclusive_devices'),
-        'variant': os.path.basename(os.path.dirname(xml_file)),
+        "xml": xml_file,
+        "name": name,
+        "desc": desc,
+        "categories": categories,
+        "devices": _text("devices"),
+        "exclusive_devices": _text("exclusive_devices"),
+        "variant": os.path.basename(os.path.dirname(xml_file)),
     }
 
 
@@ -411,10 +439,10 @@ def _family_tokens(device: str) -> set:
     if fam:
         tokens.add(fam.upper())
     ud = device.upper()
-    if re.match(r'SL2[A-Z]*\-', ud):
-        tokens.add('SEALION')
-    if ud == 'SEAL' or re.match(r'SA5[A-Z]*\-', ud) or re.match(r'SCM905[A-Z]*\-', ud):
-        tokens.add('SEAL')
+    if re.match(r"SL2[A-Z]*\-", ud):
+        tokens.add("SEALION")
+    if ud == "SEAL" or re.match(r"SA5[A-Z]*\-", ud) or re.match(r"SCM905[A-Z]*\-", ud):
+        tokens.add("SEAL")
     return tokens
 
 
@@ -425,24 +453,24 @@ def scan_supported_ips(ipdepot_dir: str, device: str) -> list:
     hits = []
     for dirpath, _dirnames, filenames in os.walk(ipdepot_dir):
         for fn in sorted(filenames):
-            if not fn.lower().endswith('.xml'):
+            if not fn.lower().endswith(".xml"):
                 continue
             info = _parse_ip_head(os.path.join(dirpath, fn))
             if not info:
                 continue
             ok = False
-            for t in info['exclusive_devices'].split():
+            for t in info["exclusive_devices"].split():
                 if dev.startswith(t.upper()):
                     ok = True
                     break
             if not ok:
-                for t in info['devices'].split():
+                for t in info["devices"].split():
                     if dev.startswith(t.upper()) or t.upper() in fam_tokens:
                         ok = True
                         break
             if ok:
                 hits.append(info)
-    hits.sort(key=lambda h: (h['categories'][0] if h['categories'] else '', h['name']))
+    hits.sort(key=lambda h: (h["categories"][0] if h["categories"] else "", h["name"]))
     return hits
 
 
@@ -450,9 +478,11 @@ def scan_supported_ips(ipdepot_dir: str, device: str) -> list:
 # interactive IP picker (same UX as -build_sel / -set_device)
 # ---------------------------------------------------------------
 def _matches(info: dict, needle: str) -> bool:
-    return (needle in info['name'].upper()
-            or needle in info['variant'].upper()
-            or needle in info['desc'].upper())
+    return (
+        needle in info["name"].upper()
+        or needle in info["variant"].upper()
+        or needle in info["desc"].upper()
+    )
 
 
 def pick_ip_interactive(items: list) -> "dict | None":
@@ -460,7 +490,7 @@ def pick_ip_interactive(items: list) -> "dict | None":
     from .term import interactive_pick
 
     def row(info):
-        desc = f"  {info['desc']}" if info['desc'] else ""
+        desc = f"  {info['desc']}" if info["desc"] else ""
         return f"{info['name']}  ({info['variant']}){desc}"
 
     idx = interactive_pick(items, row, _matches)
@@ -472,6 +502,7 @@ def pick_ip_interactive(items: list) -> "dict | None":
 # ---------------------------------------------------------------
 def _find_hqprj() -> str | None:
     import glob
+
     matches = sorted(glob.glob("*.hqprj"))
     if len(matches) > 1:
         print("Error: multiple .hqprj files in cwd, pass one explicitly:")
@@ -494,8 +525,8 @@ def _resolve_device(device_arg: str | None) -> str:
 
 def _default_output(info: dict) -> str:
     """Default output path: ipcore_dir/<IP_NAME>/xsIP_<IP_NAME>.hqip"""
-    name = info['name']
-    return os.path.join(os.getcwd(), 'ipcore_dir', name, f"xsIP_{name}.hqip")
+    name = info["name"]
+    return os.path.join(os.getcwd(), "ipcore_dir", name, f"xsIP_{name}.hqip")
 
 
 def run_gen_hqip(args: list) -> None:
@@ -512,16 +543,16 @@ def run_gen_hqip(args: list) -> None:
     i = 0
     while i < len(args):
         a = args[i]
-        if a == '-device' and i + 1 < len(args):
+        if a == "-device" and i + 1 < len(args):
             device_arg = args[i + 1]
             i += 2
-        elif a == '--ip' and i + 1 < len(args):
+        elif a == "--ip" and i + 1 < len(args):
             ip_name = args[i + 1]
             i += 2
-        elif a == '--set' and i + 1 < len(args):
+        elif a == "--set" and i + 1 < len(args):
             sets.append(args[i + 1])
             i += 2
-        elif a.startswith('-'):
+        elif a.startswith("-"):
             print(f"Error: unknown option: {a}")
             sys.exit(1)
         elif xml_arg is None:
@@ -539,20 +570,20 @@ def run_gen_hqip(args: list) -> None:
             print(f"Error: meta XML not found: {xml_arg}")
             sys.exit(1)
         info = _parse_ip_head(xml_arg)
-        name = info['name'] if info else os.path.splitext(os.path.basename(xml_arg))[0]
-        out = os.path.join(os.getcwd(), 'ipcore_dir', name, f"xsIP_{name}.hqip")
+        name = info["name"] if info else os.path.splitext(os.path.basename(xml_arg))[0]
+        out = os.path.join(os.getcwd(), "ipcore_dir", name, f"xsIP_{name}.hqip")
         gen_default_hqip(xml_arg, out, device)
         print(f"[OK] Generated: {out} (device: {device})")
     elif ip_name:
         # Non-interactive IP selection by (unique prefix of) name
         version = launcher.require_hqfpga_version()
-        ipdepot = os.path.join(version['path'], _IPDEPOT_RELPATH)
+        ipdepot = os.path.join(version["path"], _IPDEPOT_RELPATH)
         if not os.path.isdir(ipdepot):
             print(f"Error: ipdepot not found: {ipdepot}")
             sys.exit(1)
         items = scan_supported_ips(ipdepot, device)
         needle = ip_name.upper()
-        hits = [it for it in items if it['name'].upper().startswith(needle)]
+        hits = [it for it in items if it["name"].upper().startswith(needle)]
         if not hits:
             print(f"Error: no IP name starting with '{ip_name}' supports device {device}.")
             for it in items:
@@ -565,11 +596,11 @@ def run_gen_hqip(args: list) -> None:
             sys.exit(1)
         info = hits[0]
         out = _default_output(info)
-        gen_default_hqip(info['xml'], out, device)
+        gen_default_hqip(info["xml"], out, device)
         print(f"[OK] Generated: {out} (device: {device})")
     else:
         version = launcher.require_hqfpga_version()
-        ipdepot = os.path.join(version['path'], _IPDEPOT_RELPATH)
+        ipdepot = os.path.join(version["path"], _IPDEPOT_RELPATH)
         if not os.path.isdir(ipdepot):
             print(f"Error: ipdepot not found: {ipdepot}")
             sys.exit(1)
@@ -585,11 +616,11 @@ def run_gen_hqip(args: list) -> None:
             print("Cancelled.")
             return
         out = _default_output(chosen)
-        gen_default_hqip(chosen['xml'], out, device)
+        gen_default_hqip(chosen["xml"], out, device)
         print(f"Selected: {chosen['name']} ({chosen['variant']})")
         print(f"[OK] Generated: {out} (device: {device})")
 
     if sets:
         apply_hqip_sets(out, sets)
 
-    print(f"Tip: run 'hqbuddy -ipgen' to generate the IP netlist.")
+    print("Tip: run 'hqbuddy -ipgen' to generate the IP netlist.")

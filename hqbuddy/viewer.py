@@ -54,11 +54,13 @@ def locate_xpn(xpn_path: str | None, cmd: str, routed: bool = True) -> str:
     if xpn_path is None:
         candidates = sorted(glob.glob("*.xpn") + glob.glob("hq_xpn/*.xpn"))
         if not candidates:
-            print(f"Error: 当前目录和 hq_xpn 下均未找到 XPN "
-                  f"(pass one explicitly: hqbuddy {cmd} <file.xpn>)")
+            print(
+                f"Error: No XPN found in the current directory or under hq_xpn "
+                f"(pass one explicitly: hqbuddy {cmd} <file.xpn>)"
+            )
             sys.exit(1)
         if len(candidates) > 1:
-            print("Error: 找到多个 XPN，请明确指定文件。")
+            print("Error: Multiple XPN files found; specify one explicitly.")
             for c in candidates:
                 print(f"  {c}")
             sys.exit(1)
@@ -69,15 +71,13 @@ def locate_xpn(xpn_path: str | None, cmd: str, routed: bool = True) -> str:
         print(f"Error: file not found: {xpn_path}")
         sys.exit(1)
     if xpn_path.lower().endswith((".hqprj", ".cexpn")):
-        need = "a routed .xpn physical netlist" if routed \
-            else "a text-format .xpn physical netlist"
+        need = "a routed .xpn physical netlist" if routed else "a text-format .xpn physical netlist"
         print(f"Error: {cmd} needs {need}.")
         if xpn_path.lower().endswith(".hqprj"):
-            print(f"  For a project flow result, run 'hqbuddy -xpn' first,")
+            print("  For a project flow result, run 'hqbuddy -xpn' first,")
             print(f"  then 'hqbuddy {cmd} hq.xpn'.")
         else:
-            print(f"  .cexpn is the flow's internal binary netlist — "
-                  f"xpn.read cannot parse it.")
+            print("  .cexpn is the flow's internal binary netlist — xpn.read cannot parse it.")
         sys.exit(1)
     return xpn_path
 
@@ -86,14 +86,12 @@ def warn_unrouted(xpn_abs: str, consequence: str) -> None:
     """Pre-check route sections and warn when the XPN carries none."""
     n_routes = count_route_sections(xpn_abs)
     if n_routes == 0:
-        print(f"Warning: this XPN has no route sections (placed-only?) — "
-              f"{consequence}.")
+        print(f"Warning: this XPN has no route sections (placed-only?) — {consequence}.")
     elif n_routes > 0:
         print(f"XPN: {os.path.basename(xpn_abs)} ({n_routes} routed signals)")
 
 
-def run_xpn_tcl(version: dict, xpn_abs: str, body: list[str],
-                workdir: str, tag: str) -> None:
+def run_xpn_tcl(version: dict, xpn_abs: str, body: list[str], workdir: str, tag: str) -> None:
     """Write a temp TCL (xpn.read + body + exit), run it via hqfpga -cmd in
     the foreground, then remove the TCL."""
     temp_tcl = os.path.join(workdir, f"_hqbuddy_{tag}_{os.getpid()}.tcl")
@@ -140,16 +138,19 @@ def launch_viewer(exe_path: str, args: list[str], label: str) -> None:
     """Launch a viewer GUI detached so hqbuddy can exit independently."""
     if not os.path.isfile(exe_path):
         print(f"Warning: {os.path.basename(exe_path)} not found: {exe_path}")
-        print(f"  Open the generated input manually with the viewer.")
+        print("  Open the generated input manually with the viewer.")
         return
     creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen([exe_path] + args, creationflags=creationflags,
-                     close_fds=True)
+    subprocess.Popen([exe_path] + args, creationflags=creationflags, close_fds=True)
     print(f"Launched {label}")
 
 
-def run_floorplan(xpn_path: str | None, output_prefix: str | None = None,
-                  open_viewer: bool = True, lang: str = "chs") -> None:
+def run_floorplan(
+    xpn_path: str | None,
+    output_prefix: str | None = None,
+    open_viewer: bool = True,
+    lang: str = "chs",
+) -> None:
     """
     Generate ChipEditor inputs from an XPN and open the floorplan viewer.
 
@@ -169,7 +170,7 @@ def run_floorplan(xpn_path: str | None, output_prefix: str | None = None,
         p = output_prefix
         for ext in (".cexpn", ".cdev"):
             if p.lower().endswith(ext):
-                p = p[:-len(ext)]
+                p = p[: -len(ext)]
         if os.path.isdir(p) or p.endswith(("/", "\\")):
             stem = os.path.splitext(os.path.basename(xpn_abs))[0]
             p = os.path.join(p, stem + "_floorplan")
@@ -183,18 +184,23 @@ def run_floorplan(xpn_path: str | None, output_prefix: str | None = None,
     print(f"XPN: {os.path.basename(xpn_abs)}")
     version = launcher.require_hqfpga_version()
 
-    run_xpn_tcl(version, xpn_abs, [
-        f"dconv.dev2chipedit {{{tcl_path(cdev)}}}",
-        f"dconv.xpn2chipedit {{{tcl_path(cexpn)}}}",
-    ], os.path.dirname(prefix), "floorplan")
+    run_xpn_tcl(
+        version,
+        xpn_abs,
+        [
+            f"dconv.dev2chipedit {{{tcl_path(cdev)}}}",
+            f"dconv.xpn2chipedit {{{tcl_path(cexpn)}}}",
+        ],
+        os.path.dirname(prefix),
+        "floorplan",
+    )
 
     print("")
     missing = [p for p in (cdev, cexpn) if not os.path.isfile(p)]
     if missing:
-        print(f"Error: ChipEditor input(s) were not generated: "
-              f"{', '.join(missing)}")
-        print(f"  xpn.read/dconv likely failed — check the hqfpga output above")
-        print(f"  (input must be a text-format .xpn, not .cexpn/.edif).")
+        print(f"Error: ChipEditor input(s) were not generated: {', '.join(missing)}")
+        print("  xpn.read/dconv likely failed — check the hqfpga output above")
+        print("  (input must be a text-format .xpn, not .cexpn/.edif).")
         sys.exit(1)
     print(f"Floorplan inputs ready: {cdev}")
     print(f"                        {cexpn}")
@@ -203,13 +209,19 @@ def run_floorplan(xpn_path: str | None, output_prefix: str | None = None,
 
     if open_viewer:
         print("")
-        launch_viewer(find_viewer_exe(version, "chipeditor", "ChipEditor.exe"),
-                      ["-d", cdev, "-x", cexpn, "-lang", lang],
-                      f"floorplan viewer ({lang})")
+        launch_viewer(
+            find_viewer_exe(version, "chipeditor", "ChipEditor.exe"),
+            ["-d", cdev, "-x", cexpn, "-lang", lang],
+            f"floorplan viewer ({lang})",
+        )
 
 
-def run_routing(xpn_path: str | None, output_name: str | None = None,
-                open_viewer: bool = True, lang: str = "chs") -> None:
+def run_routing(
+    xpn_path: str | None,
+    output_name: str | None = None,
+    open_viewer: bool = True,
+    lang: str = "chs",
+) -> None:
     """
     Generate the rtviewer routing-result JSON from a routed XPN and open it.
 
@@ -226,8 +238,8 @@ def run_routing(xpn_path: str | None, output_name: str | None = None,
 
     if output_name:
         json_abs = os.path.abspath(
-            output_name if output_name.lower().endswith(".json")
-            else output_name + ".json")
+            output_name if output_name.lower().endswith(".json") else output_name + ".json"
+        )
     else:
         json_abs = os.path.splitext(xpn_abs)[0] + "_routing.json"
     os.makedirs(os.path.dirname(json_abs), exist_ok=True)
@@ -239,17 +251,22 @@ def run_routing(xpn_path: str | None, output_name: str | None = None,
     # (the XPN header splits device/performance/package), so have the TCL
     # write it to a sidecar we read and delete afterwards.
     devname_f = json_abs + ".devname"
-    run_xpn_tcl(version, xpn_abs, [
-        f"rt.genRoutingResult -filename {{{tcl_path(json_abs)}}}",
-        f"set __f [open {{{tcl_path(devname_f)}}} w];"
-        f" puts $__f [dv.info name]; close $__f",
-    ], os.path.dirname(json_abs), "routing")
+    run_xpn_tcl(
+        version,
+        xpn_abs,
+        [
+            f"rt.genRoutingResult -filename {{{tcl_path(json_abs)}}}",
+            f"set __f [open {{{tcl_path(devname_f)}}} w]; puts $__f [dv.info name]; close $__f",
+        ],
+        os.path.dirname(json_abs),
+        "routing",
+    )
 
     print("")
     if not os.path.isfile(json_abs):
         print(f"Error: routing JSON was not generated: {json_abs}")
-        print(f"  xpn.read likely failed — check the hqfpga output above")
-        print(f"  (input must be a text-format routed .xpn, not .cexpn/.edif).")
+        print("  xpn.read likely failed — check the hqfpga output above")
+        print("  (input must be a text-format routed .xpn, not .cexpn/.edif).")
         sys.exit(1)
 
     dev = ""
@@ -262,12 +279,13 @@ def run_routing(xpn_path: str | None, output_name: str | None = None,
             print(f"Warning: could not remove sidecar {devname_f}: {e}")
     print(f"Routing JSON ready: {json_abs}")
     if not dev:
-        print("Warning: device name unavailable (dv.info name) — "
-              "launch the viewer manually:")
+        print("Warning: device name unavailable (dv.info name) — launch the viewer manually:")
         print(f"  rtviewer.exe -d <part> -r {json_abs} -l {lang}")
 
     if open_viewer and dev:
         print("")
-        launch_viewer(find_viewer_exe(version, "rtviewer", "rtviewer.exe"),
-                      ["-d", dev, "-r", json_abs, "-l", lang],
-                      f"routing viewer ({lang})")
+        launch_viewer(
+            find_viewer_exe(version, "rtviewer", "rtviewer.exe"),
+            ["-d", dev, "-r", json_abs, "-l", lang],
+            f"routing viewer ({lang})",
+        )

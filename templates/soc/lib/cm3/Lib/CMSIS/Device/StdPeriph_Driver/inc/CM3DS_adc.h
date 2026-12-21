@@ -15,13 +15,13 @@
 
 typedef struct
 {	                                             
-	uint8_t ADC_ClkPreDiv;   			//时钟预分频系数，取值参考 ADC_ClkPreDiv_Type           																									 
-	uint8_t ADC_ConversionMode;			//转换模式，取值参考 ADC_ConversionMode_Type
-	uint32_t ADC_DataBufEnable; 		//Data buffer是否使能，取值参考 ADC_DataBufEnable_Type
-	uint32_t ADC_ExternalTrigConvEnable; //外部触发转换是否使能，取值参考 ADC_ExternalTrigConvEnable_Type
-	uint32_t ADC_ExternalEventSel;		//触发ADC开始转换事件选择，取值参考 ADC_ExternalEventSel_Type
-	uint32_t ADC_DataAlign;				//数据对齐方式，取值参考 ADC_DataAlign_Type
-	uint32_t ADC_ScanModeEanbel;		//扫描模式是否使能，取值参考 ADC_ScanModeEanbel_Type
+	uint8_t ADC_ClkPreDiv;   			//Clock prescaler, refer to ADC_ClkPreDiv_Type for allowed values           																									 
+	uint8_t ADC_ConversionMode;			//Conversion mode, refer to ADC_ConversionMode_Type for allowed values
+	uint32_t ADC_DataBufEnable; 		//Data buffer enable, refer to ADC_DataBufEnable_Type for allowed values
+	uint32_t ADC_ExternalTrigConvEnable; //External trigger conversion enable, refer to ADC_ExternalTrigConvEnable_Type for allowed values
+	uint32_t ADC_ExternalEventSel;		//Event selection for triggering ADC start of conversion, refer to ADC_ExternalEventSel_Type for allowed values
+	uint32_t ADC_DataAlign;				//Data alignment, refer to ADC_DataAlign_Type for allowed values
+	uint32_t ADC_ScanModeEanbel;		//Scan mode enable, refer to ADC_ScanModeEanbel_Type for allowed values
 	
 }ADC_InitTypeDef;
 

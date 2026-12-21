@@ -9,11 +9,11 @@
 #define LED3_PORT	CM3DS_MPS2_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED开启
+// Turn LED on
 #define LED2_ON		GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
-//LED关闭
+// Turn LED off
 #define LED2_OFF	GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_SetBit(LED3_PORT,LED3_PIN)
 
@@ -31,10 +31,10 @@ void delay_ms(uint16_t dly)
 	}
 }
 
-/*中断初始化配置*/
+/* Interrupt initialization */
 void gpio_int_init(void)
 {	
-	/*设置GPIO0_2的中断类型为低电平触发，且使能该中断*/
+	/* Set GPIO0_2 interrupt to low-level triggered and enable it */
 	GPIO_Interrupt_Config(KEY_SW2_PORT,KEY_SW2_PIN,Bit_LOWLEVEL,Interrupt_ENABLE);
 	
 	NVIC_ClearPendingIRQ(PORT0_2_IRQn);
@@ -42,13 +42,13 @@ void gpio_int_init(void)
 	NVIC_EnableIRQ(PORT0_2_IRQn);
 }	
 
-/*中断处理函数*/
+/* Interrupt handler */
 void PORT0_2_Handler(void)
 {
 	
 	LED2_ON;
 	LED3_ON;
-	/*清除当前中断请求*/
+	/* Clear the current interrupt request */
 	GPIO_Interrupt_Clear(KEY_SW2_PORT,KEY_SW2_PIN);		
 }
 
@@ -58,7 +58,7 @@ int main(void)
 	uint8_t keyval;
 	GPIO_DeInit(CM3DS_MPS2_GPIO0);
 	
-	/*LED GPIO模式设置*/
+	/* LED GPIO mode configuration */
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	

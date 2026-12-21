@@ -31,15 +31,25 @@
 
 ```python
 import re
-txt = open(r"<HqFPGA 版本根>/build/common/syn/verilog/XIST/seal_syn_prim.v",
-           encoding="utf-8", errors="replace").read()
+
+txt = open(
+    r"<HqFPGA 版本根>/build/common/syn/verilog/XIST/seal_syn_prim.v",
+    encoding="utf-8",
+    errors="replace",
+).read()
 mods = []
 for m in re.finditer(
-        r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)\s*\((.*?)\)\s*"
-        r"(?:/\*[^*]*\*/)?\s*;", txt, re.M | re.S):
+    r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)\s*\((.*?)\)\s*"
+    r"(?:/\*[^*]*\*/)?\s*;",
+    txt,
+    re.M | re.S,
+):
     name = m.group(1)
-    ports = re.findall(r"(input|output|inout)\s*(?:\[[^\]]*\])?\s*"
-                       r"([A-Za-z_][A-Za-z0-9_$]*)", m.group(2))
+    ports = re.findall(
+        r"(input|output|inout)\s*(?:\[[^\]]*\])?\s*"
+        r"([A-Za-z_][A-Za-z0-9_$]*)",
+        m.group(2),
+    )
     mods.append((name, ports))
 ```
 

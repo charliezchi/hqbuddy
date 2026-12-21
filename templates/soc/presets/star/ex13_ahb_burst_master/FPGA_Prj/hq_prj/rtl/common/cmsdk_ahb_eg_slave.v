@@ -8,16 +8,16 @@ module cmsdk_ahb_eg_slave #(
   input  wire  [3:0]           ECOREVNUM,  // Engineering-change-order revision bits
 
   // AHB connection to master
-  input  wire                  HSELS,		//从机选择
+  input  wire                  HSELS,		//Slave select
   input  wire  [ADDRWIDTH-1:0] HADDRS,
-  input  wire  [1:0]           HTRANSS,		//传输类型
+  input  wire  [1:0]           HTRANSS,		//Transfer type
   input  wire  [2:0]           HSIZES,
-  input  wire                  HWRITES,//高写低读
-  input  wire                  HREADYS,//输入的从机ready
+  input  wire                  HWRITES,//High for write, low for read
+  input  wire                  HREADYS,//Slave ready input
   input  wire  [31:0]          HWDATAS,
 
-  output wire                  HREADYOUTS,//输出的从机ready
-  output wire                  HRESPS,//从机附加状态信息
+  output wire                  HREADYOUTS,//Slave ready output
+  output wire                  HRESPS,//Additional slave status information
   output wire  [31:0]          HRDATAS,
   
   output [3:0] led
@@ -53,20 +53,20 @@ module cmsdk_ahb_eg_slave #(
    #(.ADDRWIDTH (ADDRWIDTH))
     u_ahb_eg_slave_interface (
   .hclk         (HCLK),//25mhz
-  .hresetn      (HRESETn),//复位信号
+  .hresetn      (HRESETn),//Reset signal
 
   // Input slave port: 32 bit data bus interface
-  .hsels        (HSELS),	//片选
-  .haddrs       (HADDRS),	//地址信号
-  .htranss      (HTRANSS),	//传输类型（连续，非连续）
-  .hsizes       (HSIZES),	//大小（字节，半字，字）
-  .hwrites      (HWRITES),	//高写低读
+  .hsels        (HSELS),	//Chip select
+  .haddrs       (HADDRS),	//Address signal
+  .htranss      (HTRANSS),	//Transfer type (sequential, non-sequential)
+  .hsizes       (HSIZES),	//Size (byte, halfword, word)
+  .hwrites      (HWRITES),	//High for write, low for read
   .hreadys      (HREADYS),	//M-ready
-  .hwdatas      (HWDATAS),	//写数据信号
+  .hwdatas      (HWDATAS),	//Write data signal
 
   .hreadyouts   (HREADYOUTS),//S-ready
-  .hresps       (HRESPS),	 //从设备响应信息
-  .hrdatas      (HRDATAS),	 //读数据信号
+  .hresps       (HRESPS),	 //Slave response information
+  .hrdatas      (HRDATAS),	 //Read data signal
 
   .fifo_rden(fifo_rden),
   .fifo_wren(fifo_wren),

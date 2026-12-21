@@ -106,7 +106,8 @@ def parse_hqprj(hqprj_path: str) -> dict:
         "tc": tc,
         "pc": pc,
         "include_dir": _resolve(fields.get("RTL_9", ""), work_dir)
-        if fields.get("RTL_9", "NONE") != "NONE" else "",
+        if fields.get("RTL_9", "NONE") != "NONE"
+        else "",
         "top": field("TOP_MODULE"),
         "die": field("DIE"),
         "family": field("FAMILY"),

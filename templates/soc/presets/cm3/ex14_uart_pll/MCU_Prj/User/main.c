@@ -13,15 +13,15 @@
 #define LED3_PORT	CM3DS_MPS2_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED??
+// Turn LED on
 #define LED2_ON		GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_SetBit(LED3_PORT,LED3_PIN)
 
-//LED??
+// Turn LED on
 #define LED2_OFF	GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
-/*软件延时*/
+/* Software delay */
 void delay_ms(unsigned int ms)
 {
 	unsigned int i, j;
@@ -36,7 +36,7 @@ int main(void)
 {	
 	GPIO_DeInit(CM3DS_MPS2_GPIO0);
 	
-	/*LED GPIO模式设置*/
+	/* LED GPIO mode configuration */
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	
@@ -49,13 +49,13 @@ int main(void)
 	LED2_OFF;
 	LED3_OFF;
 	
-	/*uart0初始化*/
+	/* UART0 initialization */
 	uart0_init(2000000);
 	printf("CM3 uart0 echo test...\n");
 	
 	while(1)
 	{
-		;	//主函数循环不做其他业务，等待用户通过uart发送数据，echo在接收中断中实现
+		;	// Main loop does nothing else; waits for UART data from the user, echo is handled in the RX interrupt
 	}
 }
 

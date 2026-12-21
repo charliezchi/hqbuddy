@@ -34,7 +34,7 @@ def _parse_meta_file(hqip_path: str) -> str:
         for line in f:
             stripped = line.strip()
             if stripped.startswith("meta_file="):
-                return stripped[len("meta_file="):]
+                return stripped[len("meta_file=") :]
     print(f"Error: no meta_file= found in {hqip_path}")
     sys.exit(1)
 
@@ -47,7 +47,7 @@ def _extract_xml_relative(meta_file: str) -> str:
     if idx < 0:
         print(f"Error: meta_file does not contain '/build/': {meta_file}")
         sys.exit(1)
-    return normalized[idx + len(marker):]
+    return normalized[idx + len(marker) :]
 
 
 def _resolve_local_xml(hqfpga_root: str, rel: str) -> str:
@@ -80,10 +80,10 @@ def _parse_ipgen_desc(xml_dir: str) -> tuple[str, bool]:
         for line in f:
             stripped = line.strip()
             if stripped.startswith("EXE="):
-                exe_line = stripped[len("EXE="):]
+                exe_line = stripped[len("EXE=") :]
             elif stripped.startswith("INDEPENDENT_EXE="):
                 if exe_line is None:
-                    exe_line = stripped[len("INDEPENDENT_EXE="):]
+                    exe_line = stripped[len("INDEPENDENT_EXE=") :]
             elif stripped == "HQFPGA=YES":
                 hqfpga_required = True
 
@@ -124,7 +124,9 @@ def _resolve_hqfpga_exe(hqfpga_root: str) -> str:
     return exe.replace("\\", "/")
 
 
-def _run_ipgen_cmd(ipgen_exe: str, xml: str, hqip: str, hq_exe: str | None, lang: str, cwd: str) -> None:
+def _run_ipgen_cmd(
+    ipgen_exe: str, xml: str, hqip: str, hq_exe: str | None, lang: str, cwd: str
+) -> None:
     """Run the IP generator."""
     cmd = [ipgen_exe, "-meta_xml", xml, "-ini_file", hqip]
     if hq_exe is not None:
@@ -147,7 +149,7 @@ def _run_ipgen_cmd(ipgen_exe: str, xml: str, hqip: str, hq_exe: str | None, lang
         raise
 
     if proc.returncode != 0:
-        print(f"")
+        print("")
         print(f"Error: ipgen exited with code {proc.returncode}")
     return proc.returncode
 

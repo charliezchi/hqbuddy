@@ -11,11 +11,11 @@
 #define LED3_PORT	STAR_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED开启
+//LED on
 #define LED2_ON		GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_SetBit(LED3_PORT,LED3_PIN)
 
-//LED关闭
+//LED off
 #define LED2_OFF	GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
@@ -33,7 +33,7 @@ int main(void)
 	uint8_t keyval;
 	GPIO_DeInit(STAR_GPIO0);
 	
-	/*LED GPIO模式设置*/
+	/*LED GPIO mode configuration*/
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	
@@ -54,7 +54,7 @@ int main(void)
 	
 	while(1)
 	{
-		keyval = GPIO_ReadInputBit(STAR_GPIO0,GPIO_Pin_2); //读取按键对应GPIO的电平
+		keyval = GPIO_ReadInputBit(STAR_GPIO0,GPIO_Pin_2); //Read the level of the GPIO connected to the key
 		if(keyval==Bit_RESET)
 		{
 			LED2_ON;

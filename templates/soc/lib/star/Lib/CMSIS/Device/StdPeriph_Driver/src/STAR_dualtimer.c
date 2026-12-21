@@ -3,9 +3,9 @@
 
 /**
   *
-  * @brief: 将DualTimer配置初始化为默认配置。
+  * @brief: Initialize the DualTimer configuration to defaults.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
   * 
   * @retVal: void
   */
@@ -27,11 +27,11 @@ void DTIM_DeInit(DUALTIMER_TypeDef* DUALTIMERx)
 
 /**
   *
-  * @brief: DualTimer初始化设置。
+  * @brief: Configure the DualTimer initialization settings.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
-  * @param: DTIMtimerx_n,双定时器下的哪个定时器,DTIM_TIMER1或DTIM_TIMER2。
-  * @param: DTIM_InitStruct,双定时器设置参数结构体变量，用于对双定时器进行初始设置
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
+  * @param: DTIMtimerx_n, timer within the dual timer, DTIM_TIMER1 or DTIM_TIMER2.
+  * @param: DTIM_InitStruct, dual timer configuration structure used to initialize the dual timer
   *
   * @retVal: void
   */
@@ -71,11 +71,11 @@ void DTIM_Init(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTIMtimerx_n, DTIM_InitTyp
 
 /**
   *
-  * @brief: DualTimer使能设置。
+  * @brief: Enable or disable the DualTimer.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
-  * @param: DTIMtimerx_n,双定时器下的哪个定时器,DTIM_TIMER1或DTIM_TIMER2。
-  * @param: NewState,是否使能DualTimer;ENABLE：使能， DISABLE：不使能。
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
+  * @param: DTIMtimerx_n, timer within the dual timer, DTIM_TIMER1 or DTIM_TIMER2.
+  * @param: NewState, whether to enable the DualTimer; ENABLE: enable, DISABLE: disable.
   *
   * @retVal: void
   */
@@ -111,11 +111,11 @@ void DTIM_Enable(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTIMtimerx_n, Functional
 
 /**
   *
-  * @brief: 设置DualTimer的重新加载值。
+  * @brief: Set the DualTimer reload value.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
-  * @param: DTIMtimerx_n,双定时器下的哪个定时器,DTIM_TIMER1或DTIM_TIMER2。
-  * @param: BGLoadVal,重新加载值。
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
+  * @param: DTIMtimerx_n, timer within the dual timer, DTIM_TIMER1 or DTIM_TIMER2.
+  * @param: BGLoadVal, reload value.
   *
   * @retVal: void
   */
@@ -137,10 +137,10 @@ void DTIM_SetBGLoad(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTIMtimerx_n, uint32_
 
 /**
   *
-  * @brief: 清除DualTimer中断。
+  * @brief: Clear the DualTimer interrupt.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
-  * @param: DTIMtimerx_n,双定时器下的哪个定时器,DTIM_TIMER1或DTIM_TIMER2。
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
+  * @param: DTIMtimerx_n, timer within the dual timer, DTIM_TIMER1 or DTIM_TIMER2.
   *
   * @retVal: void
   */
@@ -162,12 +162,12 @@ void DTIM_InterruptFlag_Clear(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTIMtimerx_
 
 /**
   *
-  * @brief: 查看DualTimer计数器当前值。
+  * @brief: Read the current DualTimer counter value.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
-  * @param: DTIMtimerx_n,双定时器下的哪个定时器,DTIM_TIMER1或DTIM_TIMER2。
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
+  * @param: DTIMtimerx_n, timer within the dual timer, DTIM_TIMER1 or DTIM_TIMER2.
   *
-  * @retVal: value,获取到的计数器当前值。
+  * @retVal: value, current counter value read.
   */
 uint32_t DTIM_CounterCurrentValue_Get(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTIMtimerx_n)
 {	
@@ -186,12 +186,12 @@ uint32_t DTIM_CounterCurrentValue_Get(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTI
 
 /**
   *
-  * @brief: 获取DualTimer中断状态。
+  * @brief: Get the DualTimer interrupt status.
   *
-  * @param: DUALTIMERx,设置为STAR_DUALTIMER0或STAR_DUALTIMER1。
-  * @param: DTIMtimerx_n,双定时器下的哪个定时器,DTIM_TIMER1或DTIM_TIMER2。
+  * @param: DUALTIMERx, set to STAR_DUALTIMER0 or STAR_DUALTIMER1.
+  * @param: DTIMtimerx_n, timer within the dual timer, DTIM_TIMER1 or DTIM_TIMER2.
   *
-  * @retVal:获取到的状态，SET - 发生了中断；RESET - 未发生中断。
+  * @retVal: Status; SET - interrupt occurred; RESET - no interrupt occurred.
   */
 ITStatus DTIM_InterruptStatus_Get(DUALTIMER_TypeDef* DUALTIMERx, uint8_t DTIMtimerx_n)
 {		

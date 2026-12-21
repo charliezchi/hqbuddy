@@ -1,10 +1,9 @@
 """Offline tests for the unified hq_opt workspace, seed_sweep and looptdo."""
+
 import csv
 import io
 import json
 import os
-import shutil
-import sys
 from pathlib import Path
 
 import pytest
@@ -12,9 +11,11 @@ import pytest
 from hqbuddy import flow, opt, xpn, xpnwork
 
 BIT_MAGIC = b"\xff\x00XIST ASCII Bitstream\n"
-BIT_STREAM = (BIT_MAGIC + b"Design name: counter_top\nDevice: SA5Z-30-D0-8U324C\n"
-              b"Date: now\nArchitecture: SEAL\nBitstream Status: Final Version 1.0\n"
-              b"Version: 1.0\n\x0a\xff\xff\xff" + b"\x00" * 64)
+BIT_STREAM = (
+    BIT_MAGIC + b"Design name: counter_top\nDevice: SA5Z-30-D0-8U324C\n"
+    b"Date: now\nArchitecture: SEAL\nBitstream Status: Final Version 1.0\n"
+    b"Version: 1.0\n\x0a\xff\xff\xff" + b"\x00" * 64
+)
 
 XPN_TEXT = """design counter_top
 {
@@ -113,20 +114,31 @@ design.bitgen mini_counter.bin -compress -bin
 def write_project(root, name="design.hqprj", tc=True):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    (root / "top.v").write_text("module counter_top(input clk, output led); endmodule\n",
-                                encoding="utf-8")
+    (root / "top.v").write_text(
+        "module counter_top(input clk, output led); endmodule\n", encoding="utf-8"
+    )
     if tc:
-        (root / "clk.sdc").write_text("create_clock -name clk -period 40 [get_ports clk]\n",
-                                       encoding="utf-8")
+        (root / "clk.sdc").write_text(
+            "create_clock -name clk -period 40 [get_ports clk]\n", encoding="utf-8"
+        )
         (root / "pin.upc").write_text("phycst.pin.set {clk} H4\n", encoding="utf-8")
     tc_line = "FILE_TC=$WORK_DIR$clk.sdc" if tc else "FILE_TC=NONE"
     pc_line = "FILE_PC=$WORK_DIR$pin.upc" if tc else "FILE_PC=NONE"
     fields = {
-        "PROJ_NAME": "mini_counter", "OUT_DIR": "hq_run", "FAMILY": "SEAL",
-        "DIE": "SA5Z-30-D0", "PACKAGES": "U324", "SPEEDS": "8", "CONDITION": "C",
-        "TOP_MODULE": "counter_top", "FILE_SRC": "$WORK_DIR$top.v",
-        "STEP_CURR": "stateRunSynthesisBeginNeed", "STEP_STATUS": "",
-        "BGEN_1": "true", "BGEN_2": "true", "PLACE_1": "std",
+        "PROJ_NAME": "mini_counter",
+        "OUT_DIR": "hq_run",
+        "FAMILY": "SEAL",
+        "DIE": "SA5Z-30-D0",
+        "PACKAGES": "U324",
+        "SPEEDS": "8",
+        "CONDITION": "C",
+        "TOP_MODULE": "counter_top",
+        "FILE_SRC": "$WORK_DIR$top.v",
+        "STEP_CURR": "stateRunSynthesisBeginNeed",
+        "STEP_STATUS": "",
+        "BGEN_1": "true",
+        "BGEN_2": "true",
+        "PLACE_1": "std",
     }
     lines = [f"{k}={v}" for k, v in fields.items()]
     lines.insert(4, tc_line)
@@ -141,9 +153,14 @@ def fake_generate_flow_tcl(version, exe, hqprj, out_dir, script_name="base.tcl")
     os.makedirs(out_dir, exist_ok=True)
     meta = opt._project_meta(hqprj)
     out = os.path.join(out_dir, script_name)
-    Path(out).write_text(TEMPLATE_TCL.format(
-        sdc=meta["tc"][0].replace("\\", "/"), upc=meta["pc"][0].replace("\\", "/"),
-        src=meta["sources"][0].replace("\\", "/")), encoding="gbk")
+    Path(out).write_text(
+        TEMPLATE_TCL.format(
+            sdc=meta["tc"][0].replace("\\", "/"),
+            upc=meta["pc"][0].replace("\\", "/"),
+            src=meta["sources"][0].replace("\\", "/"),
+        ),
+        encoding="gbk",
+    )
     return out
 
 
@@ -189,13 +206,23 @@ class FakeProc:
 @pytest.fixture
 def opt_env(monkeypatch):
     opt._fake_handler = None
-    version = {"name": "hqv3_xist_3.1.1_FT121726_win64", "semver": "3.1.1",
-               "build": "FT121726", "hqfpga_path": "C:/fake/hqfpga.exe"}
+    version = {
+        "name": "hqv3_xist_3.1.1_FT121726_win64",
+        "semver": "3.1.1",
+        "build": "FT121726",
+        "hqfpga_path": "C:/fake/hqfpga.exe",
+    }
     monkeypatch.setattr(opt, "_resolve_hqfpga", lambda: (version, "C:/fake/hqfpga.exe"))
     monkeypatch.setattr(opt, "_generate_flow_tcl", fake_generate_flow_tcl)
     monkeypatch.setattr(opt.subprocess, "Popen", FakeProc)
-    monkeypatch.setattr(opt, "_terminate_tree", lambda proc, grace=3.0: (
-        setattr(proc, "terminated", True), setattr(proc, "returncode", -9))[0])
+    monkeypatch.setattr(
+        opt,
+        "_terminate_tree",
+        lambda proc, grace=3.0: (
+            setattr(proc, "terminated", True),
+            setattr(proc, "returncode", -9),
+        )[0],
+    )
     opt._fake_handler = None
     return opt
 
@@ -211,6 +238,7 @@ def write_log(stdout, text):
 
 def make_seed_success(env, *, mode="all"):
     """Fake vendor handler for seed synthesis + per-seed P&R."""
+
     def handler(proc):
         cwd = Path(proc.cwd)
         cmd = proc.cmd
@@ -246,16 +274,26 @@ def make_seed_success(env, *, mode="all"):
         if seed != 2 or mode != "no_hold":
             (cwd / "fmax.rpt").write_text(FMAX_TEXT, encoding="utf-8")
         return 0
+
     env._fake_handler = handler
 
 
 def fake_looptdo_handler(env, *, scenario="ok"):
-    def make_task(rd, tid, *, setup=37885.9, hold=288.6, job_end=True,
-                  make_bin=True, make_xpn=True, log_text=None, fmax=True):
+    def make_task(
+        rd,
+        tid,
+        *,
+        setup=37885.9,
+        hold=288.6,
+        job_end=True,
+        make_bin=True,
+        make_xpn=True,
+        log_text=None,
+        fmax=True,
+    ):
         td = rd / tid
         td.mkdir(parents=True, exist_ok=True)
-        (td / "t.tcl").write_text("# generated task tcl\nxpn.write $froot.xpn\n",
-                                  encoding="utf-8")
+        (td / "t.tcl").write_text("# generated task tcl\nxpn.write $froot.xpn\n", encoding="utf-8")
         (td / "job.info").write_text("1000\n", encoding="utf-8")
         if job_end:
             (td / "job.done").write_text("1013\n", encoding="utf-8")
@@ -277,8 +315,9 @@ def fake_looptdo_handler(env, *, scenario="ok"):
         if scenario == "ok":
             make_task(rd, "t0")
             (rd / "_qor.csv").write_text("t0,37885.9,288.6\n", encoding="utf-8")
-            (rd / "_ok.list").write_text("#Job SetupSlack HoldSlack WireLength\n"
-                                         "t0 37885.9 288.6 1.0\n", encoding="utf-8")
+            (rd / "_ok.list").write_text(
+                "#Job SetupSlack HoldSlack WireLength\nt0 37885.9 288.6 1.0\n", encoding="utf-8"
+            )
             return 0
         if scenario == "header_and_mixed":
             make_task(rd, "t0", setup=37885.9, hold=288.6)
@@ -287,16 +326,17 @@ def fake_looptdo_handler(env, *, scenario="ok"):
             make_task(rd, "t3", job_end=False)
             make_task(rd, "t4", log_text="ERROR(X): broken\n")
             (rd / "CRASH.t5").mkdir()
-            (rd / "_qor.csv").write_text("Job,SetupSlack,HoldSlack,WireLength\n"
-                                         "t0,37885.9,288.6,1.0\n"
-                                         "t1,-10.0,288.6,2.0\n", encoding="utf-8")
-            (rd / "_ok.list").write_text("Job SetupSlack HoldSlack WireLength\n"
-                                         "t0 37885.9 288.6 1.0\n", encoding="utf-8")
+            (rd / "_qor.csv").write_text(
+                "Job,SetupSlack,HoldSlack,WireLength\nt0,37885.9,288.6,1.0\nt1,-10.0,288.6,2.0\n",
+                encoding="utf-8",
+            )
+            (rd / "_ok.list").write_text(
+                "Job SetupSlack HoldSlack WireLength\nt0 37885.9 288.6 1.0\n", encoding="utf-8"
+            )
             return 0
         if scenario == "empty_zero":
             (rd / "_qor.csv").write_text("", encoding="utf-8")
-            (rd / "_ok.list").write_text("#Job SetupSlack HoldSlack WireLength\n",
-                                         encoding="utf-8")
+            (rd / "_ok.list").write_text("#Job SetupSlack HoldSlack WireLength\n", encoding="utf-8")
             return 0
         if scenario == "hang":
             make_task(rd, "t0", job_end=False)
@@ -306,6 +346,7 @@ def fake_looptdo_handler(env, *, scenario="ok"):
             (rd / "_qor.csv").write_text("", encoding="utf-8")
             return 0
         return 0
+
     env._fake_handler = handler
 
 
@@ -317,7 +358,9 @@ def test_tcl_seed_validation_and_braced_paths(tmp_path):
     lines = TEMPLATE_TCL.splitlines(keepends=True)
     parts = flow._extract_sweep_parts(lines)
     assert parts["place_cmd"] == "design.place -effort std"
-    udb = tmp_path / "路径 空格 [1]" / "base.udb"
+    udb = (
+        tmp_path / bytes.fromhex("e8b7afe5be8420e7a9bae6a0bc205b315d").decode("utf-8") / "base.udb"
+    )  # Chinese path with space and brackets
     synth = flow._build_synth_tcl(parts, str(udb))
     assert "design.save {" + str(udb).replace("\\", "/") + "}" in synth
     seed_tcl = flow._build_seed_tcl(parts, 7, str(udb))
@@ -329,23 +372,29 @@ def test_tcl_seed_validation_and_braced_paths(tmp_path):
     with pytest.raises(opt.OptError):
         opt._validate_seed_tcl(seed_tcl + "\ndesign.save x.udb\n", 7)
     # outputs with braces / Chinese / brackets stay inside task dir
-    base = tmp_path / "任务 [A] 空格"
+    base = tmp_path / bytes.fromhex("e4bbbbe58aa1205b415d20e7a9bae6a0bc").decode(
+        "utf-8"
+    )  # Chinese task dir name
     base.mkdir()
-    tcl = "set TOP_MODULE counter_top\nxpn.write {顶部 名 [1].xpn}\n" \
-          "design.bitgen {out 输出.bin} -compress -bin\n"
+    top_name = bytes.fromhex("e9a1b6e983a820e5908d205b315d").decode("utf-8")  # Chinese top name
+    out_name = bytes.fromhex("e8be93e587ba").decode("utf-8")  # Chinese output prefix
+    tcl = (
+        f"set TOP_MODULE counter_top\nxpn.write {{{top_name}.xpn}}\n"
+        f"design.bitgen {{out {out_name}.bin}} -compress -bin\n"
+    )
     out = opt._expected_outputs(tcl, "counter_top", str(base))
     assert out["xpn"].startswith(str(base))
-    assert out["bin"].endswith("out 输出.bin")
+    assert out["bin"].endswith(f"out {out_name}.bin")
     with pytest.raises(opt.OptError):
-        opt._expected_outputs("xpn.write ../outside.xpn\ndesign.bitgen out.bin\n",
-                              "top", str(base))
+        opt._expected_outputs("xpn.write ../outside.xpn\ndesign.bitgen out.bin\n", "top", str(base))
 
 
 def test_vendor_list_and_timing_units(tmp_path):
     p = tmp_path / "_qor.csv"
-    p.write_text("\ufeffJob,SetupSlack,HoldSlack,WireLength\n"
-                 "t0, 38114.2, 342.9, 1.0\n"
-                 "t1,-5.5,None,2\n\n", encoding="utf-8")
+    p.write_text(
+        "\ufeffJob,SetupSlack,HoldSlack,WireLength\nt0, 38114.2, 342.9, 1.0\nt1,-5.5,None,2\n\n",
+        encoding="utf-8",
+    )
     rows = opt._parse_vendor_list(str(p), "qor")
     assert rows["t0"]["setup_ps"] == 38114.2 and rows["t0"]["hold_ps"] == 342.9
     assert "t1" not in rows
@@ -358,12 +407,12 @@ def test_vendor_list_and_timing_units(tmp_path):
     task.mkdir()
     (task / "counter_top_slack.rpt").write_text(
         SLACK_TEXT.replace("37885.9 ps", "40.5 ns").replace("288.6 ps", "342.9 ps"),
-        encoding="utf-8")
+        encoding="utf-8",
+    )
     timing = opt._parse_timing(str(task), "counter_top")
     assert timing["setup_ps"] == 40500.0 and timing["hold_ps"] == 342.9
     assert timing["src"] == "counter_top_slack.rpt"
-    (task / "fmax.rpt").write_text(
-        FMAX_TEXT.replace("473 MHz", "0.5 GHz"), encoding="utf-8")
+    (task / "fmax.rpt").write_text(FMAX_TEXT.replace("473 MHz", "0.5 GHz"), encoding="utf-8")
     assert opt._parse_fmax(str(task)) == 500.0
     # empty / missing reports are unknown, never fall back to qor
     (task / "counter_top_slack.rpt").write_text("", encoding="utf-8")
@@ -396,7 +445,9 @@ def test_candidate_ranking_and_status_counts():
 
 
 def test_seed_sweep_success_layout_summary_best(tmp_path, opt_env):
-    project = write_project(tmp_path / "工程 空格 [1]")
+    project = write_project(
+        tmp_path / bytes.fromhex("e5b7a5e7a88b20e7a9bae6a0bc205b315d").decode("utf-8")
+    )  # Chinese project dir name
     make_seed_success(opt_env)
     result = opt.run_seed_sweep(str(project), n=1, j=1, argv=["-seed_sweep"])
     assert result["ok"] is True and result["code"] == "ok"
@@ -452,7 +503,7 @@ def test_seed_sweep_nonzero_rc_with_bin_is_failure(tmp_path, opt_env):
     result = opt.run_seed_sweep(str(project), n=1, j=1)
     assert result["ok"] is False and result["code"] != "ok"
     cand = result["summary"]["candidates"][0]
-    assert cand["status"] == "tool_failed" and "返回码 3" in cand["reason"]
+    assert cand["status"] == "tool_failed" and "exit code 3" in cand["reason"]
     assert result["summary"]["best"] is None
     assert result["summary"]["counts"]["tool_failed"] == 1
 
@@ -489,14 +540,16 @@ def test_seed_sweep_all_failures_and_log_error(tmp_path, opt_env):
     result = opt.run_seed_sweep(str(project), n=1, j=1)
     assert result["ok"] is False
     cand = result["summary"]["candidates"][0]
-    assert cand["status"] == "tool_failed" and "厂商错误" in cand["reason"]
+    assert cand["status"] == "tool_failed" and "vendor error" in cand["reason"]
 
 
 def test_legacy_dirs_notes_preserved_and_no_deletion(tmp_path, opt_env):
     project = write_project(tmp_path / "p")
-    for rel, text in (("seed_sweep/seed1/old.bin", "old"),
-                      ("seed_sweep_ins/seed2/old.bin", "old2"),
-                      ("hq_tcl/looptdo_run/t0/old.bin", "old3")):
+    for rel, text in (
+        ("seed_sweep/seed1/old.bin", "old"),
+        ("seed_sweep_ins/seed2/old.bin", "old2"),
+        ("hq_tcl/looptdo_run/t0/old.bin", "old3"),
+    ):
         p = project.parent / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
@@ -531,7 +584,7 @@ def test_looptdo_parse_versions_headers_and_failures(tmp_path, opt_env):
     by_id = {c["candidate_id"]: c for c in s["candidates"]}
     assert by_id["t0"]["status"] == "qualified" and by_id["t0"]["seed"] is None
     assert by_id["t1"]["status"] == "timing_violation"
-    assert by_id["t2"]["status"] == "incomplete" and "位流" in by_id["t2"]["reason"]
+    assert by_id["t2"]["status"] == "incomplete" and "bitstream" in by_id["t2"]["reason"]
     assert by_id["t3"]["status"] == "incomplete"
     assert by_id["t4"]["status"] == "tool_failed"
     assert by_id["t5"]["status"] == "tool_failed" and "CRASH" in by_id["t5"]["reason"]
@@ -560,7 +613,7 @@ def test_looptdo_vendor_error_and_limit(tmp_path, opt_env):
     fake_looptdo_handler(opt_env, scenario="hang")
     res2 = opt.run_looptdo(str(project2), n=1, j=1, timeout=30, max_time=60, max_attempts=1)
     assert res2["ok"] is False
-    assert res2["limit_reason"] and "尝试上限" in res2["limit_reason"]
+    assert res2["limit_reason"] and "attempt limit" in res2["limit_reason"]
     assert res2["summary"]["best"] is None
 
 
@@ -588,13 +641,14 @@ def test_no_qualified_preserves_previous_best_and_records_run_id(tmp_path, opt_e
 def test_publish_failure_rolls_back_previous_best_and_summary(tmp_path, opt_env, monkeypatch):
     project = write_project(tmp_path / "p")
     make_seed_success(opt_env)
-    first = opt.run_seed_sweep(str(project), n=1, j=1)
+    opt.run_seed_sweep(str(project), n=1, j=1)
     old_best = (project.parent / "hq_opt" / "best" / "manifest.json").read_bytes()
     old_summary = (project.parent / "hq_opt" / "summary.json").read_bytes()
     old_csv = (project.parent / "hq_opt" / "summary.csv").read_bytes()
 
     def boom(opt_root, changes):
         raise OSError("simulated disk failure")
+
     monkeypatch.setattr(opt, "_commit_summary", boom)
     with pytest.raises(opt.OptError) as e:
         opt.run_seed_sweep(str(project), n=1, j=1)
@@ -690,9 +744,6 @@ def test_opt_cli_json_single_object_and_select_reverification(tmp_path, opt_env,
     assert rc == 0 and obj["ok"] is True
 
     # tamper with candidate bitstream -> select/list select must reject hash
-    run_manifest = json.loads(
-        (Path(obj["result"]["best"]["bin"]).parent.parent / "manifest.json").read_text(encoding="utf-8")
-    ) if False else None
     opt_root = project.parent / "hq_opt"
     summary = json.loads((opt_root / "summary.json").read_text(encoding="utf-8"))
     run_dir = opt_root / ".work" / "runs" / summary["run_id"]
@@ -700,14 +751,15 @@ def test_opt_cli_json_single_object_and_select_reverification(tmp_path, opt_env,
     (run_dir / cand["bin"]).write_bytes(b"tampered")
     rc = opt.command_opt(["select", "seed1", str(project), "--run", summary["run_id"], "--json"])
     err = json.loads(capsys.readouterr().out)
-    assert rc == 1 and err["ok"] is False and "哈希" in err["error"]
+    assert rc == 1 and err["ok"] is False and "hash mismatch" in err["error"]
 
     # source change invalidates old candidates
     make_seed_success(opt_env)
     opt.run_seed_sweep(str(project), n=1, j=1)
     capsys.readouterr()
-    (project.parent / "top.v").write_text("module counter_top; endmodule // changed\n",
-                                          encoding="utf-8")
+    (project.parent / "top.v").write_text(
+        "module counter_top; endmodule // changed\n", encoding="utf-8"
+    )
     rc = opt.command_opt(["status", str(project), "--json"])
     st = json.loads(capsys.readouterr().out)
     assert st["result"]["stale"] is True
@@ -718,49 +770,78 @@ def test_opt_cli_json_single_object_and_select_reverification(tmp_path, opt_env,
 
 def _fake_insight_project(project, opt_env):
     from hqbuddy import buildman, insight
-    from hqbuddy.native import digest, save_json
+    from hqbuddy.native import save_json
+
     root = project.parent
     hqins = root / "hqins_run"
     imp = hqins / "hq_import"
     imp.mkdir(parents=True, exist_ok=True)
     sig = {
-        "module_sample_list": [{
-            "clk_signal_name": "clk", "clk_module_name": "counter_top",
-            "modules_sample_data": [{
-                "module_name": "counter_top",
-                "normal_signals": [{"signal_name": "count", "sample_type": 4,
-                                    "raw_lsb": 0, "raw_msb": 7,
-                                    "slice_lsb": 0, "slice_msb": 7}],
-            }],
-        }]
+        "module_sample_list": [
+            {
+                "clk_signal_name": "clk",
+                "clk_module_name": "counter_top",
+                "modules_sample_data": [
+                    {
+                        "module_name": "counter_top",
+                        "normal_signals": [
+                            {
+                                "signal_name": "count",
+                                "sample_type": 4,
+                                "raw_lsb": 0,
+                                "raw_msb": 7,
+                                "slice_lsb": 0,
+                                "slice_msb": 7,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
     }
     (hqins / "hq_import.hqins").write_text(
         "[SIGNAL JSON INFO]\n" + json.dumps(sig) + "\n\n[MEMORY DEPTH INFO]\n0_LA:1024\n",
-        encoding="utf-8")
+        encoding="utf-8",
+    )
     (imp / "hq_import_with_bscan.v").write_text("// netlist\n", encoding="utf-8")
     (imp / "insight_ip.v").write_text("// ip\n", encoding="utf-8")
     (imp / "counter_top_insight.ddf").write_text("<depth>1024</depth>\n", encoding="utf-8")
-    (imp / "probe_map.json").write_text(json.dumps({
-        "build_id": "b1", "top": "counter_top",
-        "probes": [{"net": "count__INS_counter_top__INS0", "role": "sample+trigger"}],
-    }), encoding="utf-8")
-    version = {"name": "hqv3_xist_3.1.1_FT121726_win64", "semver": "3.1.1",
-               "build": "FT121726", "hqfpga_path": "C:/fake/hqfpga.exe"}
+    (imp / "probe_map.json").write_text(
+        json.dumps(
+            {
+                "build_id": "b1",
+                "top": "counter_top",
+                "probes": [{"net": "count__INS_counter_top__INS0", "role": "sample+trigger"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    version = {
+        "name": "hqv3_xist_3.1.1_FT121726_win64",
+        "semver": "3.1.1",
+        "build": "FT121726",
+        "hqfpga_path": "C:/fake/hqfpga.exe",
+    }
     ctx = insight.resolve_insight_project(str(project), require_hqins=True)
-    inputs = buildman.compute_inputs(ctx, version, insight._probe_fp_list(ctx),
-                                     insight._storage_params(ctx))
-    save_json(imp / ".build_manifest.json", {
-        "version": 1, "build_id": "b1", "inputs": inputs, "outputs": {}})
+    inputs = buildman.compute_inputs(
+        ctx, version, insight._probe_fp_list(ctx), insight._storage_params(ctx)
+    )
+    save_json(
+        imp / ".build_manifest.json",
+        {"version": 1, "build_id": "b1", "inputs": inputs, "outputs": {}},
+    )
     return ctx, version
 
 
 def test_insight_sweep_reuses_validated_inputs_export_only(tmp_path, opt_env, monkeypatch, capsys):
     project = write_project(tmp_path / "p")
     from hqbuddy import insight
+
     ctx, _ = _fake_insight_project(project, opt_env)
     hqins_root = Path(ctx["hqins_dir"])
-    hqins_before = {str(p.relative_to(hqins_root)): p.read_bytes()
-                    for p in hqins_root.rglob("*") if p.is_file()}
+    hqins_before = {
+        str(p.relative_to(hqins_root)): p.read_bytes() for p in hqins_root.rglob("*") if p.is_file()
+    }
     calls = []
     monkeypatch.setattr(insight, "run_refresh", lambda *a, **k: calls.append("refresh"))
     monkeypatch.setattr(insight, "run_flow", lambda *a, **k: calls.append("flow"))
@@ -770,14 +851,18 @@ def test_insight_sweep_reuses_validated_inputs_export_only(tmp_path, opt_env, mo
     assert calls == []
     s = result["summary"]
     assert s["flow"] == "insight"
-    assert result["handoff"] == "export_only" and "只允许导出" in result["handoff_reason"]
+    assert (
+        result["handoff"] == "export_only" and "only export is allowed" in result["handoff_reason"]
+    )
     assert not (project.parent / "hq_opt" / "best").exists()
     assert (project.parent / "hq_opt" / "best_insight" / "manifest.json").is_file()
-    bm = json.loads((project.parent / "hq_opt" / "best_insight" / "manifest.json")
-                    .read_text(encoding="utf-8"))
+    bm = json.loads(
+        (project.parent / "hq_opt" / "best_insight" / "manifest.json").read_text(encoding="utf-8")
+    )
     assert bm["flow"] == "insight" and bm["handoff"] == "export_only"
-    after = {str(p.relative_to(hqins_root)): p.read_bytes()
-             for p in hqins_root.rglob("*") if p.is_file()}
+    after = {
+        str(p.relative_to(hqins_root)): p.read_bytes() for p in hqins_root.rglob("*") if p.is_file()
+    }
     assert after == hqins_before
     # rejected as stale when the source changes (does not refresh automatically)
     (project.parent / "top.v").write_text("module counter_top; endmodule // v2\n", encoding="utf-8")
@@ -790,6 +875,7 @@ def test_insight_sweep_reuses_validated_inputs_export_only(tmp_path, opt_env, mo
 def _fake_insight_x_build(project, version):
     from hqbuddy import insight_x
     from hqbuddy.native import digest, save_json
+
     root = project.parent / "hqins_x"
     folder = root / "run_test"
     (folder / "hq_run").mkdir(parents=True, exist_ok=True)
@@ -797,12 +883,19 @@ def _fake_insight_x_build(project, version):
     (folder / "hbix_design.v").write_text("module counter_top; endmodule\n", encoding="utf-8")
     (folder / "hbix_debug.v").write_text("module hbix_debug; endmodule\n", encoding="utf-8")
     (folder / "hbix_debug.hqip").write_text("[General]\n", encoding="utf-8")
-    (folder / "hqins_run" / "hq_srcfile.f").write_text("\n".join([
-        str(project.parent / "top.v"), str(folder / "hbix_design.v"),
-        str(folder / "hbix_debug.v")]) + "\n", encoding="utf-8")
+    (folder / "hqins_run" / "hq_srcfile.f").write_text(
+        "\n".join(
+            [
+                str(project.parent / "top.v"),
+                str(folder / "hbix_design.v"),
+                str(folder / "hbix_debug.v"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     bin_path = folder / "hq_run" / "design.bin"
     bin_path.write_bytes(BIT_STREAM)
-    src = (project.parent / "top.v").read_text(encoding="utf-8")
     build_prj = folder / "hq_run" / "build.hqprj"
     build_prj.write_text(
         "PROJ_NAME=mini_counter\nOUT_DIR=hq_run\nFAMILY=SEAL\nDIE=SA5Z-30-D0\n"
@@ -810,23 +903,44 @@ def _fake_insight_x_build(project, version):
         f"FILE_TC={project.parent / 'clk.sdc'}\nFILE_PC={project.parent / 'pin.upc'}\n"
         f"FILE_SRC={folder / 'hbix_design.v'}\nFILE_SRC={folder / 'hbix_debug.v'}\n"
         "STEP_CURR=stateRunSynthesisBeginNeed\nSTEP_STATUS=\n",
-        encoding="utf-8")
-    config = {"clock": "counter_top/clk", "period_ns": 40.0, "depth": 1024,
-              "position": 128, "watch": {"count": "counter_top/count"}, "drive": {}}
+        encoding="utf-8",
+    )
+    config = {
+        "clock": "counter_top/clk",
+        "period_ns": 40.0,
+        "depth": 1024,
+        "position": 128,
+        "watch": {"count": "counter_top/count"},
+        "drive": {},
+    }
     key = insight_x.fingerprint(project, version, config)
     deps = insight_x.dependencies(folder)
-    spec = {"clock": "counter_top/clk", "period_ns": 40.0, "depth": 1024,
-            "position": 128, "probes": [{"alias": "count", "port": "probe_port_0",
-                                         "width": 8, "role": "watch", "offset": 0}],
-            "inputs": 8, "outputs": 1}
+    spec = {
+        "clock": "counter_top/clk",
+        "period_ns": 40.0,
+        "depth": 1024,
+        "position": 128,
+        "probes": [
+            {"alias": "count", "port": "probe_port_0", "width": 8, "role": "watch", "offset": 0}
+        ],
+        "inputs": 8,
+        "outputs": 1,
+    }
     manifest = {
-        "kind": "insight_x", "build_id": "run_test", "project": str(project),
-        "config": config, "spec": spec, "fingerprint": key, "tag": 1234,
+        "kind": "insight_x",
+        "build_id": "run_test",
+        "project": str(project),
+        "config": config,
+        "spec": spec,
+        "fingerprint": key,
+        "tag": 1234,
         "dependencies": deps,
-        "outputs": {"bin": str(bin_path), "bin_sha256": digest(bin_path),
-                    "timing": {"setup_met": True, "hold_met": True},
-                    "vla": {"module": "hbix_debug",
-                            "contract_sha256": digest(folder / "hbix_debug.hqip")}},
+        "outputs": {
+            "bin": str(bin_path),
+            "bin_sha256": digest(bin_path),
+            "timing": {"setup_met": True, "hold_met": True},
+            "vla": {"module": "hbix_debug", "contract_sha256": digest(folder / "hbix_debug.hqip")},
+        },
     }
     mpath = folder / "hq_run" / ".build_manifest.json"
     save_json(mpath, manifest)
@@ -838,8 +952,12 @@ def _fake_insight_x_build(project, version):
 
 def test_insight_x_sweep_separate_best_and_export_only(tmp_path, opt_env):
     project = write_project(tmp_path / "p")
-    version = {"name": "hqv3_xist_3.1.1_FT121726_win64", "semver": "3.1.1",
-               "build": "FT121726", "hqfpga_path": "C:/fake/hqfpga.exe"}
+    version = {
+        "name": "hqv3_xist_3.1.1_FT121726_win64",
+        "semver": "3.1.1",
+        "build": "FT121726",
+        "hqfpga_path": "C:/fake/hqfpga.exe",
+    }
     root, folder, manifest = _fake_insight_x_build(project, version)
     make_seed_success(opt_env)
     result = opt.run_seed_sweep(str(project), n=1, j=1, flow="insight_x")
@@ -874,18 +992,23 @@ def test_xpn_workspace_for_opt_best_has_no_nested_hq_xpn(tmp_path, opt_env, monk
     best_xpn = opt_root / "best" / "counter_top.xpn"
     assert best_xpn.is_file()
     assert xpnwork.root_for(best_xpn) == project.parent / "hq_xpn"
-    assert xpnwork.root_for(Path(result["run_dir"]) / "seed/seed1/counter_top.xpn") == \
-        project.parent / "hq_xpn"
+    assert (
+        xpnwork.root_for(Path(result["run_dir"]) / "seed/seed1/counter_top.xpn")
+        == project.parent / "hq_xpn"
+    )
     # export --opt writes project-level hq_xpn and records provenance
-    monkeypatch.setattr(xpn.launcher, "require_hqfpga_version",
-                        lambda: {"name": "hqv3_xist_3.1.1_FT121726_win64"})
+    monkeypatch.setattr(
+        xpn.launcher, "require_hqfpga_version", lambda: {"name": "hqv3_xist_3.1.1_FT121726_win64"}
+    )
     xpn.run("-xpn", ["export", "--opt", "--no-open", "--json", str(project)])
     obj = json.loads(capsys.readouterr().out)
     assert obj["ok"] is True
     dest = Path(obj["result"]["xpn"])
     assert dest == project.parent / "hq_xpn" / "design_opt.xpn"
     assert not (opt_root / "best" / "hq_xpn").exists()
-    origin = json.loads((project.parent / "hq_xpn" / ".work" / "manifest.json").read_text(encoding="utf-8"))[str(dest)]["origin"]
+    origin = json.loads(
+        (project.parent / "hq_xpn" / ".work" / "manifest.json").read_text(encoding="utf-8")
+    )[str(dest)]["origin"]
     assert origin["run_id"] == result["run_id"]
     assert origin["task_id"] == "seed1"
     assert origin["xpn_sha256"] and origin["bin_sha256"]

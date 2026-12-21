@@ -5,12 +5,10 @@ Public entry point is ``hqbuddy -soc <subcommand> ...`` implemented in
 ``sys.exit`` and never mutate the process working directory or ``PATH``.
 """
 
-import json
-import os
-
 __all__ = ["version_info"]
 
 
 def version_info() -> dict:
     from .. import __version__
+
     return {"schema": 1, "version": __version__}

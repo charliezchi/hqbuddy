@@ -7,8 +7,6 @@ import xml.etree.ElementTree as ET
 
 from . import config, launcher, projectfile
 from .ipmgr import list_ip_files
-from .scanner import scan_all, get_selected_version
-
 
 # Regex to parse device part strings like SA5T-200-D0-7H676CI
 _DEVICE_PART_RE = re.compile(
@@ -40,14 +38,11 @@ def _parse_key_value(line: str) -> tuple[str, str] | None:
 def _get_device_list_xml() -> ET.Element:
     """Parse and return the dv_list.xml root element from the selected HqFPGA version."""
     cfg = config.load_config()
-    versions = scan_all(cfg)
-    if not versions:
+    selection = launcher.resolve_selection(cfg)
+    version = selection.get("version")
+    if not version:
         launcher.die_no_versions()
-
-    version = get_selected_version(versions, cfg.get("selected_build"))
-    dv_list_path = os.path.join(
-        version['path'], 'build', 'common', 'device', 'dv_list.xml'
-    )
+    dv_list_path = os.path.join(version["path"], "build", "common", "device", "dv_list.xml")
 
     if not os.path.exists(dv_list_path):
         print(f"Error: Device list not found: {dv_list_path}")
@@ -70,12 +65,12 @@ def _get_valid_devices() -> set[str]:
     """
     root = _get_device_list_xml()
     devices: set[str] = set()
-    for family in root.findall('.//family'):
-        order_parts = family.find('order_parts')
+    for family in root.findall(".//family"):
+        order_parts = family.find("order_parts")
         if order_parts is None:
             continue
-        for part in order_parts.findall('part'):
-            name = part.get('name')
+        for part in order_parts.findall("part"):
+            name = part.get("name")
             if name:
                 devices.add(name)
     return devices
@@ -95,13 +90,13 @@ def get_family_for_device(device: str) -> str | None:
         root = _get_device_list_xml()
     except SystemExit:
         return None
-    for family in root.findall('.//family'):
-        family_name = family.get('name', '').upper()
-        order_parts = family.find('order_parts')
+    for family in root.findall(".//family"):
+        family_name = family.get("name", "").upper()
+        order_parts = family.find("order_parts")
         if order_parts is None:
             continue
-        for part in order_parts.findall('part'):
-            if part.get('name') == device:
+        for part in order_parts.findall("part"):
+            if part.get("name") == device:
                 return family_name
     return None
 
@@ -144,19 +139,36 @@ def get_device(hqprj_path: str) -> str:
                 condition = value
 
     if not all([die, speed, package, condition]):
-        missing = [k for k, v in {
-            "DIE": die, "SPEEDS": speed, "PACKAGES": package, "CONDITION": condition
-        }.items() if not v]
+        missing = [
+            k
+            for k, v in {
+                "DIE": die,
+                "SPEEDS": speed,
+                "PACKAGES": package,
+                "CONDITION": condition,
+            }.items()
+            if not v
+        ]
         print(f"Error: missing device field(s) in .hqprj: {', '.join(missing)}")
         sys.exit(1)
 
     return f"{die}-{speed}{package}{condition}"
 
 
-def _update_hqprj_device(hqprj_path: str, part: str, die: str, speed: str, package: str, condition: str, family: str | None = None) -> None:
+def _update_hqprj_device(
+    hqprj_path: str,
+    part: str,
+    die: str,
+    speed: str,
+    package: str,
+    condition: str,
+    family: str | None = None,
+) -> None:
     """Update device fields in the .hqprj file."""
     from pathlib import Path
+
     from . import projectedit
+
     try:
         path = Path(hqprj_path).resolve(strict=True)
         previous, lines = projectedit.load(path)
@@ -167,7 +179,7 @@ def _update_hqprj_device(hqprj_path: str, part: str, die: str, speed: str, packa
         if updated != lines:
             projectedit.publish(path, previous, projectfile.relayout(updated, str(path.parent)))
     except (OSError, ValueError) as exc:
-        sys.exit(f"Error: 器件修改失败：{exc}")
+        sys.exit(f"Error: failed to update device: {exc}")
 
     print(f"Device updated to: {part}")
     print(f"File: {os.path.abspath(hqprj_path)}")
@@ -200,7 +212,7 @@ def _update_hqip_device(hqip_path: str, part: str) -> bool:
 
         # Section header
         if stripped.startswith("[") and stripped.endswith("]"):
-            in_ip_section = (stripped == "[IP]")
+            in_ip_section = stripped == "[IP]"
             new_lines.append(line)
             continue
 
@@ -239,7 +251,7 @@ def set_device(hqprj_path: str, part: str, update_ip: bool = True) -> None:
     match = _DEVICE_PART_RE.match(part)
     if not match:
         print("Error: device part must be in format DIE-SPEEDPACKAGE-CONDITION")
-        print(f"  Example: SA5T-200-D0-7H676CI")
+        print("  Example: SA5T-200-D0-7H676CI")
         sys.exit(1)
 
     die = match.group("die")
@@ -259,7 +271,7 @@ def set_device(hqprj_path: str, part: str, update_ip: bool = True) -> None:
 
     # Update related .hqip files
     if update_ip:
-        print(f"")
+        print("")
         print("Updating related .hqip files...")
         ip_files = list_ip_files(hqprj_path)
         updated_count = 0
@@ -269,7 +281,7 @@ def set_device(hqprj_path: str, part: str, update_ip: bool = True) -> None:
                 updated_count += 1
             else:
                 print(f"  [SKIP] No device field in [IP] section: {os.path.abspath(hqip_path)}")
-        print(f"")
+        print("")
         print(f"Updated {updated_count} .hqip file(s).")
 
 
@@ -321,9 +333,10 @@ def get_pin_bank(device_part: str, pin: str) -> None:
         device_part: Device part, e.g. SA5Z-30-D1-8U213C.
         pin: FPGA pin name, e.g. A4.
     """
-    from . import launcher
     import subprocess
     import tempfile
+
+    from . import launcher
 
     match = _DEVICE_PART_RE.match(device_part)
     if not match:
@@ -337,20 +350,21 @@ def get_pin_bank(device_part: str, pin: str) -> None:
     version = launcher.require_hqfpga_version()
     hqfpga_exe = version["hqfpga_path"]
 
-    tcl = (f"dv.setup {family} {device_part}\n"
-           f"puts \"BANK_RESULT: [dv.get_pin_bank {pin}]\"\n"
-           f"exit\n")
-    with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False,
-                                     encoding="gbk") as f:
+    tcl = f'dv.setup {family} {device_part}\nputs "BANK_RESULT: [dv.get_pin_bank {pin}]"\nexit\n'
+    with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False, encoding="gbk") as f:
         f.write(tcl)
         tcl_path = f.name
     try:
-        proc = subprocess.run(launcher.side_session_cmd(hqfpga_exe, tcl_path),
-                              cwd=os.getcwd(),
-                              capture_output=True, text=True,
-                              errors='replace', timeout=300)
+        proc = subprocess.run(
+            launcher.side_session_cmd(hqfpga_exe, tcl_path),
+            cwd=os.getcwd(),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=300,
+        )
     except subprocess.TimeoutExpired:
-        print("Error: hqfpga.exe 超时（300s）——工具可能挂起。")
+        print("Error: hqfpga.exe timed out (300s)--the tool may have hung.")
         sys.exit(1)
     finally:
         os.unlink(tcl_path)
@@ -363,7 +377,9 @@ def get_pin_bank(device_part: str, pin: str) -> None:
             bank = line.split(":", 1)[1].strip()
             break
     if bank is None:
-        print(f"Error: no bank reported for pin {pin} "
-              f"(check the pin name against the device package).")
+        print(
+            f"Error: no bank reported for pin {pin} "
+            f"(check the pin name against the device package)."
+        )
         sys.exit(1)
     print(f"Bank: {bank}")

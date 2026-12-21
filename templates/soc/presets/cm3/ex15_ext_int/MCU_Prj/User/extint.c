@@ -14,15 +14,15 @@
 #define LED3_PORT	CM3DS_MPS2_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED??
+// Turn LED on
 #define LED2_ON		GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
-//LED??
+// Turn LED off
 #define LED2_OFF	GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_SetBit(LED3_PORT,LED3_PIN)
 
-/*????*/
+/* Software delay */
 void delay_ms(unsigned int ms)
 {
 	unsigned int i, j;
@@ -32,8 +32,8 @@ void delay_ms(unsigned int ms)
 	}
 }
 
-/*外部中断0初始化设置
- 中断源为来自FPGA的KEY1 CM3的外部中断EXTI只有高电平触发 不支持其他触发方式
+/* External interrupt 0 initialization
+ The interrupt source is KEY1 from the FPGA; the CM3 external interrupt EXTI is high-level triggered only and does not support other trigger modes
 */
 void extint0_init(void)
 {	
@@ -41,10 +41,10 @@ void extint0_init(void)
 	
 	NVIC_ClearPendingIRQ(EXT0_IRQn);  //clear NVIC pending interrupts
 	
-	/*中断优先级设置*/
+	/* Interrupt priority configuration */
 	nvic_init_t.NVIC_IRQChannel = EXT0_IRQn;
-	nvic_init_t.NVIC_IRQChannelPreemptionPriority = 0;	//抢占优先级
-	nvic_init_t.NVIC_IRQChannelSubPriority = 0;			//响应优先级
+	nvic_init_t.NVIC_IRQChannelPreemptionPriority = 0;	// Preemption priority
+	nvic_init_t.NVIC_IRQChannelSubPriority = 0;			// Response priority
 	nvic_init_t.NVIC_IRQChannelCmd = ENABLE;
 	NVIC_Init(&nvic_init_t);
 	
@@ -57,10 +57,10 @@ void extint15_init(void)
 	
 	NVIC_ClearPendingIRQ(EXT15_IRQn);                   //clear NVIC pending interrupts
 	
-	/*中断优先级设置*/
+	/* Interrupt priority configuration */
 	nvic_init_t.NVIC_IRQChannel = EXT15_IRQn;
-	nvic_init_t.NVIC_IRQChannelPreemptionPriority = 0;	//抢占优先级
-	nvic_init_t.NVIC_IRQChannelSubPriority = 0;	//响应优先级
+	nvic_init_t.NVIC_IRQChannelPreemptionPriority = 0;	// Preemption priority
+	nvic_init_t.NVIC_IRQChannelSubPriority = 0;	// Response priority
 	nvic_init_t.NVIC_IRQChannelCmd = ENABLE;
 	NVIC_Init(&nvic_init_t);
 	
@@ -73,7 +73,7 @@ void EXT0_Handler(void)
 	GPIO_TogglePin(LED3_PORT,LED3_PIN);
 	printf("EXT0_Handler\r\n");
 	
-	NVIC_ClearPendingIRQ(EXT0_IRQn);		//清除中断标志		
+	NVIC_ClearPendingIRQ(EXT0_IRQn);		// Clear interrupt flag		
 }
 
 void EXT15_Handler(void)
@@ -82,10 +82,10 @@ void EXT15_Handler(void)
 	GPIO_TogglePin(LED3_PORT,LED3_PIN);
 	printf("EXT15_Handler\r\n");
 	
-	NVIC_ClearPendingIRQ(EXT15_IRQn);		//清除中断标志	
+	NVIC_ClearPendingIRQ(EXT15_IRQn);		// Clear interrupt flag	
 }
 
-/*uart0初始化*/
+/* UART0 initialization */
 void uart0_init(uint32_t BundRate)
 {
 	UART_InitTypeDef  UART_InitStructure; 
@@ -108,7 +108,7 @@ void mcu_bsp(void)
 {
 	GPIO_DeInit(CM3DS_MPS2_GPIO0);
 	
-	/*LED GPIO????*/
+	/* LED GPIO mode configuration */
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	

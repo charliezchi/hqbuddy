@@ -199,10 +199,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Scan code files for Chinese text.")
     parser.add_argument("--staged", action="store_true", help="scan the Git index only")
     parser.add_argument("--root", default=".", help="repository or directory root")
+    parser.add_argument("paths", nargs="*", help="optional relative paths to scan")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
     if args.staged:
         result = scan_staged(root)
+    elif args.paths:
+        result = scan_files(root, args.paths)
     elif (root / ".git").exists():
         result = scan_repo(root)
     else:

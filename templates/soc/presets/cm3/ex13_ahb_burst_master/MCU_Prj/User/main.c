@@ -14,11 +14,11 @@
 #define LED3_PORT	CM3DS_MPS2_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED??
+// Turn LED on
 #define LED2_ON		GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
-//LED??
+// Turn LED on
 #define LED2_OFF	GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_SetBit(LED3_PORT,LED3_PIN)
 
@@ -36,7 +36,7 @@ int main(int argc, char *argv[])
 {	
 	GPIO_DeInit(CM3DS_MPS2_GPIO0);
 	
-	/*LED GPIO????*/
+	/* LED GPIO mode configuration */
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	

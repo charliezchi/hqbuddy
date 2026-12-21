@@ -18,21 +18,21 @@ module demo_top(
 );
  
 
-// 定义 1Hz 闪烁的计数器参数（25MHz / 25e6 = 1秒）
-parameter CLK_FREQ = 25_000_000;  // 25MHz 系统时钟
-parameter BLINK_FREQ = 1;         // 1Hz 闪烁频率
+// Define the 1Hz blink counter parameters (25MHz / 25e6 = 1 second)
+parameter CLK_FREQ = 25_000_000;  // 25MHz system clock
+parameter BLINK_FREQ = 1;         // 1Hz blink frequency
 localparam COUNT_MAX = CLK_FREQ / (2 * BLINK_FREQ) - 1;
 
-reg [24:0] counter;  // 计数器（最大计数值 > 25e6）
-// 计数器逻辑
+reg [24:0] counter;  // Counter (max count > 25e6)
+// Counter logic
 always @(posedge CLK_IN) begin
     if (!RST_N) begin
         counter <= 0;
-        FPGA_LED <= 1'b0;   // 复位时 LED 关闭
+        FPGA_LED <= 1'b0;   // LED off on reset
     end
     else if (counter == COUNT_MAX) begin
         counter <= 0;
-        FPGA_LED <= ~FPGA_LED;  // 翻转 LED 状态
+        FPGA_LED <= ~FPGA_LED;  // Toggle LED state
     end
     else begin
         counter <= counter + 1;

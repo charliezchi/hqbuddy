@@ -1,6 +1,6 @@
 #ifndef __DMA_TEST_H
 #define __DMA_TEST_H
-#ifdef __cplusplus //C++跨平台调用 在windows
+#ifdef __cplusplus // C++ cross-platform call support on Windows
 extern "C" {
 #endif
 #include "CM3DS_MPS2.h"

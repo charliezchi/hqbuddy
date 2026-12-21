@@ -17,7 +17,6 @@ global PATH modification, no automatic privilege elevation.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -25,6 +24,7 @@ import re
 import shutil
 import tempfile
 import time
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
@@ -59,8 +59,7 @@ VENDOR_TRUSTED_SHA256 = {
 }
 
 
-def vendor_trust_check(zip_path: str, *,
-                       expect_sha256: Optional[str] = None) -> str:
+def vendor_trust_check(zip_path: str, *, expect_sha256: Optional[str] = None) -> str:
     """Check a private staged copy against a pinned or explicitly selected digest."""
     digest = hashlib.sha256()
     with open(zip_path, "rb") as fh:
@@ -68,44 +67,64 @@ def vendor_trust_check(zip_path: str, *,
             digest.update(chunk)
     actual = digest.hexdigest()
     name = os.path.basename(zip_path)
-    expected = (expect_sha256.strip().lower() if expect_sha256 is not None
-                else VENDOR_TRUSTED_SHA256.get(name.lower()))
+    expected = (
+        expect_sha256.strip().lower()
+        if expect_sha256 is not None
+        else VENDOR_TRUSTED_SHA256.get(name.lower())
+    )
     if expected is None:
         raise SocError(
             "UNTRUSTED_PACKAGE",
-            f"官方离线包缺少可信摘要: {zip_path}（SHA-256 {actual}）",
+            f"Official offline package has no trusted digest: {zip_path} (SHA-256 {actual})",
             stage="install",
-            next=("将该官方 ZIP 的 SHA-256 与智多晶官方渠道核对后，用 "
-                  "--expect-sha256 <hex> 显式信任，或通过 "
-                  "--trust-file 指定可信清单；未校验的包不会被执行"))
+            next=(
+                "Verify the official ZIP's SHA-256 against the official XiST channel, then explicitly trust it with "
+                "--expect-sha256 <hex>, or specify a trusted manifest with "
+                "--trust-file; unverified packages are never executed"
+            ),
+        )
     if actual.lower() != expected:
         raise SocError(
             "CHECKSUM_FAILED",
-            f"官方离线包 SHA-256 校验失败: {zip_path}（期望 {expected}, 实际 {actual}）",
+            f"Official offline package SHA-256 check failed: {zip_path} (expected {expected}, actual {actual})",
             stage="install",
-            next="重新从官方渠道获取完整 ZIP；失败不影响已安装版本")
+            next="Re-download the complete ZIP from the official channel; the failure does not affect installed versions",
+        )
     return actual
 
 
-def install_vendor_component(key: str, *, root: Optional[str] = None,
-                             offline: Optional[str] = None, runner=None,
-                             expect_sha256: Optional[str] = None,
-                             trust_file: Optional[str] = None) -> dict:
+def install_vendor_component(
+    key: str,
+    *,
+    root: Optional[str] = None,
+    offline: Optional[str] = None,
+    runner=None,
+    expect_sha256: Optional[str] = None,
+    trust_file: Optional[str] = None,
+) -> dict:
     """Install an official XiST Tiny_SoC offline package (toolchain/build tools)."""
     if key not in VENDOR_PACKAGES:
-        raise SocError("BAD_ARGUMENT", f"官方离线包不支持组件 {key}", stage="install")
+        raise SocError(
+            "BAD_ARGUMENT",
+            f"Official offline packages do not support component {key}",
+            stage="install",
+        )
     if not offline or not os.path.isdir(offline):
-        raise SocError("MISSING_OFFLINE_PACKAGE",
-                       "--vendor 安装需要 --offline <目录> 提供官方 toolchain.zip/build_tools.zip",
-                       stage="install",
-                       next="从智多晶官方目录下载并核验 ZIP 放入离线目录（不会自动 HTTP 下载执行）")
+        raise SocError(
+            "MISSING_OFFLINE_PACKAGE",
+            "--vendor install requires --offline <dir> providing official toolchain.zip/build_tools.zip",
+            stage="install",
+            next="Download and verify the ZIP from the official XiST directory and place it in the offline directory (no automatic HTTP download and execution)",
+        )
     pkg = VENDOR_PACKAGES[key]
     zip_path = os.path.join(os.path.abspath(offline), pkg["archive"])
     if not os.path.isfile(zip_path):
-        raise SocError("MISSING_OFFLINE_PACKAGE",
-                       f"离线包缺失: {zip_path}（需要 {pkg['archive']}）",
-                       stage="install",
-                       next="将官方 ZIP 放入离线目录，文件名保持不变")
+        raise SocError(
+            "MISSING_OFFLINE_PACKAGE",
+            f"Offline package missing: {zip_path} (requires {pkg['archive']})",
+            stage="install",
+            next="Place the official ZIP in the offline directory, keeping the filename unchanged",
+        )
     root_abs = tools_mod.get_managed_root(root)
     runner = runner or runner_mod.get_runner()
     trust_source = "--expect-sha256" if expect_sha256 is not None else "builtin"
@@ -114,21 +133,28 @@ def install_vendor_component(key: str, *, root: Optional[str] = None,
             with open(trust_file, encoding="utf-8-sig") as fh:
                 entries = json.load(fh)
             if not isinstance(entries, dict):
-                raise ValueError("需要文件名到 SHA-256 的映射")
+                raise ValueError("Expected a filename-to-SHA-256 mapping")
             if pkg["archive"] in entries:
                 value = entries[pkg["archive"]]
                 if isinstance(value, dict):
                     value = value.get("sha256")
                 if not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", value):
-                    raise ValueError("摘要必须为 64 位十六进制")
+                    raise ValueError("Digest must be 64 hexadecimal characters")
                 expect_sha256 = value
                 trust_source = "--trust-file"
         except (OSError, ValueError) as exc:
-            raise SocError("UNTRUSTED_PACKAGE", f"无法读取可信清单 {trust_file}：{exc}",
-                           stage="install") from exc
+            raise SocError(
+                "UNTRUSTED_PACKAGE",
+                f"Cannot read trust manifest {trust_file}: {exc}",
+                stage="install",
+            ) from exc
     existing = _find_existing_managed(key, root_abs, runner)
-    if (existing and expect_sha256 is None and not trust_file
-            and str(existing.get("source", "")).startswith("vendor-offline:")):
+    if (
+        existing
+        and expect_sha256 is None
+        and not trust_file
+        and str(existing.get("source", "")).startswith("vendor-offline:")
+    ):
         return existing
     layout = tools_mod.MANAGED_LAYOUT[key]
     with _InstallLock(root_abs, key):
@@ -143,32 +169,47 @@ def install_vendor_component(key: str, *, root: Optional[str] = None,
             safe_extract_zip(staged_zip, extracted)
             exe = tools_mod.find_exe_in_tree(key, extracted, max_depth=8)
             if not exe:
-                raise SocError("VERIFY_FAILED",
-                               f"官方离线包内未找到 {key} 可执行文件: {pkg['archive']}",
-                               stage="install")
+                raise SocError(
+                    "VERIFY_FAILED",
+                    f"Executable for {key} not found in official offline package: {pkg['archive']}",
+                    stage="install",
+                )
             if key == "make":
                 probe = tools_mod.probe_make(exe, runner=runner)
             else:
                 probe = tools_mod.probe_gcc(key, exe, runner=runner, compile_probe=True)
             if not probe.get("ok"):
-                raise SocError(probe.get("reason_code") or "VERIFY_FAILED",
-                               f"官方离线包工具校验失败: {probe.get('message', '')}",
-                               stage="install", next="核对官方包完整性与 Windows x64 适用性")
+                raise SocError(
+                    probe.get("reason_code") or "VERIFY_FAILED",
+                    f"Official offline package tool verification failed: {probe.get('message', '')}",
+                    stage="install",
+                    next="Verify official package integrity and Windows x64 suitability",
+                )
             vers = probe.get("version", "")
             mver = re.search(r"(\d+\.\d+(?:\.\d+)?)", vers)
             short = mver.group(1) if mver else "unknown"
             version = f"vendor-{short}"
             rel_exe = os.path.relpath(probe["exe"], extracted).replace("\\", "/")
             marker = {
-                "schema": 1, "component": key, "package": pkg["name"],
-                "version": version, "stem": pkg["archive"], "sha256": actual_sha,
-                "size": os.path.getsize(staged_zip), "trust_source": trust_source,
+                "schema": 1,
+                "component": key,
+                "package": pkg["name"],
+                "version": version,
+                "stem": pkg["archive"],
+                "sha256": actual_sha,
+                "size": os.path.getsize(staged_zip),
+                "trust_source": trust_source,
                 "source": "vendor-offline:" + zip_path.replace("\\", "/"),
-                "installed_at": _utc_now(), "prefix": probe.get("prefix", ""),
-                "exe": rel_exe, "exe_version": vers,
+                "installed_at": _utc_now(),
+                "prefix": probe.get("prefix", ""),
+                "exe": rel_exe,
+                "exe_version": vers,
                 "dumpmachine": probe.get("dumpmachine", ""),
-                "objcopy": (os.path.relpath(probe["objcopy"], extracted).replace("\\", "/")
-                            if probe.get("objcopy") else ""),
+                "objcopy": (
+                    os.path.relpath(probe["objcopy"], extracted).replace("\\", "/")
+                    if probe.get("objcopy")
+                    else ""
+                ),
                 "probe_ok": bool(probe.get("probe_ok", False)),
                 "origin": "official-xist-offline",
             }
@@ -177,12 +218,20 @@ def install_vendor_component(key: str, *, root: Optional[str] = None,
             _publish_dir(extracted, final_dir, root_abs, key)
             final_exe = os.path.join(final_dir, rel_exe.replace("/", os.sep))
             return {
-                "key": key, "ok": True, "reused": False, "installed": True,
-                "dir": final_dir, "exe": final_exe,
+                "key": key,
+                "ok": True,
+                "reused": False,
+                "installed": True,
+                "dir": final_dir,
+                "exe": final_exe,
                 "bin_dir": os.path.dirname(final_exe),
-                "prefix": probe.get("prefix", ""), "version": vers,
-                "package_version": version, "sha256": actual_sha, "trust_source": trust_source,
-                "source": marker["source"], "size": marker["size"],
+                "prefix": probe.get("prefix", ""),
+                "version": vers,
+                "package_version": version,
+                "sha256": actual_sha,
+                "trust_source": trust_source,
+                "source": marker["source"],
+                "size": marker["size"],
                 "probe_ok": bool(probe.get("probe_ok", False)),
             }
         finally:
@@ -225,27 +274,45 @@ def safe_extract_zip(zip_path: str, dest_dir: str) -> None:
                 if not name:
                     continue
                 if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
-                    raise SocError("INVALID_PACKAGE", f"压缩包包含绝对路径条目: {info.filename}",
-                                   stage="install", next="使用官方原始压缩包")
+                    raise SocError(
+                        "INVALID_PACKAGE",
+                        f"Archive contains absolute path entry: {info.filename}",
+                        stage="install",
+                        next="Use the official original archive",
+                    )
                 parts = [p for p in name.split("/") if p not in ("", ".")]
                 if any(p == ".." for p in parts):
-                    raise SocError("INVALID_PACKAGE", f"压缩包包含越界路径: {info.filename}",
-                                   stage="install", next="使用官方原始压缩包")
+                    raise SocError(
+                        "INVALID_PACKAGE",
+                        f"Archive contains path traversal entry: {info.filename}",
+                        stage="install",
+                        next="Use the official original archive",
+                    )
                 mode = (info.external_attr >> 16) & 0o170000
                 if mode == 0o120000:
-                    raise SocError("INVALID_PACKAGE", f"压缩包包含符号链接: {info.filename}",
-                                   stage="install", next="使用官方原始压缩包")
+                    raise SocError(
+                        "INVALID_PACKAGE",
+                        f"Archive contains symbolic link: {info.filename}",
+                        stage="install",
+                        next="Use the official original archive",
+                    )
                 norm = "/".join(parts).lower()
                 if norm in seen:
-                    raise SocError("INVALID_PACKAGE", f"压缩包包含重复/大小写碰撞条目: {info.filename}",
-                                   stage="install")
+                    raise SocError(
+                        "INVALID_PACKAGE",
+                        f"Archive contains duplicate/case-colliding entry: {info.filename}",
+                        stage="install",
+                    )
                 seen.add(norm)
                 if not parts:
                     continue
                 target = os.path.normpath(os.path.join(dest_abs, *parts))
                 if os.path.commonpath([dest_abs, os.path.abspath(target)]) != dest_abs:
-                    raise SocError("INVALID_PACKAGE", f"压缩包路径越界: {info.filename}",
-                                   stage="install")
+                    raise SocError(
+                        "INVALID_PACKAGE",
+                        f"Archive path escapes destination: {info.filename}",
+                        stage="install",
+                    )
                 target_fs = _win_long_path(target) if os.name == "nt" else target
                 if info.is_dir():
                     os.makedirs(target_fs, exist_ok=True)
@@ -254,13 +321,21 @@ def safe_extract_zip(zip_path: str, dest_dir: str) -> None:
                 with zf.open(info) as src, open(target_fs, "wb") as dst:
                     shutil.copyfileobj(src, dst, length=1024 * 1024)
     except BadZipFile as exc:
-        raise SocError("VERIFY_FAILED", f"不是有效的 ZIP 压缩包: {zip_path}: {exc}",
-                       stage="install", next="重新获取完整安装包并核对 SHA-256")
+        raise SocError(
+            "VERIFY_FAILED",
+            f"Not a valid ZIP archive: {zip_path}: {exc}",
+            stage="install",
+            next="Re-download the complete package and verify its SHA-256",
+        )
     except SocError:
         raise
     except OSError as exc:
-        raise SocError("INSTALL_FAILED", f"解压失败: {zip_path}: {exc}",
-                       stage="install", next="检查磁盘空间与目录权限")
+        raise SocError(
+            "INSTALL_FAILED",
+            f"Extraction failed: {zip_path}: {exc}",
+            stage="install",
+            next="Check disk space and directory permissions",
+        )
 
 
 class _InstallLock:
@@ -275,7 +350,7 @@ class _InstallLock:
         if os.name == "nt":
             try:
                 import ctypes
-                from ctypes import wintypes
+
                 k32 = ctypes.windll.kernel32
                 SYNCHRONIZE = 0x00100000
                 h = k32.OpenProcess(SYNCHRONIZE, False, pid)
@@ -315,8 +390,12 @@ class _InstallLock:
         try:
             os.makedirs(os.path.dirname(self.lock_dir), exist_ok=True)
         except OSError as exc:
-            raise SocError("INSTALL_FAILED", f"无法创建锁定目录: {exc}",
-                           stage="install", next="检查工具链根目录的写权限")
+            raise SocError(
+                "INSTALL_FAILED",
+                f"Cannot create lock directory: {exc}",
+                stage="install",
+                next="Check write permissions on the toolchain root directory",
+            )
         deadline = time.time() + self.timeout
         recovered = False
         while True:
@@ -333,14 +412,20 @@ class _InstallLock:
                     self._recover_stale()
                     recovered = True  # only one recovery attempt per wait cycle
                 if time.time() >= deadline:
-                    raise SocError("INSTALL_FAILED",
-                                   f"等待安装锁超时: {self.lock_dir}",
-                                   stage="install",
-                                   next="等待另一个安装进程结束后重试；确认无残留 .locks 目录")
+                    raise SocError(
+                        "INSTALL_FAILED",
+                        f"Timed out waiting for install lock: {self.lock_dir}",
+                        stage="install",
+                        next="Wait for the other install process to finish and retry; ensure no stale .locks directory remains",
+                    )
                 time.sleep(0.25)
             except OSError as exc:
-                raise SocError("INSTALL_FAILED", f"无法获取安装锁: {exc}",
-                               stage="install", next="检查目录权限")
+                raise SocError(
+                    "INSTALL_FAILED",
+                    f"Cannot acquire install lock: {exc}",
+                    stage="install",
+                    next="Check directory permissions",
+                )
 
     def __exit__(self, exc_type, exc, tb):
         try:
@@ -415,12 +500,18 @@ def _download(url: str, dest: str, digest, timeout: int = 60) -> int:
         except OSError:
             pass
         if isinstance(exc, PermissionError):
-            raise SocError("INSTALL_FAILED", f"下载写入失败（权限不足）: {dest}: {exc}",
-                           stage="install",
-                           next="检查工具链目录写权限，或用 --root 指定可写目录") from exc
-        raise SocError("INSTALL_FAILED", f"下载失败: {url}: {exc}",
-                       stage="install",
-                       next="检查网络后重试，或先用 --offline <目录> 提供已核验 ZIP") from exc
+            raise SocError(
+                "INSTALL_FAILED",
+                f"Download write failed (insufficient permissions): {dest}: {exc}",
+                stage="install",
+                next="Check write permissions on the toolchain directory, or use --root to specify a writable directory",
+            ) from exc
+        raise SocError(
+            "INSTALL_FAILED",
+            f"Download failed: {url}: {exc}",
+            stage="install",
+            next="Check the network and retry, or provide a verified ZIP with --offline <dir> first",
+        ) from exc
     return total
 
 
@@ -433,10 +524,12 @@ def _publish_dir(stage_dir: str, final_dir: str, root: str, key: str) -> None:
         try:
             os.replace(final_dir, backup)
         except OSError as exc:
-            raise SocError("INSTALL_FAILED",
-                           f"无法替换既有托管版本 {final_dir}: {exc}",
-                           stage="install",
-                           next="确认没有进程占用旧版本；已有可用版本保持不变") from exc
+            raise SocError(
+                "INSTALL_FAILED",
+                f"Cannot replace existing managed version {final_dir}: {exc}",
+                stage="install",
+                next="Ensure no process is using the old version; the existing usable version is left unchanged",
+            ) from exc
     try:
         os.replace(stage_dir, final_dir)
     except OSError as exc:
@@ -448,27 +541,35 @@ def _publish_dir(stage_dir: str, final_dir: str, root: str, key: str) -> None:
         code = "INSTALL_FAILED"
         if isinstance(exc, PermissionError):
             code = "INSTALL_PERMISSION_DENIED"
-        raise SocError(code,
-                       f"无法发布新版本到 {final_dir}: {exc}",
-                       stage="install",
-                       next="检查磁盘空间与目录权限；原可用版本已保留") from exc
+        raise SocError(
+            code,
+            f"Cannot publish new version to {final_dir}: {exc}",
+            stage="install",
+            next="Check disk space and directory permissions; the previous usable version is preserved",
+        ) from exc
     if backup:
         _rmtree(backup)
 
 
-def install_component(key: str, *, root: Optional[str] = None,
-                      offline: Optional[str] = None,
-                      runner=None,
-                      timeout: int = 120) -> dict:
+def install_component(
+    key: str,
+    *,
+    root: Optional[str] = None,
+    offline: Optional[str] = None,
+    runner=None,
+    timeout: int = 120,
+) -> dict:
     """Install (or reuse) one managed component; failures leave old versions intact."""
     if key not in tools_mod.PACKAGES:
-        raise SocError("BAD_ARGUMENT", f"未知工具链组件: {key}", stage="install")
+        raise SocError("BAD_ARGUMENT", f"Unknown toolchain component: {key}", stage="install")
     pkg = tools_mod.PACKAGES[key]
     if offline is not None and not os.path.isdir(offline):
-        raise SocError("MISSING_OFFLINE_PACKAGE",
-                       f"--offline 目录不存在: {offline}",
-                       stage="install",
-                       next="传入包含已核验 ZIP 的目录")
+        raise SocError(
+            "MISSING_OFFLINE_PACKAGE",
+            f"--offline directory does not exist: {offline}",
+            stage="install",
+            next="Pass a directory containing verified ZIPs",
+        )
     root_abs = tools_mod.get_managed_root(root)
     layout = tools_mod.MANAGED_LAYOUT[key]
     version = pkg["version"]
@@ -488,8 +589,12 @@ def install_component(key: str, *, root: Optional[str] = None,
         try:
             os.makedirs(staging_root, exist_ok=True)
         except OSError as exc:
-            raise SocError("INSTALL_FAILED", f"无法创建暂存目录: {staging_root}: {exc}",
-                           stage="install", next="检查工具链目录写权限与磁盘空间")
+            raise SocError(
+                "INSTALL_FAILED",
+                f"Cannot create staging directory: {staging_root}: {exc}",
+                stage="install",
+                next="Check toolchain directory write permissions and disk space",
+            )
         stage = tempfile.mkdtemp(prefix=f"{key}-{version}-", dir=staging_root)
         try:
             archive = os.path.join(stage, pkg["stem"] + ".zip")
@@ -501,9 +606,9 @@ def install_component(key: str, *, root: Optional[str] = None,
                     # exact stem is required to avoid mixing vendor/xPack packages.
                     raise SocError(
                         "MISSING_OFFLINE_PACKAGE",
-                        f"离线包缺失: {src_zip}（需要 {pkg['stem']}.zip）",
+                        f"Offline package missing: {src_zip} (requires {pkg['stem']}.zip)",
                         stage="install",
-                        next="将已核验 ZIP 放入离线目录，文件名保持不变",
+                        next="Place the verified ZIP in the offline directory, keeping the filename unchanged",
                     )
                 try:
                     with open(src_zip, "rb") as fin, open(archive, "wb") as fout:
@@ -514,8 +619,12 @@ def install_component(key: str, *, root: Optional[str] = None,
                             digest.update(chunk)
                             fout.write(chunk)
                 except OSError as exc:
-                    raise SocError("INSTALL_FAILED", f"读取离线包失败: {src_zip}: {exc}",
-                                   stage="install", next="检查文件权限/磁盘空间")
+                    raise SocError(
+                        "INSTALL_FAILED",
+                        f"Failed to read offline package: {src_zip}: {exc}",
+                        stage="install",
+                        next="Check file permissions/disk space",
+                    )
                 source_desc = "offline:" + src_zip
             else:
                 _download(pkg["url"], archive, digest, timeout=timeout)
@@ -524,10 +633,10 @@ def install_component(key: str, *, root: Optional[str] = None,
             if actual.lower() != pkg["sha256"].lower():
                 raise SocError(
                     "CHECKSUM_FAILED",
-                    f"SHA-256 校验失败，未解压: {pkg['stem']}.zip "
-                    f"(期望 {pkg['sha256']}, 实际 {actual})",
+                    f"SHA-256 check failed, not extracted: {pkg['stem']}.zip "
+                    f"(expected {pkg['sha256']}, actual {actual})",
                     stage="install",
-                    next="删除损坏包后重新获取官方发布包；失败不会生成半安装版本",
+                    next="Delete the corrupt package and re-download the official release; failures never leave a half-installed version",
                 )
             size = os.path.getsize(archive)
             extracted = os.path.join(stage, "extracted")
@@ -537,8 +646,12 @@ def install_component(key: str, *, root: Optional[str] = None,
             else:
                 exe = tools_mod.find_exe_in_tree(key, extracted, max_depth=6)
             if not exe:
-                raise SocError("VERIFY_FAILED", f"安装包内未找到 {key} 可执行文件: {pkg['stem']}.zip",
-                               stage="install", next="确认使用官方 md5 对应的 ZIP")
+                raise SocError(
+                    "VERIFY_FAILED",
+                    f"Executable for {key} not found in package: {pkg['stem']}.zip",
+                    stage="install",
+                    next="Ensure the ZIP matches the official md5",
+                )
             if key == "make":
                 probe = tools_mod.probe_make(exe, runner=runner)
             else:
@@ -546,9 +659,9 @@ def install_component(key: str, *, root: Optional[str] = None,
             if not probe.get("ok"):
                 raise SocError(
                     probe.get("reason_code") or "VERIFY_FAILED",
-                    f"安装包工具校验失败: {probe.get('message', '')}",
+                    f"Package tool verification failed: {probe.get('message', '')}",
                     stage="install",
-                    next="确认系统为 Windows x64 且安装包未被篡改；失败不会发布",
+                    next="Confirm the system is Windows x64 and the package is untampered; failures are never published",
                 )
             rel_exe = os.path.relpath(probe["exe"], extracted).replace("\\", "/")
             marker = {
@@ -565,8 +678,11 @@ def install_component(key: str, *, root: Optional[str] = None,
                 "exe": rel_exe,
                 "exe_version": probe.get("version", ""),
                 "dumpmachine": probe.get("dumpmachine", ""),
-                "objcopy": (os.path.relpath(probe["objcopy"], extracted).replace("\\", "/")
-                            if probe.get("objcopy") else ""),
+                "objcopy": (
+                    os.path.relpath(probe["objcopy"], extracted).replace("\\", "/")
+                    if probe.get("objcopy")
+                    else ""
+                ),
                 "probe_ok": bool(probe.get("probe_ok", False)),
             }
             _write_marker(extracted, marker)
@@ -594,10 +710,12 @@ def install_component(key: str, *, root: Optional[str] = None,
             code = "INSTALL_FAILED"
             if isinstance(exc, PermissionError):
                 code = "INSTALL_PERMISSION_DENIED"
-            raise SocError(code,
-                           f"安装 {key} 失败: {exc}",
-                           stage="install",
-                           next="检查磁盘空间与工具链目录权限；已有版本不受影响") from exc
+            raise SocError(
+                code,
+                f"Failed to install {key}: {exc}",
+                stage="install",
+                next="Check disk space and toolchain directory permissions; existing versions are unaffected",
+            ) from exc
         finally:
             _rmtree(stage)
             try:
@@ -607,14 +725,18 @@ def install_component(key: str, *, root: Optional[str] = None,
                 pass
 
 
-def setup_components(target: str, *, install: bool = False,
-                     offline: Optional[str] = None,
-                     root: Optional[str] = None,
-                     runner=None,
-                     progress=None,
-                     vendor: bool = False,
-                     trust_file: Optional[str] = None,
-                     expect_sha256: Optional[str] = None) -> dict:
+def setup_components(
+    target: str,
+    *,
+    install: bool = False,
+    offline: Optional[str] = None,
+    root: Optional[str] = None,
+    runner=None,
+    progress=None,
+    vendor: bool = False,
+    trust_file: Optional[str] = None,
+    expect_sha256: Optional[str] = None,
+) -> dict:
     """Detect or install components for ``arm`` / ``tinysoc`` / ``all``.
 
     Without ``--install`` only detection runs (no download, no config write).
@@ -622,12 +744,20 @@ def setup_components(target: str, *, install: bool = False,
     because PATH happens to contain a same-named tool).
     """
     if target not in TARGET_COMPONENTS:
-        raise SocError("BAD_ARGUMENT", f"setup 目标必须是 arm|tinysoc|all，实际 '{target}'",
-                       stage="parse", next="hqbuddy -soc setup arm|tinysoc|all")
+        raise SocError(
+            "BAD_ARGUMENT",
+            f"setup target must be arm|tinysoc|all, got '{target}'",
+            stage="parse",
+            next="hqbuddy -soc setup arm|tinysoc|all",
+        )
     if (expect_sha256 is not None or trust_file is not None) and not (
-            install and vendor and offline and target in ("tinysoc", "all")):
-        raise SocError("BAD_ARGUMENT", "指定可信摘要需使用 tinysoc 或 all --install --vendor --offline DIR",
-                       stage="parse")
+        install and vendor and offline and target in ("tinysoc", "all")
+    ):
+        raise SocError(
+            "BAD_ARGUMENT",
+            "Specifying a trusted digest requires tinysoc or all --install --vendor --offline DIR",
+            stage="parse",
+        )
     keys = list(TARGET_COMPONENTS[target])
     managed_root = tools_mod.get_managed_root(root)
     events: list[dict] = []
@@ -646,50 +776,84 @@ def setup_components(target: str, *, install: bool = False,
         if install:
             try:
                 if vendor and key in VENDOR_PACKAGES:
-                    note("install_begin", f"确保官方离线组件 {key} ({VENDOR_PACKAGES[key]['archive']})",
-                         component=key)
+                    note(
+                        "install_begin",
+                        f"Ensuring official offline component {key} ({VENDOR_PACKAGES[key]['archive']})",
+                        component=key,
+                    )
                     # reuse an already verified managed component first (public xpack or vendor)
-                    existing = _find_existing_managed(key, managed_root, runner or runner_mod.get_runner())
+                    existing = _find_existing_managed(
+                        key, managed_root, runner or runner_mod.get_runner()
+                    )
                     override = expect_sha256 if key == "riscv" else None
                     if existing and not trust_file and override is None:
                         item = existing
                     else:
                         item = install_vendor_component(
-                            key, root=root, offline=offline, runner=runner,
-                            trust_file=trust_file, expect_sha256=override)
+                            key,
+                            root=root,
+                            offline=offline,
+                            runner=runner,
+                            trust_file=trust_file,
+                            expect_sha256=override,
+                        )
                 else:
-                    note("install_begin", f"确保托管组件 {key} ({tools_mod.PACKAGES[key]['version']})",
-                         component=key)
+                    note(
+                        "install_begin",
+                        f"Ensuring managed component {key} ({tools_mod.PACKAGES[key]['version']})",
+                        component=key,
+                    )
                     item = install_component(key, root=root, offline=offline, runner=runner)
             except SocError as exc:
                 missing = True
                 install_error = exc
-                note("install_failed",
-                     f"安装 {key} 失败 ({exc.code}): {exc.message}",
-                     component=key, reason_code=exc.code, fix=exc.next or exc.message)
+                note(
+                    "install_failed",
+                    f"Failed to install {key} ({exc.code}): {exc.message}",
+                    component=key,
+                    reason_code=exc.code,
+                    fix=exc.next or exc.message,
+                )
                 # Keep already-installed components; abort the remaining keys so
                 # the caller sees a single clear failure (old versions intact).
                 break
             if item.get("reused"):
-                note("reuse", f"复用已验证托管版本 {key}: {item.get('dir')}",
-                     component=key, path=item.get("dir"))
+                note(
+                    "reuse",
+                    f"Reusing verified managed version {key}: {item.get('dir')}",
+                    component=key,
+                    path=item.get("dir"),
+                )
             else:
-                note("installed", f"已安装 {key}: {item.get('dir')}",
-                     component=key, path=item.get("dir"))
+                note(
+                    "installed",
+                    f"Installed {key}: {item.get('dir')}",
+                    component=key,
+                    path=item.get("dir"),
+                )
             item["status"] = "ok"
             item["source"] = "managed"
             results[key] = item
         else:
-            info = tools_mod.resolve_component(key, root=root, runner=runner,
-                                               verify_compile=False)
+            info = tools_mod.resolve_component(key, root=root, runner=runner, verify_compile=False)
             results[key] = info
             if info.get("ok"):
-                note("ok", f"{key}: {info.get('exe')} ({info.get('version', '')})",
-                     component=key, path=info.get("exe"), source=info.get("source"))
+                note(
+                    "ok",
+                    f"{key}: {info.get('exe')} ({info.get('version', '')})",
+                    component=key,
+                    path=info.get("exe"),
+                    source=info.get("source"),
+                )
             else:
                 missing = True
-                note("missing", f"缺少可用工具 {key}: {info.get('message')}",
-                     component=key, fix=info.get("fix"), reason_code=info.get("reason_code"))
+                note(
+                    "missing",
+                    f"Missing usable tool {key}: {info.get('message')}",
+                    component=key,
+                    fix=info.get("fix"),
+                    reason_code=info.get("reason_code"),
+                )
 
     if install:
         # Probe the resolved managed component after publishing (fresh terminal view).
@@ -701,9 +865,9 @@ def setup_components(target: str, *, install: bool = False,
             if key == "make":
                 probe = tools_mod.probe_make(item["exe"], runner=runner or runner_mod.get_runner())
             else:
-                probe = tools_mod.probe_gcc(key, item["exe"],
-                                            runner=runner or runner_mod.get_runner(),
-                                            compile_probe=True)
+                probe = tools_mod.probe_gcc(
+                    key, item["exe"], runner=runner or runner_mod.get_runner(), compile_probe=True
+                )
             item["verify_ok"] = bool(probe.get("ok"))
             item["probe"] = {
                 "dumpmachine": probe.get("dumpmachine", ""),
@@ -715,8 +879,11 @@ def setup_components(target: str, *, install: bool = False,
                 missing = True
                 item["ok"] = False
                 item["status"] = "invalid"
-                note("missing", f"安装后复检失败 {key}: {probe.get('message', '')}",
-                     component=key)
+                note(
+                    "missing",
+                    f"Post-install recheck failed for {key}: {probe.get('message', '')}",
+                    component=key,
+                )
 
     code = 0
     if missing:
@@ -724,10 +891,14 @@ def setup_components(target: str, *, install: bool = False,
     if install_error is not None:
         # Surface the first install failure to CLI error rendering with events
         # (install path: exit 4 with actionable fix; detect-only stays exit 3).
-        raise SocError(install_error.code, install_error.message,
-                       exit_code=code,
-                       stage="install", next=install_error.next,
-                       details={"events": events})
+        raise SocError(
+            install_error.code,
+            install_error.message,
+            exit_code=code,
+            stage="install",
+            next=install_error.next,
+            details={"events": events},
+        )
     return {
         "ok": code == 0,
         "exit_code": code,

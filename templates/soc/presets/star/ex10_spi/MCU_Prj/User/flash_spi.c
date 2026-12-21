@@ -14,7 +14,7 @@ uint8_t RxBuffer[BufferSize];
 
 SPI_TypeDef* flashSPI= STAR_SPI0;
 
-/*SPI管脚初始化*/
+/*SPI pin initialization*/
 void SPI_PinInit(SPI_TypeDef* spix)
 {
 	if(spix ==STAR_SPI0)
@@ -37,26 +37,26 @@ void SPI_PinInit(SPI_TypeDef* spix)
 	}
 }
 
-/*通过SPI写1byte数据*/
+/*Write 1 byte of data via SPI*/
 void SPI_WriteByte(SPI_TypeDef* spix,uint8_t data)
 {
 	SPI_SendData(spix, data);
 }
 
-/*通过SPI读取1byte数据*/
+/*Read 1 byte of data via SPI*/
 uint8_t SPI_ReadByte(SPI_TypeDef* spix)
 {
 	while (SPI_StatusFlag_Get(spix, SPI_STATUS_RXFIFO_NOT_EMPTY) == RESET);
 	return SPI_ReceiveData(spix);
 }
 
-/*等待SPI发送完成*/
+/*Wait for SPI transmission to complete*/
 static void SPI_WaitSendFinish(SPI_TypeDef* spix)
 {
 	while(SPI_StatusFlag_Get(spix,SPI_STATUS_TX_BSY)); 
 }
 
-/*SPI收发回环测试*/
+/*SPI loopback TX/RX test*/
 void SPI_LoopBack_Test(SPI_TypeDef* spix)
 {		
 	SPI_InitTypeDef  SPI_InitStructure; 
@@ -66,18 +66,18 @@ void SPI_LoopBack_Test(SPI_TypeDef* spix)
 	
 	SPI_DeInit(spix);
 	
-	/*SPI初始化配置*/
-	SPI_InitStructure.SPI_ClkPreDiv = SPI_CLK_12Prescale;				//时钟预分频
-	SPI_InitStructure.SPI_SCR = 0;										//时钟速率因子
-	SPI_InitStructure.SPI_Mode = SPI_Mode_Master;						//主从模式
-	SPI_InitStructure.SPI_DataSize = SPI_Data_Size_8bit;				//数据位数
-	SPI_InitStructure.SPI_LoopBackMode = SPI_LoopBackMode_Enable;		//自环模式
-	SPI_InitStructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;	//工作模式
-	SPI_InitStructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_Simultaneous;	//收发方式
-	SPI_InitStructure.SPI_DataWidth = SPI_DataWidth_Standard;			//数据宽度
+	/*SPI initialization configuration*/
+	SPI_InitStructure.SPI_ClkPreDiv = SPI_CLK_12Prescale;				//Clock prescaler
+	SPI_InitStructure.SPI_SCR = 0;										//Clock rate factor
+	SPI_InitStructure.SPI_Mode = SPI_Mode_Master;						//Master/slave mode
+	SPI_InitStructure.SPI_DataSize = SPI_Data_Size_8bit;				//Data bit count
+	SPI_InitStructure.SPI_LoopBackMode = SPI_LoopBackMode_Enable;		//Loopback mode
+	SPI_InitStructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;	//Operating mode
+	SPI_InitStructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_Simultaneous;	//TX/RX mode
+	SPI_InitStructure.SPI_DataWidth = SPI_DataWidth_Standard;			//Data width
 	SPI_Init(spix,&SPI_InitStructure);
 	
-	/*通过SPI发送测试数据*/
+	/*Send test data via SPI*/
 	data1=0x89;
 	data2=0x34;
 	printf("SPI_LoopBack_Send:dat1=0x%x,dat2=0x%x\r\n",data1,data2);
@@ -92,7 +92,7 @@ void SPI_LoopBack_Test(SPI_TypeDef* spix)
 	printf("SPI_LoopBack_Recv:dat1=0x%x,dat2=0x%x\r\n",data3,data4);
 }
 
-/*Flash SPI初始化设置*/
+/*Flash SPI initialization*/
 void Flash_SPI_Init(void)
 {
 	SPI_InitTypeDef  SPI_InitStructure;
@@ -101,19 +101,19 @@ void Flash_SPI_Init(void)
 	
 	SPI_DeInit(flashSPI);
 	
-	/*SPI初始化配置*/
-	SPI_InitStructure.SPI_ClkPreDiv = SPI_CLK_12Prescale;				//时钟预分频
-	SPI_InitStructure.SPI_SCR = 0;										//时钟速率因子
-	SPI_InitStructure.SPI_Mode = SPI_Mode_Master;						//主从模式
-	SPI_InitStructure.SPI_DataSize = SPI_Data_Size_8bit;				//数据位数
-	SPI_InitStructure.SPI_LoopBackMode = SPI_LoopBackMode_Disable;		//是否自环
-	SPI_InitStructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;		//工作模式
-	SPI_InitStructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_TimeSharing;	//收发方式
-	SPI_InitStructure.SPI_DataWidth = SPI_DataWidth_Standard;				//数据宽度
+	/*SPI initialization configuration*/
+	SPI_InitStructure.SPI_ClkPreDiv = SPI_CLK_12Prescale;				//Clock prescaler
+	SPI_InitStructure.SPI_SCR = 0;										//Clock rate factor
+	SPI_InitStructure.SPI_Mode = SPI_Mode_Master;						//Master/slave mode
+	SPI_InitStructure.SPI_DataSize = SPI_Data_Size_8bit;				//Data bit count
+	SPI_InitStructure.SPI_LoopBackMode = SPI_LoopBackMode_Disable;		//Loopback setting
+	SPI_InitStructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;		//Operating mode
+	SPI_InitStructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_TimeSharing;	//TX/RX mode
+	SPI_InitStructure.SPI_DataWidth = SPI_DataWidth_Standard;				//Data width
 	SPI_Init(flashSPI,&SPI_InitStructure);
 }
 
-/*读取Flash ID*/
+/*Read Flash ID*/
 void SPI_Read_Flash_ID(void)
 {
 	uint8_t MID,ID1,ID2;
@@ -132,7 +132,7 @@ void SPI_Read_Flash_ID(void)
 	printf("FlashID:MID:0x%x ,ID:0x%x%x\r\n",MID,ID1,ID2);
 }
 
-/*Flash 写使能*/
+/*Flash write enable*/
 void Flash_WriterEnable(void)
 {	
 	SPI_SendData(flashSPI, WB_W25Q_WRITE_EN);// Write Enable
@@ -142,7 +142,7 @@ void Flash_WriterEnable(void)
 	
 }
 
-/*等待Flash空闲*/
+/*Wait for Flash to become idle*/
 void Flash_WaitBusyEnd(void)
 {	
 	uint8_t dat;
@@ -155,7 +155,7 @@ void Flash_WaitBusyEnd(void)
 		
 		dat = SPI_ReadByte(flashSPI);
 		SPI_Cmd( flashSPI, DISABLE);
-	}while((dat & 0x0001) == 0x0001); //等待FLASH的状态寄存器1的BUSY位为0
+	}while((dat & 0x0001) == 0x0001); //Wait for the BUSY bit of FLASH status register 1 to be 0
 }
 
 void Flash_SectorErase(uint32_t startAddr)
@@ -178,7 +178,7 @@ void Flash_ChipErase(void)
 }
 
 
-/*Flash 页写*/
+/*Flash page write*/
 void Flash_PageWrite(uint8_t* wrBuf,uint32_t addr,uint16_t num)
 {	
 	int i;
@@ -222,13 +222,13 @@ void STAR_FLASH_PageWrite(uint8_t* txBuf,uint32_t addr,uint16_t bufSize)
 }
 
 
-/*Flash页读*/
+/*Flash page read*/
 void STAR_FLASH_PageRead(uint8_t* rxBuf,uint32_t addr,uint16_t num)
 {
 	int i=0;
 	
 	SPI_ReceiveDataNum_Config(flashSPI, num);
-	SPI_SendData(flashSPI, WB_W25Q_READ);				//Read Data Order  0x03  ×2：0x3b  ×4：0x6b
+	SPI_SendData(flashSPI, WB_W25Q_READ);				//Read Data Order  0x03  ×2: 0x3b  ×4: 0x6b
 	SPI_SendData(flashSPI, (addr & 0xFF0000)>>16);	//Read Data Addr:high
 	SPI_SendData(flashSPI, (addr & 0xFF00)>>8);		//Read Data	Addr:middle
 	SPI_SendData(flashSPI, (addr & 0xFF));			//Read Data Addr:low
@@ -251,17 +251,17 @@ void SPI_Flash_Test(void)
 	SPI_LoopBack_Test(STAR_SPI0);
 	
 	Flash_SPI_Init();
-	/*读取FlashID*/
+	/*Read Flash ID*/
 	SPI_Read_Flash_ID();
 
-	/*Flash数据读写*/
-	/*Sector擦除*/
+	/*Flash data read/write*/
+	/*Sector erase*/
 	STAR_FLASH_SectorErase(testAddr);
 	printf ("STAR_FLASH_SectorErase,addr=0x%x\r\n",testAddr);
-	/*按页写入数据*/
+	/*Write data by page*/
 	STAR_FLASH_PageWrite(TxBuffer, testAddr,BufferSize);
 	printf ("STAR_FLASH_PageWrite,addr=0x%x,write_data:%s\r\n",testAddr,TxBuffer);
-	/*按页读取数据*/
+	/*Read data by page*/
 	memset(RxBuffer,0x0,sizeof(RxBuffer));
 	STAR_FLASH_PageRead(RxBuffer,testAddr,BufferSize);
 	printf ("STAR_FLASH_PageRead,addr=0x%x,read_data:%s\r\n",testAddr, RxBuffer);

@@ -7,9 +7,9 @@ del *.log
 for /R %%F in (*) do (
     set "file=%%F"
     set "ext=%%~xF"
-    :: 检查文件扩展名不是 .bin
+    :: Check that the file extension is not .bin
     if /i not "!ext!"==".bin" (
-        echo 删除: "%%F"
+        echo Deleting: "%%F"
         del /f /q "%%F"
     )
 )

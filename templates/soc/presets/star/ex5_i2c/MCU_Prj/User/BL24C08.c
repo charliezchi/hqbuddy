@@ -8,20 +8,20 @@
 /*STAR I2C OWN_ADDR*/
 #define I2C_OWN_ADDR 	0x000B
 
-/*EEPROM I2C设备地址*/
+/*EEPROM I2C device address*/
 #define EEPROM_DEV_ADDR 0xA0
 
-/*I2C时钟频率(Hz)*/
+/*I2C clock frequency (Hz)*/
 #define I2C_CLK_FREQ	160000 //160K 
 
 
 static uint8_t Tx_Buffer[256];				  
 static uint8_t Rx_Buffer[256];
 
-/*I2C相关GPIO管脚设置*/
+/*I2C-related GPIO pin configuration*/
 void I2C_Pin_Init(void)
 {
-	/*将对应的GPIO复用为I2C的管脚*/
+	/*Multiplex the corresponding GPIO pins for I2C*/
 	GPIO_Mode_Set(STAR_GPIO0,GPIO_Pin_15,GPIO_Mode_AF);
 	GPIO_AF_Config( STAR_GPIO0, GPIO_AF_I2C0SCL, ENABLE); //GPIO[15]
 	
@@ -29,21 +29,21 @@ void I2C_Pin_Init(void)
 	GPIO_AF_Config( STAR_GPIO0, GPIO_AF_I2C0SDA, ENABLE); //GPIO[16]
 }
 
-/*I2C初始化设置*/
+/*I2C initialization*/
 void EEPROM_I2C_Init(void)
 {
 	I2C_DeInit(STAR_I2C);
-	/*I2C配置: I2C主模式*/
+	/*I2C configuration: I2C master mode*/
 	I2C_Init(STAR_I2C,I2C_CLK_FREQ,I2C_Ack_Enable, I2C_Mode_Master, I2C_OWN_ADDR);
 }
 
 /*
  *
- * 最多往EEPROM连续写入n个字节数据
- * slave_addr:需要写入数据的EEPROM 的设备地址
- * word_addr:开始写入数据的存储地址
- * Buffer:要写入的数据buffer
- * Num:需要写入数据的个数
+ * Write up to n bytes consecutively to EEPROM
+ * slave_addr: Device address of the EEPROM to write data to
+ * word_addr: Start memory address for the write
+ * Buffer: Buffer of data to write
+ * Num: Number of bytes to write
  *
  */
 void I2C_ByteWrite_nBytes (uint8_t slave_addr,uint16_t word_addr,uint8_t* Buffer,uint8_t Num)
@@ -51,120 +51,120 @@ void I2C_ByteWrite_nBytes (uint8_t slave_addr,uint16_t word_addr,uint8_t* Buffer
 	uint16_t addr_wtite = 0x0000;	
 	EEPROM_I2C_Init();
 
-	// 1. 配置设备地址
+	// 1. Configure device address
 	addr_wtite = 0x0000 | slave_addr;
 	I2C_SlaveAddr_Config( STAR_I2C, addr_wtite);
 	
-	// 2. 启动发送使能
+	// 2. Enable transmission
 	I2C_TxEnable( STAR_I2C, ENABLE);
 	
-	// 3. 发送start信号，自动发送配置的设备地址
+	// 3. Send start signal; the configured device address is sent automatically
 	I2C_GenerateSTART( STAR_I2C,ENABLE);
 	
-	// 4. 等待从设备应答
+	// 4. Wait for the slave to respond
 	while(I2C_CheckACKIsFail(STAR_I2C));						
 	
-	// 5. 写寄存器地址低8位
+	// 5. Write the low 8 bits of the register address
 	I2C_WriteByte(STAR_I2C, word_addr>>8);
 	while(I2C_CheckACKIsFail(STAR_I2C));
-	// 6. 写寄存器地址高8位
+	// 6. Write the high 8 bits of the register address
 	I2C_WriteByte(STAR_I2C, word_addr & 0xff);
 	while(I2C_CheckACKIsFail(STAR_I2C));						
 	
-	// 7. 写data
+	// 7. Write data
 	while(Num)
 	{
-		I2C_WaitTxFIFOIsNotFull(STAR_I2C);	//等待发送FIFO有空位
-		I2C_WriteByte(STAR_I2C, *Buffer);		//写data到发送FIFO
-		while(I2C_CheckACKIsFail(STAR_I2C));	//等待写data的ACK
+		I2C_WaitTxFIFOIsNotFull(STAR_I2C);	//Wait for a free slot in the TX FIFO
+		I2C_WriteByte(STAR_I2C, *Buffer);		//Write data to the TX FIFO
+		while(I2C_CheckACKIsFail(STAR_I2C));	//Wait for the ACK for the written data
 		Buffer ++;									
 		Num--;
 	}
 	
-	// 8. 写数据完成，发送stop信号
-	while((STAR_I2C->STATUS1 & (1ul << 17))==0);	//确保在发送设备地址后，发送了数据
+	// 8. Data write complete; send stop signal
+	while((STAR_I2C->STATUS1 & (1ul << 17))==0);	//Ensure data has been sent after the device address
 	while((STAR_I2C->STATUS1 & (1ul << 4))==0);   //wait until tx fifo is empty
 	I2C_GenerateSTOP( STAR_I2C,ENABLE );
 	
-	// 9. 关闭发送使能
+	// 9. Disable transmission
 	I2C_WaitBusIdle(STAR_I2C);
 	I2C_TxEnable( STAR_I2C, DISABLE);
 }
 
 /*
  *
- * EEPROM任意地址读取
- * slave_addr:需要读取数据的EEPROM的设备地址
- * word_addr:需要开始读取数据的存储地址
- * Buffer:存储读取到数据的buffer
- * rx_data_num:读取数据的字节数
+ * Read from EEPROM at an arbitrary address
+ * slave_addr: Device address of the EEPROM to read data from
+ * word_addr: Start memory address for the read
+ * Buffer: Buffer to store the read data
+ * rx_data_num: Number of bytes to read
  *
 */
 void I2C_EEPROM_RandomRead(uint8_t slave_addr,uint16_t word_addr,uint8_t* Buffer,uint16_t rx_data_num)
 {		
-	uint16_t addr_read  = 0x8000;	//读写操作由SLV_ADDR的bit[15]确定，该位为0表示写操作，为1表示读操作
+	uint16_t addr_read  = 0x8000;	//Read/write operation is selected by bit[15] of SLV_ADDR: 0 = write, 1 = read
 	uint16_t addr_wtite = 0x0000;
 	EEPROM_I2C_Init();
 	
-	// 1. 配置设备地址
+	// 1. Configure device address
 	addr_wtite = 0x0000 | slave_addr;
 	I2C_SlaveAddr_Config( STAR_I2C, addr_wtite);
 	
-	// 2. 启动发送使能
+	// 2. Enable transmission
 	I2C_TxEnable( STAR_I2C, ENABLE);
 	
-	// 3. 发送start信号，自动发送配置的设备地址
+	// 3. Send start signal; the configured device address is sent automatically
 	I2C_GenerateSTART( STAR_I2C,ENABLE);
 	
-	// 4. 等待从设备应答
+	// 4. Wait for the slave to respond
 	while(I2C_CheckACKIsFail(STAR_I2C));						
 	
-	// 5. 写寄存器地址低8位
+	// 5. Write the low 8 bits of the register address
 	I2C_WriteByte(STAR_I2C, word_addr>>8);
 	while(I2C_CheckACKIsFail(STAR_I2C));
-	// 6. 写寄存器地址高8位
+	// 6. Write the high 8 bits of the register address
 	I2C_WriteByte(STAR_I2C, word_addr & 0xff);
 	while(I2C_CheckACKIsFail(STAR_I2C));		
 	
-	// 7. 关闭发送使能
-	while((STAR_I2C->STATUS1 & (1ul << 17))==0);	//确保在发送设备地址后，发送了数据
+	// 7. Disable transmission
+	while((STAR_I2C->STATUS1 & (1ul << 17))==0);	//Ensure data has been sent after the device address
 	while((STAR_I2C->STATUS1 & (1ul << 4))==0);   //wait until tx fifo is empty
 	I2C_GenerateSTOP( STAR_I2C,ENABLE );
 	I2C_WaitBusIdle(STAR_I2C);
 	I2C_TxEnable( STAR_I2C, DISABLE);
 	
-	// 8. 使能接收自动应答(作了软复位处理)	
+	// 8. Enable automatic receive ACK (soft reset performed)	
 	I2C_Init(STAR_I2C,I2C_CLK_FREQ,I2C_Ack_Enable, I2C_Mode_Master, I2C_OWN_ADDR);
 	
-	// 9. 配置读设备地址
+	// 9. Configure the read device address
 	addr_read |= slave_addr;
 	I2C_SlaveAddr_Config( STAR_I2C, addr_read);
 	
-	// 10.启动接收使能
+	// 10. Enable reception
 	I2C_RxEnable( STAR_I2C,ENABLE );
 	
-	// 11.发送start信号，自动发送读设备地址
+	// 11. Send start signal; the configured read device address is sent automatically
 	I2C_GenerateSTART( STAR_I2C,ENABLE);
-	// 6. 等待从设备应答
+	// 6. Wait for the slave to respond
 	while(I2C_CheckACKIsFail(STAR_I2C));
-	// 12.读取接收到的数据
+	// 12. Read the received data
 	while(rx_data_num)
 	{
 		if(rx_data_num == 1)
 		{
-			// 接收最后一个数据时，关闭自动应答（最后一个数据不应答）
+			// Disable automatic ACK when receiving the last byte (do not ACK the last byte)
 			STAR_I2C->CONTROL |= I2C_Ack_Set_Mask;
 		}
-		I2C_WaitReceiveReady(STAR_I2C);		//等待接收FIFO非空
-		*Buffer =  I2C_ReceiveByte(STAR_I2C);	//读取接收到的数据
+		I2C_WaitReceiveReady(STAR_I2C);		//Wait for the RX FIFO to become non-empty
+		*Buffer =  I2C_ReceiveByte(STAR_I2C);	//Read the received data
 		Buffer++;
 		rx_data_num--; 
 	}
 	
-	// 13.接收完成，发送stop信号
+	// 13. Reception complete; send stop signal
 	I2C_GenerateSTOP( STAR_I2C,ENABLE );
 	
-	// 14.关闭接收使能
+	// 14. Disable reception
 	I2C_WaitBusIdle(STAR_I2C);
 	I2C_RxEnable( STAR_I2C,DISABLE );
 }
@@ -178,10 +178,10 @@ void EEPROM_ReadWrite_test(void)
 	
 	I2C_Pin_Init();
 	
-	while(data_num != 65)//开发板使用的EEPROM PageSize为64byte
+	while(data_num != 65)//PageSize of the EEPROM on the board is 64 bytes
 	{
 		err_flag = 0;
-		/*向EEPROM的0地址开始写入指定字节数据*/
+		/*Write the specified number of bytes starting at EEPROM address 0*/
 		printf("I2C write data to EEPROM...\r\n");
 		for(j=0;j<data_num;j++)
 		{	
@@ -195,7 +195,7 @@ void EEPROM_ReadWrite_test(void)
 		
 		delay_ms(100);	
 		
-		/*从EEPROM的0地址连续读取指定字节数据，验证之前写入的数据*/
+		/*Read the specified number of bytes consecutively from EEPROM address 0 to verify the written data*/
 		printf("I2C read data from EEPROM...\r\n");
 		memset(Rx_Buffer,0x0,sizeof(Rx_Buffer));
 		I2C_EEPROM_RandomRead(EEPROM_DEV_ADDR,0x00,Rx_Buffer,data_num);

@@ -10,9 +10,9 @@ merge model and stage capabilities.  Capability values are one of
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import os
 import re
+from dataclasses import dataclass, field
 from typing import Optional
 
 from .errors import SocError
@@ -34,15 +34,15 @@ class MemorySpec:
 class TargetSpec:
     id: str
     display: str
-    family: str                # HqFpga family token (SEAL / SHARK / SEALION)
-    core: str                  # cm3 / star / riscv
+    family: str  # HqFpga family token (SEAL / SHARK / SEALION)
+    core: str  # cm3 / star / riscv
     die_prefixes: tuple[str, ...]
-    gcc_component: Optional[str]   # "arm" / "riscv" / None
+    gcc_component: Optional[str]  # "arm" / "riscv" / None
     gcc_flags: tuple[str, ...]
     irom: MemorySpec
     iram: MemorySpec
     merge_model: Optional[str]
-    preset_source: str         # "bundled:cm3" / "bundled:star" / "vendor-zip:sk7z80" / "builtin:tinysoc"
+    preset_source: str  # "bundled:cm3" / "bundled:star" / "vendor-zip:sk7z80" / "builtin:tinysoc"
     gcc_supported_presets: tuple[str, ...]
     capabilities: dict = field(default_factory=dict)
     sim_library: Optional[str] = None
@@ -54,8 +54,7 @@ class TargetSpec:
 
     def matches_die(self, die: str) -> bool:
         up = normalize_device_part(die).upper()
-        return any(up == p.upper() or up.startswith(p.upper() + "-")
-                   for p in self.die_prefixes)
+        return any(up == p.upper() or up.startswith(p.upper() + "-") for p in self.die_prefixes)
 
 
 def normalize_device_part(part: str) -> str:
@@ -76,8 +75,8 @@ TARGETS: dict[str, TargetSpec] = {
         die_prefixes=("SA5Z-30",),
         gcc_component="arm",
         gcc_flags=("-mcpu=cortex-m3", "-mthumb", "-mfloat-abi=soft"),
-        irom=MemorySpec("IROM", 0x00000000, 0x00040000),   # 256 KiB
-        iram=MemorySpec("IRAM", 0x20000000, 0x00020000),   # 128 KiB
+        irom=MemorySpec("IROM", 0x00000000, 0x00040000),  # 256 KiB
+        iram=MemorySpec("IRAM", 0x20000000, 0x00020000),  # 128 KiB
         merge_model="SA30K",
         preset_source="bundled:cm3",
         gcc_supported_presets=("ex4_uart",),
@@ -87,12 +86,12 @@ TARGETS: dict[str, TargetSpec] = {
             "mcu": SUPPORTED,
             "build_all": SUPPORTED,
             "merge": SUPPORTED,
-            "sim_smoke": UNSUPPORTED,     # not yet verified for 30K
+            "sim_smoke": UNSUPPORTED,  # not yet verified for 30K
             "sim_firmware": UNSUPPORTED,
-            "download": UNSUPPORTED,      # no implicit download via -soc
+            "download": UNSUPPORTED,  # no implicit download via -soc
         },
         sim_library="XiST_SEAL",
-        notes="已知下载型号 SA30K；80K/30K/50K 同名 star 不跨系列复用。",
+        notes="Known download model is SA30K; same-named star across 80K/30K/50K is not reused between families.",
     ),
     "sa5z50": TargetSpec(
         id="sa5z50",
@@ -102,8 +101,8 @@ TARGETS: dict[str, TargetSpec] = {
         die_prefixes=("SA5Z-50",),
         gcc_component="arm",
         gcc_flags=("-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft"),
-        irom=MemorySpec("IROM", 0x00000000, 0x00200000),   # 2 MiB
-        iram=MemorySpec("IRAM", 0x20000000, 0x00020000),   # 128 KiB
+        irom=MemorySpec("IROM", 0x00000000, 0x00200000),  # 2 MiB
+        iram=MemorySpec("IRAM", 0x20000000, 0x00020000),  # 128 KiB
         merge_model="SA50K",
         preset_source="bundled:star",
         gcc_supported_presets=("ex4_uart",),
@@ -118,7 +117,7 @@ TARGETS: dict[str, TargetSpec] = {
             "download": UNSUPPORTED,
         },
         sim_library="XiST_SEAL",
-        notes="已知下载型号 SA50K。",
+        notes="Known download model is SA50K.",
     ),
     "sk7z80": TargetSpec(
         id="sk7z80",
@@ -128,31 +127,31 @@ TARGETS: dict[str, TargetSpec] = {
         die_prefixes=("SK7Z-80",),
         gcc_component="arm",
         gcc_flags=("-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft"),
-        irom=MemorySpec("IROM", 0x00000000, 0x00200000),   # 2 MiB
-        iram=MemorySpec("IRAM", 0x20000000, 0x00020000),   # 128 KiB
+        irom=MemorySpec("IROM", 0x00000000, 0x00200000),  # 2 MiB
+        iram=MemorySpec("IRAM", 0x20000000, 0x00020000),  # 128 KiB
         merge_model=None,
         preset_source="vendor-zip:sk7z80",
         gcc_supported_presets=("ex4_uart",),
         capabilities={
             "new": SUPPORTED,
-            "fpga": UNSUPPORTED,          # requires independent evidence
+            "fpga": UNSUPPORTED,  # requires independent evidence
             "mcu": SUPPORTED,
             "build_all": UNSUPPORTED,
-            "merge": UNSUPPORTED,         # must never borrow SA50K parameters
-            "sim_smoke": SUPPORTED,       # encrypted xsSTAR.vp via XiST_SHARK
-            "sim_firmware": SUPPORTED,    # requires verified preload interface
+            "merge": UNSUPPORTED,  # must never borrow SA50K parameters
+            "sim_smoke": SUPPORTED,  # encrypted xsSTAR.vp via XiST_SHARK
+            "sim_firmware": SUPPORTED,  # requires verified preload interface
             "download": UNSUPPORTED,
         },
         sim_library="XiST_SHARK",
         wrapper_relpath="FPGA_Prj/ipcore_dir/STAR_Processor/xsIP_STAR_Processor.v",
-        notes="不继承 SA50K 的 IP、库、板型、合并或下载参数。",
+        notes="Does not inherit SA50K IP, library, board type, merge or download parameters.",
     ),
     "tinysoc": TargetSpec(
         id="tinysoc",
         display="Tiny_SoC (XiST RISC-V soft-core)",
         family="SEALION",
         core="riscv",
-        die_prefixes=(),               # determined by manifest/IP type, not DIE
+        die_prefixes=(),  # determined by manifest/IP type, not DIE
         gcc_component="riscv",
         gcc_flags=("-march=rv32i", "-mabi=ilp32"),
         irom=MemorySpec("OnChipRAM", 0xF0000000, 0x00080000),  # up to 512 KiB
@@ -164,22 +163,29 @@ TARGETS: dict[str, TargetSpec] = {
             "new": SUPPORTED,
             "fpga": SUPPORTED,
             "mcu": SUPPORTED,
-            "build_all": SUPPORTED,       # fw -> 4 lanes -> IP regen -> FPGA
-            "merge": UNSUPPORTED,         # firmware is embedded in IP, no cable merge
+            "build_all": SUPPORTED,  # fw -> 4 lanes -> IP regen -> FPGA
+            "merge": UNSUPPORTED,  # firmware is embedded in IP, no cable merge
             "sim_smoke": SUPPORTED,
             "sim_firmware": SUPPORTED,
             "download": UNSUPPORTED,
         },
         sim_library="XiST_SEALION",
-        notes="按清单与 IP 类型判别，不凭 DIE 推断 CPU；不使用 ARM cable 合并。",
+        notes="Resolved from manifest and IP type, not from DIE CPU inference; no ARM cable merge.",
     ),
 }
 
 TARGET_ALIASES = {
-    "sa5z-30": "sa5z30", "30k": "sa5z30", "cm3": "sa5z30",
-    "sa5z-50": "sa5z50", "50k": "sa5z50", "star": "sa5z50",
-    "sk7z-80": "sk7z80", "80k": "sk7z80",
-    "tiny": "tinysoc", "tiny_soc": "tinysoc", "tiny-soc": "tinysoc",
+    "sa5z-30": "sa5z30",
+    "30k": "sa5z30",
+    "cm3": "sa5z30",
+    "sa5z-50": "sa5z50",
+    "50k": "sa5z50",
+    "star": "sa5z50",
+    "sk7z-80": "sk7z80",
+    "80k": "sk7z80",
+    "tiny": "tinysoc",
+    "tiny_soc": "tinysoc",
+    "tiny-soc": "tinysoc",
 }
 
 
@@ -189,9 +195,9 @@ def get_target(target_id: str) -> TargetSpec:
     if key not in TARGETS:
         raise SocError(
             "UNKNOWN_TARGET",
-            f"未知目标 '{target_id}'；可用目标: {', '.join(TARGET_ORDER)}",
+            f"unknown target '{target_id}'; available targets: {', '.join(TARGET_ORDER)}",
             stage="parse",
-            next=f"hqbuddy -soc list",
+            next="hqbuddy -soc list",
         )
     return TARGETS[key]
 
@@ -206,8 +212,7 @@ def target_from_die(die: str, *, ip_names: Optional[list[str]] = None) -> Target
     A same-named ``star`` core in SA5Z-50 and SK7Z-80 maps to different
     targets purely by full DIE prefix; an unknown DIE is rejected.
     """
-    if ip_names and any("tiny_soc" in (n or "").lower().replace("-", "_")
-                        for n in ip_names):
+    if ip_names and any("tiny_soc" in (n or "").lower().replace("-", "_") for n in ip_names):
         return TARGETS["tinysoc"]
     up = normalize_device_part(die).upper()
     matches = [t for t in TARGETS.values() if t.id != "tinysoc" and t.matches_die(up)]
@@ -216,13 +221,13 @@ def target_from_die(die: str, *, ip_names: Optional[list[str]] = None) -> Target
     if not matches:
         raise SocError(
             "UNKNOWN_TARGET",
-            f"无法从 DIE '{die}' 识别受支持的 SoC 目标（SA5Z-30/SA5Z-50/SK7Z-80）",
+            f"cannot identify a supported SoC target from DIE '{die}' (SA5Z-30/SA5Z-50/SK7Z-80)",
             stage="project",
-            next="检查 .hqprj 的 DIE 或为工程添加 soc.json 清单",
+            next="check the DIE in .hqprj or add a soc.json manifest to the project",
         )
     raise SocError(
         "TARGET_MISMATCH",
-        f"DIE '{die}' 同时匹配多个目标: {', '.join(t.id for t in matches)}",
+        f"DIE '{die}' matches multiple targets: {', '.join(t.id for t in matches)}",
         stage="project",
     )
 
@@ -231,13 +236,14 @@ def list_capabilities(spec: Optional[TargetSpec] = None) -> list[dict]:
     specs = [spec] if spec else [TARGETS[k] for k in TARGET_ORDER]
     rows = []
     for s in specs:
-        for stage in ("new", "fpga", "mcu", "build_all", "merge",
-                      "sim_smoke", "sim_firmware"):
-            rows.append({
-                "target": s.id,
-                "stage": stage,
-                "status": s.capabilities.get(stage, UNSUPPORTED),
-            })
+        for stage in ("new", "fpga", "mcu", "build_all", "merge", "sim_smoke", "sim_firmware"):
+            rows.append(
+                {
+                    "target": s.id,
+                    "stage": stage,
+                    "status": s.capabilities.get(stage, UNSUPPORTED),
+                }
+            )
     return rows
 
 
@@ -268,18 +274,20 @@ def family_for_tiny_device(device: str) -> str:
     """
     dev = normalize_device_part(device or "").upper()
     if not dev:
-        raise SocError("BAD_ARGUMENT", "Tiny_SoC 器件型号为空", stage="create")
+        raise SocError("BAD_ARGUMENT", "Tiny_SoC device part is empty", stage="create")
     try:
         from ... import device as device_mod
+
         fam = device_mod.get_family_for_device(dev)
         if fam and fam.upper() in TINY_SUPPORTED_FAMILIES:
             return fam.upper()
         if fam:
             raise SocError(
                 "UNKNOWN_TARGET",
-                f"Tiny_SoC 不支持器件 '{device}'（器件库家族 {fam} 不在 "
-                f"SEAL/SEALION 支持范围内）",
-                stage="project")
+                f"Tiny_SoC does not support device '{device}' (device-database family {fam} is not "
+                f"within SEAL/SEALION support)",
+                stage="project",
+            )
     except ImportError:
         pass
     # Device database unavailable: fall back to an explicit prefix map so
@@ -290,11 +298,12 @@ def family_for_tiny_device(device: str) -> str:
         return "SEALION"
     raise SocError(
         "UNKNOWN_TARGET",
-        f"无法确定 Tiny_SoC 器件 '{device}' 的 FPGA 家族（支持 SA5Z/SA5T → SEAL、"
-        f"SL2 系列 → SEALION）",
+        f"cannot determine the FPGA family for Tiny_SoC device '{device}' (supported: SA5Z/SA5T -> SEAL, "
+        f"SL2 series -> SEALION)",
         stage="project",
-        next="使用完整 DIE-SPEEDPACKAGE-CONDITION 型号，例如 SL2S-25E-8U213C 或 "
-             "SA5Z-30-D1-8U213C")
+        next="use the full DIE-SPEEDPACKAGE-CONDITION part number, e.g. SL2S-25E-8U213C or "
+        "SA5Z-30-D1-8U213C",
+    )
 
 
 def sim_library_for_tiny_device(device: str) -> str:

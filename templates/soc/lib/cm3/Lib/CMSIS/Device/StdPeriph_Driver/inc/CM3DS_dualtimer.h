@@ -9,11 +9,11 @@
 
 typedef struct
 {
-	uint8_t 	DTIM_Mode;				//工作模式，取值参考 DTIM_Mode_Type
-	uint8_t 	DTIM_InterruptEnable;	//是否开启中断，取值参考 DTIM_Interrupt_Enable_Type
-	uint8_t 	DTIM_ClkDiv;			//工作时钟预分频系数，取值参考 DTIM_ClkDiv_Type
-	uint8_t 	DTIM_CounterSize;		//计数器大小，取值参考 DTIM_CounterSize_Type
-	uint32_t 	DTIM_LoadVal;			//计数器初始加载值
+	uint8_t 	DTIM_Mode;				//Operating mode, refer to DTIM_Mode_Type for allowed values
+	uint8_t 	DTIM_InterruptEnable;	//Interrupt enable, refer to DTIM_Interrupt_Enable_Type for allowed values
+	uint8_t 	DTIM_ClkDiv;			//Operating clock prescaler, refer to DTIM_ClkDiv_Type for allowed values
+	uint8_t 	DTIM_CounterSize;		//Counter size, refer to DTIM_CounterSize_Type for allowed values
+	uint32_t 	DTIM_LoadVal;			//Counter initial load value
     
 } DTIM_InitTypeDef;
 	 

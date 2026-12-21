@@ -14,49 +14,49 @@ volatile uint8_t flag=0;
 ADC_TypeDef* ADCSel;
 
 
-/*ADC中断配置*/
+/*ADC interrupt configuration*/
 void ADC_Interrupt_Init(ADC_TypeDef* ADCx)
 {
 	NVIC_ClearPendingIRQ(ADC_IRQn);
 	NVIC_EnableIRQ(ADC_IRQn);
-	ADC_EOCInterrupt_Config(ADCx, ENABLE);//使能ADC中断
+	ADC_EOCInterrupt_Config(ADCx, ENABLE);//Enable ADC interrupt
 } 
 
-/*ADC初始化配置*/
+/*ADC initialization configuration*/
 void ADC_adc_Init(ADC_TypeDef* ADCx)
 {
 	ADC_InitTypeDef  ADC_InitStruct;
 	
 	ADC_DeInit(ADCx);
 	
-	ADC_InitStruct.ADC_RefVol_Sel 	= ADC_REF_VOL_INTERIOR;	//参考电平选择
+	ADC_InitStruct.ADC_RefVol_Sel 	= ADC_REF_VOL_INTERIOR;	//Reference voltage selection
 	ADC_InitStruct.ADC_PDn 			= ADC_ACTIVE;			//ADC PowerDown Disable
-	ADC_InitStruct.ADC_ClkPreDiv 	= ADC_ClkPreDiv_48;		//时钟分频
-	ADC_InitStruct.ADC_ConversionMode  = ADC_ConversionMode_Continuous;		//连续转换
-	ADC_InitStruct.ADC_DataBufEnable   = ADC_DataBufEnable_Enable;			//数据缓存使能
-	ADC_InitStruct.ADC_ExternalTrigConvEnable  = ADC_ExternalTrigConvEnable_Disable;//外部触发关闭
-	ADC_InitStruct.ADC_ExternalEventSel        = ADC_ExternalEventSel_Timer0;		//外部事件
-	ADC_InitStruct.ADC_DataAlign  		= ADC_DataAlign_Right;		//数据右对齐
-	ADC_InitStruct.ADC_ScanModeEanbel   = ADC_ScanModeEanbel_Disable;//启动扫描模式		
+	ADC_InitStruct.ADC_ClkPreDiv 	= ADC_ClkPreDiv_48;		//Clock divider
+	ADC_InitStruct.ADC_ConversionMode  = ADC_ConversionMode_Continuous;		//Continuous conversion
+	ADC_InitStruct.ADC_DataBufEnable   = ADC_DataBufEnable_Enable;			//Data buffer enable
+	ADC_InitStruct.ADC_ExternalTrigConvEnable  = ADC_ExternalTrigConvEnable_Disable;//External trigger disabled
+	ADC_InitStruct.ADC_ExternalEventSel        = ADC_ExternalEventSel_Timer0;		//External event
+	ADC_InitStruct.ADC_DataAlign  		= ADC_DataAlign_Right;		//Data right-aligned
+	ADC_InitStruct.ADC_ScanModeEanbel   = ADC_ScanModeEanbel_Disable;//Scan mode enable		
 	
 	ADC_Init(ADCx,&ADC_InitStruct);
 	
 	ADC_Interrupt_Init(ADCx);
 	
-	ADC_Channel_Select(ADCx,ADC_Channel_0);	//选择ADC通道
+	ADC_Channel_Select(ADCx,ADC_Channel_0);	//Select ADC channel
 	
-	ADC_Cmd(ADCx,ENABLE);	//使能ADC并开始转换
+	ADC_Cmd(ADCx,ENABLE);	//Enable ADC and start conversion
 }
 
 
-/*ADC中断处理函数*/
+/*ADC interrupt handler*/
 void ADC_Handler(void)
 {	
 	flag=1;
-	/*ADC转换值存储位置判断*/
+	/*Determine the storage location of the ADC conversion value*/
 	if(ADC_DataBufEnable_Get(ADCSel) )
 	{	
-		ADC_GetValueFromDBR(ADCSel,ADC_buf); //从ADC_DBR寄存器读取采样值	
+		ADC_GetValueFromDBR(ADCSel,ADC_buf); //Read the sampled value from the ADC_DBR register	
 	}
 	else
 	{	
@@ -71,7 +71,7 @@ void ADC_Handler(void)
 	}
 }
 
-/*打印ADC采样数据*/
+/*Print ADC sampled data*/
 void ADC_printf(void)
 {
 	uint8_t i;

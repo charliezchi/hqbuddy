@@ -19,21 +19,21 @@ module demo_top(
 );
  
 
-// 定义 1Hz 闪烁的计数器参数（25MHz / 25e6 = 1秒）
-parameter CLK_FREQ = 25_000_000;  // 25MHz 系统时钟
-parameter BLINK_FREQ = 1;         // 1Hz 闪烁频率
+// Define counter parameters for 1Hz blinking (25MHz / 25e6 = 1 second)
+parameter CLK_FREQ = 25_000_000;  // 25MHz system clock
+parameter BLINK_FREQ = 1;         // 1Hz blink frequency
 localparam COUNT_MAX = CLK_FREQ / (2 * BLINK_FREQ) - 1;
 
-reg [24:0] counter;  // 计数器（最大计数值 > 25e6）
-// 计数器逻辑
+reg [24:0] counter;  // Counter (maximum count > 25e6)
+// Counter logic
 always @(posedge CLK_IN) begin
     if (!RST_N) begin
         counter <= 0;
-        FPGA_LED <= 1'b0;   // 复位时 LED 关闭
+        FPGA_LED <= 1'b0;   // LED off on reset
     end
     else if (counter == COUNT_MAX) begin
         counter <= 0;
-        FPGA_LED <= ~FPGA_LED;  // 翻转 LED 状态
+        FPGA_LED <= ~FPGA_LED;  // Toggle LED state
     end
     else begin
         counter <= counter + 1;
@@ -61,8 +61,8 @@ always @(posedge CLK_IN)
 begin
     if  (!RST_N)
         clk_cnt <= 29'd0;
-    else if (clk_cnt == 29'd275_000_000) //最大29‘d500_000_000,25MHz时钟下，为20s
-        clk_cnt <= 29'd25_000_000;      //mcu启动时间，1s
+    else if (clk_cnt == 29'd275_000_000) //Maximum 29‘d500_000_000; at 25MHz clock this is 20s
+        clk_cnt <= 29'd25_000_000;      //MCU startup time: 1s
     else
         clk_cnt <= clk_cnt + 29'd1;  
 end
@@ -75,13 +75,13 @@ begin
         clk_on  <= 1'b1;
         clk_off <= 1'b0;
     end
-    else if (clk_cnt == 29'd25_000_000)     //等待MCU正常运行，开启时钟（第一次时，时钟已开启）
-    begin                                   //25MHz时钟，1s后开始开关时钟测试
+    else if (clk_cnt == 29'd25_000_000)     //Wait for the MCU to run normally, then enable the clock (the clock is already enabled the first time)
+    begin                                   //25MHz clock; start the clock on/off test after 1s
         mcu_run <= 1'b1;
         clk_on  <= 1'b1;
         clk_off <= 1'b0;
     end
-    else if (clk_cnt == 29'd150_500_000)     //关闭时钟
+    else if (clk_cnt == 29'd150_500_000)     //Disable clock
     begin
         mcu_run <= 1'b1;
         clk_on  <= 1'b0;
@@ -99,7 +99,7 @@ key_debounce debounce_inst(
     .clk        (CLK_IN     ),
     .rst_n      (RST_N      ),
     .key_in     (SW1        ),
-    .key_pulse  (key_release)  // 按键释放时输出脉冲
+    .key_pulse  (key_release)  // Output a pulse when the key is released
     );
 
 //auto

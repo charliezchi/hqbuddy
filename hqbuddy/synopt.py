@@ -5,6 +5,7 @@ Options live in a sidecar <proj>.synopt.json next to the .hqprj.  When
 generating run_hqprj.tcl, flow.run_flow injects override rtl.set /
 lo.slo.set lines after the hqprj2tcl defaults so later lines win.
 """
+
 import json
 import os
 import sys
@@ -14,8 +15,17 @@ import sys
 #   fsm      : FSM re-encoding choice -> fsm.set -encoding <v> (pre-synthesis)
 #   postsyn  : area effort choice -> postsyn.areaopt.set -effort <v> +
 #              postsyn.areaopt (injected right after design.rtlsyn)
-RTL_KEYS = ("infer_ram", "infer_rom", "infer_srl", "fsm_opt", "expr_opt",
-            "mux_opt", "dsp_map", "share_opt", "macro_rebuild")
+RTL_KEYS = (
+    "infer_ram",
+    "infer_rom",
+    "infer_srl",
+    "fsm_opt",
+    "expr_opt",
+    "mux_opt",
+    "dsp_map",
+    "share_opt",
+    "macro_rebuild",
+)
 SLO_KEYS = ("sweep", "clk_conv", "data_opt", "merge", "cut_merge")
 FSM_KEYS = ("fsm_encoding",)
 AREA_KEYS = ("postsyn_areaopt",)
@@ -35,7 +45,7 @@ def load_overrides(hqprj_path: str) -> dict:
         try:
             return json.load(open(p, encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
-            print(f"Warning: 无法解析 {p}，忽略综合选项覆盖")
+            print(f"Warning: Cannot parse {p}; ignoring synthesis option overrides")
     return {}
 
 
@@ -79,29 +89,39 @@ def inject_synopt(tcl_lines: list, hqprj_path: str) -> list:
             if st.startswith(("rtl.set", "lo.slo.set", "fsm.set")):
                 last_set = i
         if last_set >= 0:
-            tcl_lines[last_set + 1:last_set + 1] = pre
+            tcl_lines[last_set + 1 : last_set + 1] = pre
         else:
             # no default sets: insert before synthesis entry if present, else append
-            idx = next((i for i, ln in enumerate(tcl_lines)
-                        if ln.strip().startswith("design.analyze")), None)
+            idx = next(
+                (i for i, ln in enumerate(tcl_lines) if ln.strip().startswith("design.analyze")),
+                None,
+            )
             pos = idx if idx is not None else len(tcl_lines)
             tcl_lines[pos:pos] = pre
     if post or post_cdc:
         post = post + post_cdc
-        anchor = next((i for i, ln in enumerate(tcl_lines)
-                       if ln.strip().startswith("design.rtlsyn")), None)
+        anchor = next(
+            (i for i, ln in enumerate(tcl_lines) if ln.strip().startswith("design.rtlsyn")), None
+        )
         if anchor is None:
-            anchor = next((i for i, ln in enumerate(tcl_lines)
-                           if ln.strip().startswith("design.flatten")), None)
+            anchor = next(
+                (i for i, ln in enumerate(tcl_lines) if ln.strip().startswith("design.flatten")),
+                None,
+            )
         if anchor is not None:
-            tcl_lines[anchor + 1:anchor + 1] = post
+            tcl_lines[anchor + 1 : anchor + 1] = post
         else:
-            pack = next((i for i, ln in enumerate(tcl_lines)
-                         if ln.strip().startswith(("design.pack", "impl.pack"))),
-                        None)
+            pack = next(
+                (
+                    i
+                    for i, ln in enumerate(tcl_lines)
+                    if ln.strip().startswith(("design.pack", "impl.pack"))
+                ),
+                None,
+            )
             pos = pack if pack is not None else len(tcl_lines)
             tcl_lines[pos:pos] = post
-    print(f"[i] 已注入综合选项覆盖: {', '.join(sorted(ov))}")
+    print(f"[i] Injected synthesis option overrides: {', '.join(sorted(ov))}")
     return tcl_lines
 
 
@@ -124,17 +144,21 @@ def _value_help(key: str) -> str:
 
 
 def _keys_help() -> str:
-    return (f"{', '.join(RTL_KEYS)} (rtl.set); {', '.join(SLO_KEYS)} (lo.slo.set); "
-            f"fsm_encoding={ '|'.join(FSM_ENCODINGS) } (fsm.set); "
-            f"postsyn_areaopt={ '|'.join(AREA_EFFORTS) } (postsyn.areaopt); "
-            f"cdc_sync=on|off|<N> (lo.cdc_sync_reg.insert, N=级数缺省2)")
+    return (
+        f"{', '.join(RTL_KEYS)} (rtl.set); {', '.join(SLO_KEYS)} (lo.slo.set); "
+        f"fsm_encoding={'|'.join(FSM_ENCODINGS)} (fsm.set); "
+        f"postsyn_areaopt={'|'.join(AREA_EFFORTS)} (postsyn.areaopt); "
+        f"cdc_sync=on|off|<N> (lo.cdc_sync_reg.insert, N=stages, default 2)"
+    )
 
 
 def run_synopt(args: list) -> None:
     """Entry for 'hqbuddy -synopt [<src.hqprj>] [-show | -set k=v ... | -clear]'."""
     if not args:
         print("Usage: hqbuddy -synopt [<src.hqprj>] [-show | -set k=<value> ... | -clear]")
-        print("       (.hqprj 可省略：当前目录唯一工程自动探测)")
+        print(
+            "       (.hqprj can be omitted: auto-detects the single project in the current directory)"
+        )
         print(f"       keys: {_keys_help()}")
         sys.exit(1)
     hqprj_arg = None
@@ -153,7 +177,7 @@ def run_synopt(args: list) -> None:
             while i < len(args) and "=" in args[i] and not args[i].startswith("-"):
                 k, _, v = args[i].partition("=")
                 if not k or not v:
-                    print(f"Error: -set 需要 key=<value> 形式: {args[i]}")
+                    print(f"Error: -set requires key=<value> form: {args[i]}")
                     sys.exit(1)
                 sets[k] = v
                 i += 1
@@ -167,16 +191,17 @@ def run_synopt(args: list) -> None:
             print(f"Error: unexpected argument: {a}")
             sys.exit(1)
     if mode == "-set" and not sets:
-        print("Error: -set 需要至少一个 key=<value> 参数")
+        print("Error: -set requires at least one key=<value> argument")
         sys.exit(1)
     if hqprj_arg is None:
         import glob
+
         cands = sorted(glob.glob("*.hqprj"))
         if not cands:
-            print("Error: 未指定 .hqprj 且当前目录没有工程文件")
+            print("Error: No .hqprj specified and no project file in the current directory")
             sys.exit(1)
         if len(cands) > 1:
-            print("Error: 当前目录有多个 .hqprj，请显式指定一个:")
+            print("Error: Multiple .hqprj files in the current directory; specify one explicitly:")
             for cand in cands:
                 print(f"  {cand}")
             sys.exit(1)
@@ -197,41 +222,47 @@ def run_synopt(args: list) -> None:
     if clear:
         if os.path.isfile(p):
             os.remove(p)
-            print("[OK] 综合选项覆盖已清除（恢复 hqprj2tcl 默认值）")
+            print("[OK] Synthesis option overrides cleared (restored to hqprj2tcl defaults)")
         else:
-            print("[OK] 无覆盖配置")
+            print("[OK] No override configuration")
         return
 
     if mode == "-set":
         for k, v in sets.items():
             if k not in _KEYMAP:
-                print(f"Error: 未知综合选项: {k}（可选：{', '.join(sorted(_KEYMAP))}）")
+                print(
+                    f"Error: Unknown synthesis option: {k} (available: {', '.join(sorted(_KEYMAP))})"
+                )
                 sys.exit(1)
             allowed = _value_help(k)
             if k == "cdc_sync":
                 if v != "on" and v != "off" and not (v.isdigit() and int(v) >= 1):
-                    print(f"Error: {k} 的值只能是 {allowed}，得到: {v}")
+                    print(f"Error: {k} value must be {allowed}, got: {v}")
                     sys.exit(1)
                 if v.isdigit() and int(v) >= 3:
-                    print("Warning: cdc_sync>=3 级的同步链在用户 RTL 会被推断为 SRL16 "
-                          "(open_issues V9: LA tap 读恒 0)；本功能插入的链在综合后网表上、"
-                          "不受影响。规避手段：-set infer_srl=off。")
+                    print(
+                        "Warning: cdc_sync>=3-stage sync chains in user RTL are inferred as SRL16 "
+                        "(open_issues V9: LA taps read constant 0); chains inserted by this feature live in the post-synthesis netlist and are "
+                        "unaffected. Workaround: -set infer_srl=off."
+                    )
             if k == "cdc_sync" and v != "off":
-                print("Warning: FT110126 实测 lo.cdc_sync_reg.insert 不可用："
-                      "无跨域目标时静默无效果，含真实跨域时使构建崩溃"
-                      "（CmdCcdRegFix/insertSyncReg 段错误）——本键仅供厂商修复后"
-                      "验证，当前请改用 RTL 手写同步链。")
+                print(
+                    "Warning: FT110126 testing shows lo.cdc_sync_reg.insert is unusable: "
+                    "silently has no effect without cross-domain targets, and crashes the build when real cross-domain paths exist "
+                    "(CmdCcdRegFix/insertSyncReg segfault)—this key is only for verification after a vendor fix; "
+                    "use hand-written RTL synchronizer chains for now."
+                )
             elif v not in allowed.split("|"):
-                print(f"Error: {k} 的值只能是 {allowed}，得到: {v}")
+                print(f"Error: {k} value must be {allowed}, got: {v}")
                 sys.exit(1)
         cur.update(sets)
         with open(p, "w", encoding="utf-8") as f:
             json.dump(cur, f, ensure_ascii=False, indent=2, sort_keys=True)
-        print(f"[OK] 综合选项覆盖已保存: {p}")
+        print(f"[OK] Synthesis option overrides saved: {p}")
 
-    print("当前覆盖（未列出的项 = hqprj2tcl 默认值）:")
+    print("Current overrides (unlisted items = hqprj2tcl defaults):")
     if cur:
         for k in sorted(cur):
             print(f"  {k} = {cur[k]}")
     else:
-        print("  （无）")
+        print("  (none)")

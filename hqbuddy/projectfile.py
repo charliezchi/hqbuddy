@@ -23,13 +23,15 @@ re-lay the FILE blocks out per this spec — the GUI re-reads the result
 identically to its own saves.
 """
 
-from pathlib import Path
 import os
+from pathlib import Path
 
 FILE_KEYS = ("FILE_TC", "FILE_PC", "FILE_SRC")
-DISABLED_KEYS = {"FILE_SRC": "FILE_SRC_DISABLED",
-                 "FILE_TC": "FILE_TC_DISABLED",
-                 "FILE_PC": "FILE_PC_DISABLED"}
+DISABLED_KEYS = {
+    "FILE_SRC": "FILE_SRC_DISABLED",
+    "FILE_TC": "FILE_TC_DISABLED",
+    "FILE_PC": "FILE_PC_DISABLED",
+}
 TIME_KEYS = ("FILE_TIME", "FILE_TIME_CST")
 
 
@@ -41,7 +43,7 @@ def _to_entry(path: str, work_dir: str) -> str:
     p = _norm(path)
     w = _norm(work_dir)
     if os.path.normcase(p).startswith(os.path.normcase(w.rstrip("/") + "/")):
-        p = "$WORK_DIR$" + p[len(w):].lstrip("/")
+        p = "$WORK_DIR$" + p[len(w) :].lstrip("/")
         return p
     if not os.path.isabs(p):
         return "$WORK_DIR$" + p
@@ -69,11 +71,11 @@ def parse(lines: list, work_dir: str) -> dict:
         for key in FILE_KEYS:
             dk = DISABLED_KEYS[key]
             if st.startswith(key + "="):
-                v = st[len(key) + 1:].strip()
+                v = st[len(key) + 1 :].strip()
                 if v and v != "NONE":
                     kinds.append((key, _resolve(v, work_dir), False))
             elif st.startswith(dk + "="):
-                v = st[len(dk) + 1:].strip()
+                v = st[len(dk) + 1 :].strip()
                 if v and v != "NONE":
                     kinds.append((key, _resolve(v, work_dir), True))
     # zip times: FILE_TIME pairs with the mixed src sequence (incl. disabled)
@@ -82,9 +84,9 @@ def parse(lines: list, work_dir: str) -> dict:
     for ln in lines:
         st = ln.rstrip("\r\n").strip()
         if st.startswith("FILE_TIME="):
-            times.append(st[len("FILE_TIME="):].strip())
+            times.append(st[len("FILE_TIME=") :].strip())
         elif st.startswith("FILE_TIME_CST="):
-            csts.append(st[len("FILE_TIME_CST="):].strip())
+            csts.append(st[len("FILE_TIME_CST=") :].strip())
     src_seq = [e for e in kinds if e[0] == "FILE_SRC"]
     tc_seq = [e for e in kinds if e[0] == "FILE_TC"]
     pc_seq = [e for e in kinds if e[0] == "FILE_PC"]
@@ -109,7 +111,7 @@ def parse(lines: list, work_dir: str) -> dict:
 
 def _resolve(v: str, work_dir: str) -> str:
     if v.startswith("$WORK_DIR$"):
-        v = v[len("$WORK_DIR$"):]
+        v = v[len("$WORK_DIR$") :]
     p = os.path.join(work_dir, v) if not os.path.isabs(v) else v
     return _norm(p)
 
@@ -123,38 +125,39 @@ def validate(lines: list, work_dir: str, fix: bool = False) -> tuple:
     problems: list = []
     # count invariants
     n_src = len(parsed["src"])
-    n_time = sum(1 for ln in lines
-                 if ln.strip().startswith("FILE_TIME="))
-    n_cst = sum(1 for ln in lines
-                if ln.strip().startswith("FILE_TIME_CST="))
+    n_time = sum(1 for ln in lines if ln.strip().startswith("FILE_TIME="))
+    n_cst = sum(1 for ln in lines if ln.strip().startswith("FILE_TIME_CST="))
     n_cst_expect = len(parsed["tc"]) + len(parsed["pc"])
     if n_time != n_src:
-        problems.append(f"FILE_TIME 数量 {n_time} != 源文件行数 {n_src}")
+        problems.append(f"FILE_TIME count {n_time} != source file count {n_src}")
     if n_cst != n_cst_expect:
-        problems.append(f"FILE_TIME_CST 数量 {n_cst} != 约束文件行数 {n_cst_expect}")
+        problems.append(f"FILE_TIME_CST count {n_cst} != constraint file count {n_cst_expect}")
     # mtime agreement
-    for bucket, tkey in (("src", "FILE_TIME"), ("tc", "FILE_TIME_CST"),
-                         ("pc", "FILE_TIME_CST")):
+    for bucket, tkey in (("src", "FILE_TIME"), ("tc", "FILE_TIME_CST"), ("pc", "FILE_TIME_CST")):
         for e in parsed[bucket]:
             if e.mtime is None:
-                problems.append(f"{tkey} 缺失: {os.path.basename(e.path)}")
+                problems.append(f"{tkey} missing: {os.path.basename(e.path)}")
             elif os.path.isfile(e.path):
                 real = int(os.path.getmtime(e.path))
                 if abs(e.mtime - real) > 1:
-                    problems.append(f"{tkey} 与文件 mtime 不一致: "
-                                    f"{os.path.basename(e.path)} "
-                                    f"(记录 {e.mtime} / 实际 {real})")
+                    problems.append(
+                        f"{tkey} does not match file mtime: "
+                        f"{os.path.basename(e.path)} "
+                        f"(recorded {e.mtime} / actual {real})"
+                    )
             else:
-                problems.append(f"文件不存在: {e.path}")
+                problems.append(f"File does not exist: {e.path}")
+
     # NONE placeholder presence
     def has_none(key):
         return any(ln.strip() == key + "=NONE" for ln in lines)
+
     for kind, name in (("src", "FILE_SRC"), ("tc", "FILE_TC"), ("pc", "FILE_PC")):
         enabled = any(not e.disabled for e in parsed[kind])
         if enabled and has_none(name):
-            problems.append(f"{name} 启用项与 NONE 占位同时存在")
+            problems.append(f"{name} has both enabled entries and a NONE placeholder")
         elif not enabled and not parsed[kind] and not has_none(name):
-            problems.append(f"缺少 {name}=NONE 占位")
+            problems.append(f"Missing {name}=NONE placeholder")
     lines_out = lines
     if problems and fix:
         # relayout re-stats every mtime and re-emits block layout — this is
@@ -188,13 +191,19 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
         # re-statted at save time — stale recorded values self-heal here
         out = []
         for e in parsed["src"]:
-            t = (int(os.path.getmtime(e.path)) if os.path.isfile(e.path)
-                 else (e.mtime if e.mtime is not None else 0))
+            t = (
+                int(os.path.getmtime(e.path))
+                if os.path.isfile(e.path)
+                else (e.mtime if e.mtime is not None else 0)
+            )
             out.append(f"FILE_TIME={t}")
         for bucket in ("tc", "pc"):
             for e in parsed[bucket]:
-                t = (int(os.path.getmtime(e.path)) if os.path.isfile(e.path)
-                     else (e.mtime if e.mtime is not None else 0))
+                t = (
+                    int(os.path.getmtime(e.path))
+                    if os.path.isfile(e.path)
+                    else (e.mtime if e.mtime is not None else 0)
+                )
                 out.append(f"FILE_TIME_CST={t}")
         return out
 
@@ -232,7 +241,7 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
     if not any(e for e in parsed["src"] if not e.disabled):
         if top_idx is not None and kept[top_idx].strip() != "TOP_MODULE=":
             kept[top_idx] = "TOP_MODULE=" + chr(13) + chr(10)
-            print("[WARN] 所有源文件均已禁用——TOP_MODULE 已按 GUI 行为清空")
+            print("[WARN] All source files are disabled—TOP_MODULE cleared to match GUI behavior")
     # Reconstruct missing sections without dropping the first added entry.
     if tc_anchor is None:
         tc_anchor = pc_anchor if pc_anchor is not None else top_idx
@@ -247,11 +256,15 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
 
     # anchors refer to positions in `kept`; applying from the last anchor
     # backwards keeps earlier anchors valid
-    plan = sorted([("time", time_anchor, ins["time"]),
-                   ("src", src_anchor, ins["src"]),
-                   ("pc", pc_anchor, ins["pc"]),
-                   ("tc", tc_anchor, ins["tc"])],
-                  key=lambda t: (t[1] is None, -(t[1] or 0)))
+    plan = sorted(
+        [
+            ("time", time_anchor, ins["time"]),
+            ("src", src_anchor, ins["src"]),
+            ("pc", pc_anchor, ins["pc"]),
+            ("tc", tc_anchor, ins["tc"]),
+        ],
+        key=lambda t: (t[1] is None, -(t[1] or 0)),
+    )
     out = kept
     for _name, anchor, block in plan:
         if anchor is None:
@@ -263,9 +276,13 @@ def relayout(lines: list, work_dir: str, parsed: dict | None = None) -> list:
 def summary(lines: list, work_dir: str) -> str:
     parsed = parse(lines, work_dir)
     out = []
-    for kind, label in (("src", "源文件"), ("tc", "时序约束"), ("pc", "物理约束")):
+    for kind, label in (
+        ("src", "source files"),
+        ("tc", "timing constraints"),
+        ("pc", "physical constraints"),
+    ):
         for e in parsed[kind]:
-            flag = " [禁用]" if e.disabled else ""
+            flag = " [disabled]" if e.disabled else ""
             out.append(f"  {label}: {os.path.basename(e.path)}{flag}")
     return "\n".join(out)
 

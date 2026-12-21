@@ -12,17 +12,23 @@ import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-NOTES_FILE = '.hqbuddy_dl_notes.json'
+NOTES_FILE = ".hqbuddy_dl_notes.json"
 
 # FPGA bitstreams start with FF 00 + this ASCII signature, followed by a
 # "Key:<spaces>value" header (Design name / Device / Date / ...) that ends
 # with 0A FF FF FF before the binary frame data.
-BITSTREAM_MAGIC = b'\xff\x00XIST ASCII Bitstream'
+BITSTREAM_MAGIC = b"\xff\x00XIST ASCII Bitstream"
 _HEADER_KEYS = re.compile(
-    r'^(Design name|Device|Date|Architecture|Bitstream Status|Version):\s*(\S.*)')
-_KEY_ALIAS = {"Design name": "design", "Device": "device", "Date": "date",
-              "Architecture": "architecture", "Bitstream Status": "status",
-              "Version": "version"}
+    r"^(Design name|Device|Date|Architecture|Bitstream Status|Version):\s*(\S.*)"
+)
+_KEY_ALIAS = {
+    "Design name": "design",
+    "Device": "device",
+    "Date": "date",
+    "Architecture": "architecture",
+    "Bitstream Status": "status",
+    "Version": "version",
+}
 
 
 def read_bitstream_header(path):
@@ -33,18 +39,26 @@ def read_bitstream_header(path):
     firmware / HqInsight module data / unreadable files (they lack the magic
     + ASCII header)."""
     try:
-        with open(path, 'rb') as f:
+        with open(path, "rb") as f:
             head = f.read(4096)
         size = os.path.getsize(path)
     except OSError:
         return None
     if not head.startswith(BITSTREAM_MAGIC):
         return None
-    info = {'path': path, 'size': size, 'design': '', 'device': '', 'date': '',
-            'architecture': '', 'status': '', 'version': ''}
-    for line in head[len(BITSTREAM_MAGIC):].split(b'\n'):
+    info = {
+        "path": path,
+        "size": size,
+        "design": "",
+        "device": "",
+        "date": "",
+        "architecture": "",
+        "status": "",
+        "version": "",
+    }
+    for line in head[len(BITSTREAM_MAGIC) :].split(b"\n"):
         try:
-            text = line.decode('ascii').rstrip('\r')
+            text = line.decode("ascii").rstrip("\r")
         except UnicodeDecodeError:
             break  # 0A FF FF FF terminator reached
         m = _HEADER_KEYS.match(text)
@@ -63,17 +77,27 @@ def derive_download_family(device: str) -> str | None:
     dev = (device or "").upper()
     if "SL2" in dev or dev.startswith("SL"):
         fam = "sealion"
-        for suffix, name in (("-12X", "sealion12x"), ("-12", "sealion12k"),
-                             ("-25", "sealion25k"), ("-7", "sealion7k"),
-                             ("-5", "sealion5k"), ("-4", "sealion4k"),
-                             ("-2", "sealion2k")):
+        for suffix, name in (
+            ("-12X", "sealion12x"),
+            ("-12", "sealion12k"),
+            ("-25", "sealion25k"),
+            ("-7", "sealion7k"),
+            ("-5", "sealion5k"),
+            ("-4", "sealion4k"),
+            ("-2", "sealion2k"),
+        ):
             if suffix in dev:
                 return name
         return fam
     if "SA" in dev or dev.startswith("S"):
-        for suffix, name in (("-30", "seal30k"), ("-100", "seal100k"),
-                             ("-50", "seal50k"), ("-366", "seal366k"),
-                             ("-126", "seal126k"), ("-22", "seal22k")):
+        for suffix, name in (
+            ("-30", "seal30k"),
+            ("-100", "seal100k"),
+            ("-50", "seal50k"),
+            ("-366", "seal366k"),
+            ("-126", "seal126k"),
+            ("-22", "seal22k"),
+        ):
             if suffix in dev:
                 return name
         if "SCM905" in dev:
@@ -98,13 +122,13 @@ def read_bin_info(path):
     are also rejected (counted as filtered)."""
     h = read_bitstream_header(path)
     if h is None:
-        return False, '', ''
-    return True, h['design'], h['device']
+        return False, "", ""
+    return True, h["design"], h["device"]
 
 
 def _no_window_flags():
     """CREATE_NO_WINDOW on Windows: keep cable.exe from popping a console."""
-    return subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+    return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 def spawn_gui_detached(cwd=None):
@@ -114,12 +138,12 @@ def spawn_gui_detached(cwd=None):
     -dl_gui command, which runs the GUI in-process. The GUI scans the child's
     working directory, so pass cwd to root it somewhere else than the caller.
     """
-    if getattr(sys, 'frozen', False):
-        cmd = [sys.executable, '-dl_gui']
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "-dl_gui"]
     else:
-        cmd = [sys.executable, '-m', 'hqbuddy', '-dl_gui']
+        cmd = [sys.executable, "-m", "hqbuddy", "-dl_gui"]
     flags = 0
-    if os.name == 'nt':
+    if os.name == "nt":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(cmd, cwd=cwd, creationflags=flags, close_fds=True)
 
@@ -145,26 +169,31 @@ class DownloaderGUI(tk.Tk):
         self.done_queue = queue.Queue()
         self.current_proc = None  # running cable.exe, killed on window close
 
-        self.title(f"hqbuddy 下载器 - {self.root_dir}")
+        self.title(f"hqbuddy downloader - {self.root_dir}")
         self.geometry("900x560")
 
         top = ttk.Frame(self)
         top.pack(fill=tk.X, padx=8, pady=6)
-        ttk.Button(top, text="重新扫描", command=self.rescan).pack(side=tk.LEFT)
-        ttk.Button(top, text="下载选中", command=self.download_selected).pack(side=tk.LEFT, padx=6)
-        ttk.Button(top, text="清空日志", command=self.clear_log).pack(side=tk.LEFT)
-        ttk.Button(top, text="重置状态", command=self.reset_status).pack(side=tk.LEFT, padx=6)
-        ttk.Label(top, text="双击行下载该 bin；双击备注列编辑备注").pack(side=tk.LEFT, padx=12)
+        ttk.Button(top, text="Rescan", command=self.rescan).pack(side=tk.LEFT)
+        ttk.Button(top, text="Download Selected", command=self.download_selected).pack(
+            side=tk.LEFT, padx=6
+        )
+        ttk.Button(top, text="Clear Log", command=self.clear_log).pack(side=tk.LEFT)
+        ttk.Button(top, text="Reset Status", command=self.reset_status).pack(side=tk.LEFT, padx=6)
+        ttk.Label(
+            top,
+            text="Double-click a row to download that bin; double-click the note column to edit the note",
+        ).pack(side=tk.LEFT, padx=12)
 
         cols = ("design", "device", "size", "mtime", "status", "note")
         self.tree = ttk.Treeview(self, columns=cols, show="tree headings")
-        self.tree.heading("#0", text="目录 / 文件")
-        self.tree.heading("design", text="设计名")
-        self.tree.heading("device", text="器件")
-        self.tree.heading("size", text="大小")
-        self.tree.heading("mtime", text="修改时间")
-        self.tree.heading("status", text="状态")
-        self.tree.heading("note", text="备注")
+        self.tree.heading("#0", text="Directory / File")
+        self.tree.heading("design", text="Design")
+        self.tree.heading("device", text="Device")
+        self.tree.heading("size", text="Size")
+        self.tree.heading("mtime", text="Modified")
+        self.tree.heading("status", text="Status")
+        self.tree.heading("note", text="Note")
         self.tree.column("#0", width=240, anchor=tk.W)
         self.tree.column("design", width=130, anchor=tk.W)
         self.tree.column("device", width=160, anchor=tk.W)
@@ -211,52 +240,67 @@ class DownloaderGUI(tk.Tk):
             with open(self.notes_path, "w", encoding="utf-8") as f:
                 json.dump(self.notes, f, ensure_ascii=False, indent=2)
         except OSError as e:
-            self._log(f"[WARN] 备注保存失败: {e}")
+            self._log(f"[WARN] Failed to save notes: {e}")
 
     def rescan(self):
         self.tree.delete(*self.tree.get_children())
         groups = {}  # rel dir -> [(full path, design, device)]
         n_filtered = 0
         for base, _dirs, files in os.walk(self.root_dir):
-            rel_base = os.path.relpath(base, self.root_dir).replace(os.sep, '/')
+            rel_base = os.path.relpath(base, self.root_dir).replace(os.sep, "/")
             _dirs[:] = [
-                d for d in _dirs
+                d
+                for d in _dirs
                 if d != ".hqbuddy-backups"
                 and not (rel_base == "hq_opt" and d == ".work")
                 and not (rel_base + "/" + d).startswith("hq_opt/.work")
             ]
             for f in files:
-                if not f.lower().endswith('.bin'):
+                if not f.lower().endswith(".bin"):
                     continue
                 full = os.path.join(base, f)
                 is_fpga, design, device = read_bin_info(full)
                 if not is_fpga:
                     n_filtered += 1
                     continue
-                rel_dir = os.path.relpath(base, self.root_dir).replace(os.sep, '/')
+                rel_dir = os.path.relpath(base, self.root_dir).replace(os.sep, "/")
                 groups.setdefault(rel_dir, []).append((full, design, device))
         n_bins = 0
         for rel_dir in sorted(groups, key=str.lower):
-            files = sorted(groups[rel_dir],
-                           key=lambda t: os.path.basename(t[0]).lower())
+            files = sorted(groups[rel_dir], key=lambda t: os.path.basename(t[0]).lower())
             n_bins += len(files)
             dir_iid = f"dir:{rel_dir}"
-            self.tree.insert("", tk.END, iid=dir_iid, open=True,
-                             text=f"{rel_dir} ({len(files)})",
-                             values=("", "", "", "", "", ""))
+            self.tree.insert(
+                "",
+                tk.END,
+                iid=dir_iid,
+                open=True,
+                text=f"{rel_dir} ({len(files)})",
+                values=("", "", "", "", "", ""),
+            )
             for full, design, device in files:
-                rel = os.path.relpath(full, self.root_dir).replace(os.sep, '/')
+                rel = os.path.relpath(full, self.root_dir).replace(os.sep, "/")
                 st = os.stat(full)
                 self.tree.insert(
-                    dir_iid, tk.END, iid=rel, text=os.path.basename(full),
-                    values=(design or "-", device or "-",
-                            _fmt_size(st.st_size),
-                            time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
-                            "", self.notes.get(rel, "")))
-        msg = (f"[i] 扫描到 {n_bins} 个 FPGA bitstream，分布在 {len(groups)} 个目录"
-               f"（根目录: {self.root_dir}）")
+                    dir_iid,
+                    tk.END,
+                    iid=rel,
+                    text=os.path.basename(full),
+                    values=(
+                        design or "-",
+                        device or "-",
+                        _fmt_size(st.st_size),
+                        time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime)),
+                        "",
+                        self.notes.get(rel, ""),
+                    ),
+                )
+        msg = (
+            f"[i] Found {n_bins} FPGA bitstreams in {len(groups)} directories"
+            f" (root: {self.root_dir})"
+        )
         if n_filtered:
-            msg += f"；已过滤 {n_filtered} 个非 FPGA bin"
+            msg += f"; filtered {n_filtered} non-FPGA bins"
         self._log(msg)
 
     # ---------- interaction ----------
@@ -265,15 +309,15 @@ class DownloaderGUI(tk.Tk):
         iid = self.tree.identify_row(event.y)
         if not iid:
             return
-        if iid.startswith('dir:'):
+        if iid.startswith("dir:"):
             # Folder node: toggle expand/collapse only, never download.
             # "break" suppresses the class binding so it toggles exactly once
             self.tree.item(iid, open=not self.tree.item(iid, "open"))
             return "break"
         col = self.tree.identify_column(event.x)
-        if col == '#6':  # note column
+        if col == "#6":  # note column
             old = self.notes.get(iid, "")
-            new = simpledialog.askstring("备注", iid, initialvalue=old, parent=self)
+            new = simpledialog.askstring("Note", iid, initialvalue=old, parent=self)
             if new is not None:
                 new = new.strip()
                 if new:
@@ -288,11 +332,12 @@ class DownloaderGUI(tk.Tk):
     def download_selected(self):
         sel = self.tree.selection()
         if not sel:
-            messagebox.showinfo("提示", "请先在列表中选中一个 bin", parent=self)
+            messagebox.showinfo("Notice", "Select a bin in the list first", parent=self)
             return
-        if sel[0].startswith('dir:'):
-            messagebox.showinfo("提示", "选中的是文件夹节点，请选择一个 bin 文件",
-                                parent=self)
+        if sel[0].startswith("dir:"):
+            messagebox.showinfo(
+                "Notice", "Selected item is a folder; select a bin file", parent=self
+            )
             return
         self.start_download(sel[0])
 
@@ -300,10 +345,12 @@ class DownloaderGUI(tk.Tk):
 
     def start_download(self, rel):
         if self.downloading:
-            messagebox.showinfo("提示", "正在下载中，请等待当前下载完成", parent=self)
+            messagebox.showinfo(
+                "Notice", "A download is in progress; wait for it to finish", parent=self
+            )
             return
         self.downloading = True
-        self.tree.set(rel, "status", "下载中")
+        self.tree.set(rel, "status", "Downloading")
         self.tree.item(rel, tags=("busy",))
         t = threading.Thread(target=self._download_worker, args=(rel,), daemon=True)
         t.start()
@@ -315,26 +362,37 @@ class DownloaderGUI(tk.Tk):
             with jtag.jtag_lock({"cable_path": self.cable_path}):
                 jtag.combined_program_record(clear=True)
                 # Detect per download: the board may have been swapped mid-session
-                self._log("[i] 探测板上型号 ...")
-                r = subprocess.run([self.cable_path, '--detect_model'],
-                                   capture_output=True, text=True, errors='replace',
-                                   timeout=60, creationflags=_no_window_flags())
-                m = re.search(r'Device Model\s*:\s*(\S+)', r.stdout or '')
+                self._log("[i] Detecting board model ...")
+                r = subprocess.run(
+                    [self.cable_path, "--detect_model"],
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=60,
+                    creationflags=_no_window_flags(),
+                )
+                m = re.search(r"Device Model\s*:\s*(\S+)", r.stdout or "")
                 if not m:
-                    self._log("[FAIL] 未能探测到板上型号，下载中止。cable 输出：")
-                    self._log((r.stdout or '').strip() or '(无输出)')
+                    self._log(
+                        "[FAIL] Could not detect board model; download aborted. cable output:"
+                    )
+                    self._log((r.stdout or "").strip() or "(no output)")
                     self._finish(rel, False)
                     return
                 self.model = m.group(1)
-                self._log(f"[OK] 板上型号: {self.model}")
+                self._log(f"[OK] Board model: {self.model}")
 
                 bin_abs = os.path.join(self.root_dir, rel)
-                cmd = [self.cable_path, '--sealion', bin_abs, '--model', self.model, '--Burst']
-                self._log(f"[*] 下载 {rel} ...")
-                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, text=True,
-                                        errors='replace',
-                                        creationflags=_no_window_flags())
+                cmd = [self.cable_path, "--sealion", bin_abs, "--model", self.model, "--Burst"]
+                self._log(f"[*] Downloading {rel} ...")
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    errors="replace",
+                    creationflags=_no_window_flags(),
+                )
                 self.current_proc = proc
                 output = []
                 for line in proc.stdout:
@@ -344,14 +402,17 @@ class DownloaderGUI(tk.Tk):
                 self.current_proc = None
                 # cable.exe prints errors like "Error : The file ID is unmatched"
                 # but still exits 0 — scan the output, don't trust the exit code
-                has_error = any(re.search(r'\b(error|fail(?:ed)?)\b\s*[:：]', ln, re.I)
-                                for ln in output)
+                # Vendor tool may use a full-width colon after "error" or "fail".
+                error_sep = re.compile(r"\b(error|fail(?:ed)?)\b\s*[:" + chr(0xFF1A) + r"]", re.I)
+                has_error = any(error_sep.search(ln) for ln in output)
                 ok = proc.returncode == 0 and not has_error
-                self._log(f"[{'OK' if ok else 'FAIL'}] {rel} 下载{'成功' if ok else '失败'}"
-                          f" (exit {proc.returncode})")
+                self._log(
+                    f"[{'OK' if ok else 'FAIL'}] {rel} download {'succeeded' if ok else 'failed'}"
+                    f" (exit {proc.returncode})"
+                )
                 self._finish(rel, ok)
         except SystemExit:
-            self._log(f"[FAIL] {rel}: JTAG 正在使用，下载未启动。")
+            self._log(f"[FAIL] {rel}: JTAG is busy; download not started.")
             self._finish(rel, False)
         except Exception as e:
             self._log(f"[FAIL] {rel}: {e}")
@@ -372,11 +433,12 @@ class DownloaderGUI(tk.Tk):
     def reset_status(self):
         def walk(parent):
             for iid in self.tree.get_children(parent):
-                if iid.startswith('dir:'):
+                if iid.startswith("dir:"):
                     walk(iid)
                 else:
                     self.tree.set(iid, "status", "")
                     self.tree.item(iid, tags=())
+
         walk("")
 
     def _log(self, msg):
@@ -400,7 +462,7 @@ class DownloaderGUI(tk.Tk):
                 rel, ok = self.done_queue.get_nowait()
                 # Row may be gone if the user rescanned mid-download
                 if self.tree.exists(rel):
-                    self.tree.set(rel, "status", "成功" if ok else "失败")
+                    self.tree.set(rel, "status", "Succeeded" if ok else "Failed")
                     self.tree.item(rel, tags=("ok" if ok else "fail",))
                 self.downloading = False
         except queue.Empty:

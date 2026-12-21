@@ -7,50 +7,76 @@ from .term import interactive_pick
 _LATEST = object()
 
 
+def _select_latest() -> None:
+    def mutate(cfg):
+        changed = cfg.get("selected_build") is not None or cfg.get("selected_path") is not None
+        cfg["selected_build"] = None
+        cfg["selected_path"] = None
+        return cfg, changed
+
+    config.mutate_config(mutate)
+
+
+def _select_path(path: str, build: str) -> None:
+    def mutate(cfg):
+        changed = cfg.get("selected_path") != path or cfg.get("selected_build") is not None
+        cfg["selected_path"] = path
+        cfg["selected_build"] = None
+        return cfg, changed
+
+    config.mutate_config(mutate)
+
+
 def run_build_selector() -> "str | None":
-    """
-    Run interactive build selection with search.
+    """Run interactive build selection with search.
 
     Returns:
         Selected build string, None for latest (or when cancelled).
     """
-    cfg = config.load_config()
-    all_versions = scanner.scan_all(cfg)
-    if not all_versions:
-        print("No HqFPGA versions found.")
-        print("Tip: Use 'hqbuddy -cfg' to edit the scan roots in config.json.")
+    try:
+        cfg = config.load_config()
+    except config.ConfigError as exc:
+        print(f"Error: {exc}")
+        print("Next: hqbuddy -cfg edit")
+        return None
+    # Keep full version dicts (without binary fields) for picker rendering.
+    full_versions = [v for v in scanner.discover(cfg)["candidates"] if v.get("has_hqfpga")]
+    if not full_versions:
+        print("No HqFpga installations found.")
+        print("Next: hqbuddy -cfg scan  (or hqbuddy -cfg add <dir>)")
         return None
 
-    current_build = cfg.get("selected_build")
+    current_path = cfg.get("selected_path")
+    current_build = cfg.get("selected_build") if not current_path else None
 
     def _match(v, needle):
-        return needle in v['build'].upper() or needle in v['semver'].upper()
+        return needle in v["build"].upper() or needle in v["semver"].upper()
 
     def row(v):
         if v is _LATEST:
-            marker = ">" if current_build is None else " "
+            marker = ">" if not current_path and not current_build else " "
             return f"{marker} [latest]  Auto-select newest version"
-        marker = ">" if v['build'] == current_build else " "
-        return f"{marker} v{v['semver']}  (build {v['build']})"
+        selected = (current_path and v["path"] == current_path) or (
+            current_build and v["build"] == current_build
+        )
+        marker = ">" if selected else " "
+        return f"{marker} v{v['semver']}  (build {v['build']})  {v['path']}"
 
     def match(item, needle):
         # the [latest] row stays visible only while some real version matches
         if item is _LATEST:
-            return any(_match(v, needle) for v in all_versions)
+            return any(_match(v, needle) for v in full_versions)
         return _match(item, needle)
 
-    start = 0 if current_build is None else 1
-    idx = interactive_pick([_LATEST] + all_versions, row, match,
-                           start_idx=start)
+    start = 0 if not current_path and not current_build else 1
+    idx = interactive_pick([_LATEST] + full_versions, row, match, start_idx=start)
     if idx is None:
         return None
     if idx == 0:
-        cfg['selected_build'] = None
-        config.save_config(cfg)
+        _select_latest()
         print("Selected: latest version (auto)")
         return None
-    ver = all_versions[idx - 1]
-    cfg['selected_build'] = ver['build']
-    config.save_config(cfg)
-    print(f"Selected: v{ver['semver']} (build {ver['build']})")
-    return ver['build']
+    ver = full_versions[idx - 1]
+    _select_path(ver["path"], ver["build"])
+    print(f"Selected: v{ver['semver']} (build {ver['build']}) -> {ver['path']}")
+    return ver["build"]

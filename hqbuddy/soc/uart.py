@@ -79,11 +79,14 @@ def _norm_val(v) -> str:
     return "x"
 
 
-def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
-                    baud: float,
-                    start_ns: float = 0.0,
-                    end_ns: Optional[float] = None,
-                    require_idle_high: bool = True) -> UartDecodeResult:
+def decode_uart_8n1(
+    events: Iterable[tuple[float, str]],
+    *,
+    baud: float,
+    start_ns: float = 0.0,
+    end_ns: Optional[float] = None,
+    require_idle_high: bool = True,
+) -> UartDecodeResult:
     """Decode 8N1 frames from (time_ns, level) events.
 
     ``events`` must be timestamped non-decreasing.  The decoder ignores levels
@@ -96,9 +99,10 @@ def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
     bit_ns = 1_000_000_000.0 / float(baud)
     raw = [(float(t), _norm_val(v)) for t, v in events]
     if not raw:
-        res = UartDecodeResult(False, float(baud), bit_ns, start_ns,
-                               end_ns if end_ns is not None else start_ns)
-        res.errors.append("无 TX 波形事件")
+        res = UartDecodeResult(
+            False, float(baud), bit_ns, start_ns, end_ns if end_ns is not None else start_ns
+        )
+        res.errors.append("no TX waveform events")
         return res
     # stable sort, collapse same timestamp to last value
     raw.sort(key=lambda x: x[0])
@@ -119,8 +123,9 @@ def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
             return vals[0]
         return vals[idx]
 
-    res = UartDecodeResult(True, float(baud), bit_ns, float(start_ns),
-                           end_ns if end_ns is not None else times[-1])
+    res = UartDecodeResult(
+        True, float(baud), bit_ns, float(start_ns), end_ns if end_ns is not None else times[-1]
+    )
     # X/Z events after start_ns are always fatal
     for t, v in zip(times, vals):
         if t + 1e-9 >= start_ns and v in ("x", "z"):
@@ -128,14 +133,15 @@ def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
     if res.xz_events:
         res.ok = False
         res.errors.append(
-            f"TX 线上出现 X/Z（{len(res.xz_events)} 处，首次 t={res.xz_events[0]['time_ns']:.1f}ns）")
+            f"X/Z detected on TX line ({len(res.xz_events)} occurrences, first at t={res.xz_events[0]['time_ns']:.1f}ns)"
+        )
 
     cur = level_at(start_ns)
     if require_idle_high and cur != "1":
         if cur in ("x", "z"):
-            res.errors.append(f"起始时刻 TX 为 {cur.upper()}（空闲态应为 1）")
+            res.errors.append(f"TX is {cur.upper()} at start (idle state must be 1)")
         else:
-            res.errors.append(f"起始时刻 TX 为 0（空闲态应为 1）")
+            res.errors.append("TX is 0 at start (idle state must be 1)")
         res.ok = False
 
     # Build ordered falling-edge candidates strictly after start_ns
@@ -161,7 +167,8 @@ def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
         frame_end = t_start + 10.0 * bit_ns
         if res.end_ns is not None and frame_end > res.end_ns + tol:
             res.errors.append(
-                f"不完整 UART 帧（起始 t={t_start:.1f}ns，需要到 t={frame_end:.1f}ns > 仿真终点 {res.end_ns:.1f}ns）")
+                f"incomplete UART frame (start t={t_start:.1f}ns, needs to reach t={frame_end:.1f}ns > simulation end {res.end_ns:.1f}ns)"
+            )
             res.ok = False
             break
         # sample bits
@@ -169,7 +176,7 @@ def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
         bits = []
         bad = ""
         if start_sample != "0":
-            bad = f"起始位采样为 {start_sample}"
+            bad = f"start bit sampled as {start_sample}"
         for bi in range(8):
             v = level_at(t_start + (1.5 + bi) * bit_ns)
             bits.append(v)
@@ -177,21 +184,23 @@ def decode_uart_8n1(events: Iterable[tuple[float, str]], *,
         byte_val = 0
         for bi, v in enumerate(bits):
             if v == "1":
-                byte_val |= (1 << bi)
+                byte_val |= 1 << bi
             elif v != "0":
-                bad = bad or f"数据位 D{bi} 为 {v}"
+                bad = bad or f"data bit D{bi} is {v}"
         frame_err = False
         if stop != "1":
             frame_err = True
-            bad = bad or (f"停止位为 {stop}（帧错误）" if stop == "0" else f"停止位为 {stop}")
-        fr = UartFrame(t_start, frame_end, byte_val, stop,
-                       error=bad, frame_error=frame_err, bits=bits)
+            bad = bad or (
+                f"stop bit is {stop} (frame error)" if stop == "0" else f"stop bit is {stop}"
+            )
+        fr = UartFrame(
+            t_start, frame_end, byte_val, stop, error=bad, frame_error=frame_err, bits=bits
+        )
         frames.append(fr)
         if bad:
             res.ok = False
             res.frame_errors += 1
-            res.errors.append(
-                f"t={t_start:.1f}ns 帧错误: {bad} (data=0x{byte_val:02x})")
+            res.errors.append(f"t={t_start:.1f}ns frame error: {bad} (data=0x{byte_val:02x})")
         else:
             decoded.append(byte_val)
         cursor = frame_end

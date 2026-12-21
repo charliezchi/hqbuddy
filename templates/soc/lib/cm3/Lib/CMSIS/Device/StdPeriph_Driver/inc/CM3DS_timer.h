@@ -15,11 +15,11 @@
 
 typedef struct
 {
-	uint8_t		TIM_InterruptEnable;		//是否开启中断，取值参考 TIM_InterruptEnable_Type
-	uint8_t		TIM_SelExtInputAsClk;		//是否选择外部输入作为时钟，取值参考 TIM_SelExtInputAsClk_Type
-	uint8_t		TIM_SelExtInputAsEn;		//是否选择外部输入作为使能，取值参考 TIM_SelExtInputAsEn_Type
-    uint32_t 	TIM_Value;					//初始加载值
-    uint32_t 	TIM_Reload;   				//计数器到0后重新加载值
+	uint8_t		TIM_InterruptEnable;		//Interrupt enable, refer to TIM_InterruptEnable_Type for allowed values
+	uint8_t		TIM_SelExtInputAsClk;		//Select external input as clock, refer to TIM_SelExtInputAsClk_Type for allowed values
+	uint8_t		TIM_SelExtInputAsEn;		//Select external input as enable, refer to TIM_SelExtInputAsEn_Type for allowed values
+    uint32_t 	TIM_Value;					//Initial load value
+    uint32_t 	TIM_Reload;   				//Reload value after the counter reaches 0
 } TIM_InitTypeDef;  
 
 

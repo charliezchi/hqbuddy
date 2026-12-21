@@ -3,10 +3,10 @@
 #include "STAR_uart.h"
 #include "STAR_rcc.h"
 
-/*uart接收中断初始配置*/
+/*UART receive interrupt initial configuration*/
 static void uart_interrupt_init(UART_TypeDef *UARTx)
 {
-	/*使能接收中断*/
+	/*Enable receive interrupt*/
 	UART_Interrupt_Config(UARTx, UART_RxInterrupt, ENABLE);
 	
 	if(UARTx ==STAR_UART0)
@@ -27,14 +27,14 @@ static void uart_interrupt_init(UART_TypeDef *UARTx)
 	
 }
 
-/*uart初始化配置*/
+/*UART initialization configuration*/
 static void uartx_init(UART_TypeDef *UARTx,uint32_t BundRate)
 {
 	UART_InitTypeDef  UART_InitStructure;
 	
 	UART_DeInit(UARTx);
 	
-	/*将对应的GPIO管脚复用为对应UART的收发管脚*/
+	/*Configure the corresponding GPIO pins as UART TX/RX pins*/
 	if(UARTx ==STAR_UART0)
 	{
 		GPIO_AF_Config(STAR_GPIO0, GPIO_AF_USART0_RXD, ENABLE); //GPIO[2]
@@ -52,11 +52,11 @@ static void uartx_init(UART_TypeDef *UARTx,uint32_t BundRate)
 	}
 	
 	UART_InitStructure.UART_BundRate = BundRate; 
-	/*收发使能*/
+	/*Enable TX/RX*/
 	UART_InitStructure.UART_CTRL =  UART_CTRL_TxEnable | UART_CTRL_RxEnable;	
 	UART_Init( UARTx, &UART_InitStructure);	
 	
-	/*接收中断配置*/
+	/*Receive interrupt configuration*/
 	//uart_interrupt_init(UARTx);
 }
 
@@ -68,50 +68,50 @@ void uart_init(uint32_t BundRate)
 	uartx_init(UARTx,BundRate);
 }
 
-/*uart0 中断处理函数*/
+/*UART0 interrupt handler*/
 void UART0_Handler(void)
 {
 	uint8_t ch;
 	
-	if(UART_Get_Interrupt_Status(STAR_UART0,UART_RxInterrupt)==SET)	//接收中断
+	if(UART_Get_Interrupt_Status(STAR_UART0,UART_RxInterrupt)==SET)	//Receive interrupt
 	{
-		/*读取接收到的数据*/
+		/*Read the received data*/
 		ch=UART_ReceiveData(STAR_UART0);
-		/*将接收到的数据发送回去*/
+		/*Send the received data back*/
 		UART_SendData(STAR_UART0,ch);
-		/*清除中断*/
+		/*Clear interrupt*/
 		UART_Interrupt_Clear(STAR_UART0, UART_RxInterrupt);
 	}
 }
 
-/*uart1 中断处理函数*/
+/*UART1 interrupt handler*/
 void UART1_Handler(void)
 {
 	uint8_t ch;
 	
-	if(UART_Get_Interrupt_Status(STAR_UART1,UART_RxInterrupt)==SET)	//接收中断
+	if(UART_Get_Interrupt_Status(STAR_UART1,UART_RxInterrupt)==SET)	//Receive interrupt
 	{
-		/*读取接收到的数据*/
+		/*Read the received data*/
 		ch=UART_ReceiveData(STAR_UART1);
-		/*将接收到的数据发送回去*/
+		/*Send the received data back*/
 		//UART_SendData(STAR_UART1,ch);
-		/*清除中断*/
+		/*Clear interrupt*/
 		UART_Interrupt_Clear(STAR_UART1, UART_RxInterrupt);
 	}	
 }
 
-/*uart2 中断处理函数*/
+/*UART2 interrupt handler*/
 void UART2_Handler(void)
 {
 	uint8_t ch;
 	
-	if(UART_Get_Interrupt_Status(STAR_UART2,UART_RxInterrupt)==SET)	//接收中断
+	if(UART_Get_Interrupt_Status(STAR_UART2,UART_RxInterrupt)==SET)	//Receive interrupt
 	{
-		/*读取接收到的数据*/
+		/*Read the received data*/
 		ch=UART_ReceiveData(STAR_UART2);
-		/*将接收到的数据发送回去*/
+		/*Send the received data back*/
 		//UART_SendData(STAR_UART2,ch);
-		/*清除中断*/
+		/*Clear interrupt*/
 		UART_Interrupt_Clear(STAR_UART2, UART_RxInterrupt);
 	}
 	

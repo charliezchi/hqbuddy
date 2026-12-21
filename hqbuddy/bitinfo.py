@@ -6,6 +6,7 @@ downloader GUI uses): design name / device / date / size.  Read-only, no
 hqfpga session, no board — useful as a download(-adjacent) sanity check
 ("is this really the bin I think it is, for which device?").
 """
+
 import glob
 import os
 import sys
@@ -14,8 +15,9 @@ from .downloader import read_bitstream_header
 
 
 def _fmt_size(n: int) -> str:
-    return f"{n:,} B ({n / 1024:.1f} KB)" if n < 1024 * 1024 \
-        else f"{n:,} B ({n / 1024 / 1024:.2f} MB)"
+    return (
+        f"{n:,} B ({n / 1024:.1f} KB)" if n < 1024 * 1024 else f"{n:,} B ({n / 1024 / 1024:.2f} MB)"
+    )
 
 
 def run_bitinfo(args: list) -> None:
@@ -24,12 +26,14 @@ def run_bitinfo(args: list) -> None:
     args = [a for a in args if a != "--json"]
     if not args:
         print("Usage: hqbuddy -bitinfo <file.bin> [<more>|<glob> ...] [--json]")
-        print("       解析 XiST FPGA 位流头（设计名/器件/日期/大小），只读无板卡。")
+        print(
+            "       Parse a XiST FPGA bitstream header (design/device/date/size), read-only, no board."
+        )
         sys.exit(1)
 
     files: list = []
     for a in args:
-        if a.startswith('-'):
+        if a.startswith("-"):
             print(f"Error: unknown -bitinfo option: {a}")
             sys.exit(1)
         hits = sorted(glob.glob(a)) if any(c in a for c in "*?[") else [a]
@@ -45,14 +49,14 @@ def run_bitinfo(args: list) -> None:
             continue
         h = read_bitstream_header(f)
         if h is None:
-            results.append({"path": f, "fpga": False,
-                            "reason": "no XiST bitstream header"})
+            results.append({"path": f, "fpga": False, "reason": "no XiST bitstream header"})
             continue
         h["fpga"] = True
         results.append(h)
 
     if as_json:
         import json
+
         print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
         n_fpga = 0
@@ -64,9 +68,9 @@ def run_bitinfo(args: list) -> None:
             print(f"[FPGA] {r['path']}")
             print(f"       design: {r['design'] or '?'}")
             print(f"       device: {r['device'] or '?'}")
-            if r['architecture'] or r['status']:
+            if r["architecture"] or r["status"]:
                 print(f"       arch:   {r['architecture'] or '?'}  ({r['status'] or '?'})")
-            if r['date']:
+            if r["date"]:
                 print(f"       date:   {r['date']}")
             print(f"       size:   {_fmt_size(r['size'])}")
         if n_fpga == 0:

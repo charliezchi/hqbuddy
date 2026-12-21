@@ -10,11 +10,11 @@
 #define LED2_PORT	CM3DS_MPS2_GPIO0
 #define LED2_PIN	GPIO_Pin_1
 
-//点亮LED
+// Turn LED on
 #define LED1_ON		GPIO_ResetBit(LED1_PORT,LED1_PIN)
 #define LED2_ON		GPIO_ResetBit(LED2_PORT,LED2_PIN)
 
-//熄灭LED
+// Turn LED off
 #define LED1_OFF	GPIO_SetBit(LED1_PORT,LED1_PIN)
 #define LED2_OFF 	GPIO_SetBit(LED2_PORT,LED2_PIN)
 

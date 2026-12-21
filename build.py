@@ -91,15 +91,15 @@ def build():
     try:
         subprocess.run(
             [sys.executable, "--version"],
-            check=True, capture_output=True,
+            check=True,
+            capture_output=True,
         )
     except (OSError, subprocess.CalledProcessError):
         fail("[FAIL] Python is not available.")
 
     # Check / install PyInstaller
     print("Checking PyInstaller...")
-    r = _run([sys.executable, "-m", "PyInstaller", "--version"],
-             capture_output=True, text=True)
+    r = _run([sys.executable, "-m", "PyInstaller", "--version"], capture_output=True, text=True)
     if r.returncode == 0:
         print(f"PyInstaller {r.stdout.strip()}")
     else:
@@ -125,10 +125,14 @@ def build():
     print("Building hqbuddy.exe...")
     sep = ";" if os.name == "nt" else ":"
     cmd = [
-        sys.executable, "-m", "PyInstaller",
+        sys.executable,
+        "-m",
+        "PyInstaller",
         "--onefile",
-        "--name", "hqbuddy",
-        "--add-data", f"templates{sep}templates",
+        "--name",
+        "hqbuddy",
+        "--add-data",
+        f"templates{sep}templates",
         entry_file,
     ]
     r = _run(cmd)
@@ -166,6 +170,7 @@ def build():
 def _get_user_path():
     """Read the persistent user PATH from the registry (Windows)."""
     import winreg
+
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as key:
             value, _ = winreg.QueryValueEx(key, "Path")
@@ -177,13 +182,13 @@ def _get_user_path():
 def _set_user_path(value):
     """Write the persistent user PATH to the registry (Windows)."""
     import winreg
-    with winreg.OpenKey(
-        winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_SET_VALUE
-    ) as key:
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_SET_VALUE) as key:
         winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, value)
     # Notify running apps that the environment changed
     try:
         import ctypes
+
         ctypes.windll.user32.SendMessageTimeoutW(
             0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, None
         )
@@ -197,21 +202,25 @@ def register():
 
     exe = os.path.join(SCRIPT_DIR, "hqbuddy.exe")
     if not os.path.exists(exe):
-        fail("[FAIL] hqbuddy.exe not found in project directory.\n"
-             "       Please run 'python build.py' first.")
+        fail(
+            "[FAIL] hqbuddy.exe not found in project directory.\n"
+            "       Please run 'python build.py' first."
+        )
 
     os.makedirs(PROXY_DIR, exist_ok=True)
     try:
         shutil.copyfile(exe, os.path.join(PROXY_DIR, "hqbuddy.exe"))
     except PermissionError:
-        fail("[FAIL] Cannot overwrite " + os.path.join(PROXY_DIR, "hqbuddy.exe") + "\n"
-             "       hqbuddy.exe is running (a terminal or session is using it).\n"
-             "       Close it and re-run 'python build.py register'.")
+        fail(
+            "[FAIL] Cannot overwrite " + os.path.join(PROXY_DIR, "hqbuddy.exe") + "\n"
+            "       hqbuddy.exe is running (a terminal or session is using it).\n"
+            "       Close it and re-run 'python build.py register'."
+        )
     ok("[OK] Copied hqbuddy.exe to proxy directory.")
 
     if os.name != "nt":
-        print(f"[WARN] Automatic PATH registration is only supported on Windows.")
-        print(f"       Please add the following path to your PATH manually:")
+        print("[WARN] Automatic PATH registration is only supported on Windows.")
+        print("       Please add the following path to your PATH manually:")
         print(f"       {PROXY_DIR}")
         return
 
@@ -221,7 +230,7 @@ def register():
     def _same_dir(entry: str) -> bool:
         # REG_EXPAND_SZ values come back unexpanded; tolerate %VAR%,
         # quotes and trailing slashes so duplicates are not appended
-        p = os.path.normpath(os.path.expandvars(entry.strip().strip('"').rstrip('\\/')))
+        p = os.path.normpath(os.path.expandvars(entry.strip().strip('"').rstrip("\\/")))
         return os.path.normcase(p) == os.path.normcase(os.path.normpath(PROXY_DIR))
 
     if any(_same_dir(p) for p in path_parts):
@@ -248,60 +257,51 @@ def install_skill():
     info("Installing hqfpga skill...")
     r = _run([sys.executable, os.path.join(SCRIPT_DIR, "install_skill.py")])
     if r.returncode != 0:
-        print(f"{YELLOW}[WARN] Skill installation failed; run "
-              f"'python install_skill.py' manually.{RESET}")
+        print(
+            f"{YELLOW}[WARN] Skill installation failed; run "
+            f"'python install_skill.py' manually.{RESET}"
+        )
 
 
 def first_run_reminder():
-    """After a fresh build, point the user at -cfg configuration.
-
-    The default scan_path is ["C:\\\\"], but HqFPGA is often installed on
-    another drive. If no version can be found under the current config,
-    tell the user how to set scan_path so hqbuddy does not fail with
-    "no HqFPGA versions found" on first use.
-    """
+    """After a fresh build, show the unified selection status and -cfg hints."""
     print()
     info("========================================")
-    info("  First-run configuration reminder")
+    info("  First-run configuration check")
     info("========================================")
 
-    found = None  # None = could not determine
+    selection = None
     try:
         # Build is launched from the source tree, so the package is importable.
         sys.path.insert(0, SCRIPT_DIR)
         from hqbuddy import config, scanner  # noqa: PLC0415
-        cfg = config.load_config()
-        versions = scanner.scan_all(cfg)
-        found = len(versions) > 0
-    except Exception:
-        found = None
 
-    if found is False:
+        selection = scanner.resolve_selection(config.load_config())
+    except Exception:
+        selection = None
+
+    if selection and selection.get("ok"):
+        version = selection.get("version") or {}
+        print(
+            f"[OK] Selected HqFpga: {version.get('path')} "
+            f"({version.get('semver')}, build {version.get('build')})"
+        )
+        print("     If that is not the installation you want, run:")
+        print("       hqbuddy -cfg show")
+        print("       hqbuddy -cfg use <path>")
+    elif selection is not None:
         print()
-        print(f"{YELLOW}[WARN] No HqFPGA installation was found under the "
-              f"configured scan_path.{RESET}")
-        print(f"{YELLOW}       The default scan_path is [\"C:\\\\\"]. If your "
-              f"HqFPGA lives on another drive,{RESET}")
-        print(f"{YELLOW}       hqbuddy will report \"no HqFPGA versions found\" "
-              f"until you configure it.{RESET}")
-        print()
-        print("To fix, configure the install root, then pick a version:")
-        print("  1) Run:   hqbuddy -cfg")
-        print("     This opens %APPDATA%\\hqbuddy\\config.json in your editor.")
-        print("  2) In \"scan_path\", list the root directory(ies) that contain")
-        print("     your hqv*_xist_*_win64 folders (e.g. \"D:\\\\tools\").")
-        print("  3) Save the file, then run:   hqbuddy -build_sel")
-    elif found is True:
-        print(f"[OK] Detected {len(versions)} HqFPGA version(s) under the "
-              f"current scan_path.")
-        print("     If that is not where your HqFPGA actually lives, run "
-              "'hqbuddy -cfg' to change scan_path.")
+        print(f"{YELLOW}[WARN] {selection.get('message', 'No HqFpga installation found.')}{RESET}")
+        print("Configure hqbuddy without editing JSON:")
+        print("  1) hqbuddy -cfg scan              bounded discovery of installations")
+        print("  2) hqbuddy -cfg add <directory>   register a parent or install directory")
+        print("  3) hqbuddy -cfg use <path>        optional: pin a specific installation")
+        print("  4) hqbuddy -root                  verify the selected root")
     else:
-        print("If hqbuddy cannot find your HqFPGA, run 'hqbuddy -cfg' to set "
-              "scan_path (the default only scans C:\\) and then 'hqbuddy -build_sel'.")
+        print("If hqbuddy cannot find your HqFpga, run 'hqbuddy -cfg scan' or")
+        print("'hqbuddy -cfg add <directory>', then verify with 'hqbuddy -root'.")
     print()
-    info("Next: open a new terminal, then run  hqbuddy -build_sel  (or "
-         "hqbuddy -root  to verify).")
+    info("Next: open a new terminal, then run  hqbuddy -root  (or hqbuddy -build_sel).")
     print()
 
 

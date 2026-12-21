@@ -10,7 +10,6 @@ exit code alone.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -18,18 +17,33 @@ import shutil
 import tempfile
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from .errors import SocError
-from .project import Project, STATE_DIRNAME
+from .project import Project
 
 STATE_SCHEMA = 1
 FPGA_OUTPUT_DIRS = {
-    "hq_run", "hq_tcl", "hq_opt", "hqins_run", "hqins_impl", "analysis",
-    "ooc_synth", "sim", ".hqbuddy", ".ipcr", "__pycache__",
+    "hq_run",
+    "hq_tcl",
+    "hq_opt",
+    "hqins_run",
+    "hqins_impl",
+    "analysis",
+    "ooc_synth",
+    "sim",
+    ".hqbuddy",
+    ".ipcr",
+    "__pycache__",
 }
 MCU_OUTPUT_DIRS = {
-    "build", "Objects", "Listings", "MDK", ".hqbuddy", "__pycache__",
+    "build",
+    "Objects",
+    "Listings",
+    "MDK",
+    ".hqbuddy",
+    "__pycache__",
 }
 
 
@@ -48,7 +62,8 @@ def sha256_file(path: str) -> str:
 def file_info(path: str, project_root: Optional[str] = None) -> dict:
     info = {
         "path": os.path.relpath(path, project_root).replace("\\", "/")
-        if project_root and _inside(path, project_root) else os.path.abspath(path).replace("\\", "/"),
+        if project_root and _inside(path, project_root)
+        else os.path.abspath(path).replace("\\", "/"),
         "size": os.path.getsize(path),
         "sha256": sha256_file(path),
     }
@@ -64,8 +79,9 @@ def _inside(path: str, root: str) -> bool:
         return False
 
 
-def tree_digest(root: str, *, exclude_dirs: set[str],
-                 extra_exclude_names: Optional[set[str]] = None) -> tuple[str, dict]:
+def tree_digest(
+    root: str, *, exclude_dirs: set[str], extra_exclude_names: Optional[set[str]] = None
+) -> tuple[str, dict]:
     """Hash a project subtree deterministically (relative path + content)."""
     extra = extra_exclude_names or set()
     entries: list[dict] = []
@@ -77,8 +93,9 @@ def tree_digest(root: str, *, exclude_dirs: set[str],
         if rel_dir == ".":
             rel_dir = ""
         # prune output/runtime dirs anywhere (they are never source inputs)
-        dirnames[:] = sorted(d for d in dirnames
-                             if d not in exclude_dirs and d not in ("__pycache__",))
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in exclude_dirs and d not in ("__pycache__",)
+        )
         for fn in sorted(filenames):
             if fn in extra or fn.startswith(".") and fn.endswith(".tmp"):
                 continue
@@ -104,50 +121,83 @@ def tree_digest(root: str, *, exclude_dirs: set[str],
     return h.hexdigest(), {"files": len(entries), "entries": entries}
 
 
-def current_stage_inputs(project: Project, stage: str,
-                         tool_info: Optional[dict] = None) -> dict:
+def current_stage_inputs(project: Project, stage: str, tool_info: Optional[dict] = None) -> dict:
     """Compute the current transitive input digest for ``fpga`` / ``mcu``."""
     tool_info = tool_info or {}
     if stage == "mcu":
         root = project.mcu_dir or os.path.join(project.root, "MCU_Prj")
         digest, tree = tree_digest(root, exclude_dirs=MCU_OUTPUT_DIRS)
-        details = {"kind": "mcu-tree", "root": os.path.relpath(root, project.root).replace("\\", "/"),
-                   "files": tree["files"], "tool": tool_info,
-                   "target": project.target_id, "preset": project.preset}
+        details = {
+            "kind": "mcu-tree",
+            "root": os.path.relpath(root, project.root).replace("\\", "/"),
+            "files": tree["files"],
+            "tool": tool_info,
+            "target": project.target_id,
+            "preset": project.preset,
+        }
         h = hashlib.sha256()
         h.update(digest.encode())
-        h.update(json.dumps({"tool": tool_info, "target": project.target_id,
-                             "preset": project.preset}, sort_keys=True, ensure_ascii=False).encode())
+        h.update(
+            json.dumps(
+                {"tool": tool_info, "target": project.target_id, "preset": project.preset},
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode()
+        )
         return {"digest": h.hexdigest(), "details": details}
     if stage == "fpga":
         fpga_dir = project.fpga_dir or os.path.join(project.root, "FPGA_Prj")
         # Hash the source tree but exclude generated/run directories.
-        digest, tree = tree_digest(fpga_dir, exclude_dirs=FPGA_OUTPUT_DIRS,
-                                   extra_exclude_names={"hqfpga.log"})
-        details = {"kind": "fpga-tree", "root": os.path.relpath(fpga_dir, project.root).replace("\\", "/"),
-                   "files": tree["files"], "tool": tool_info,
-                   "target": project.target_id, "preset": project.preset}
+        digest, tree = tree_digest(
+            fpga_dir, exclude_dirs=FPGA_OUTPUT_DIRS, extra_exclude_names={"hqfpga.log"}
+        )
+        details = {
+            "kind": "fpga-tree",
+            "root": os.path.relpath(fpga_dir, project.root).replace("\\", "/"),
+            "files": tree["files"],
+            "tool": tool_info,
+            "target": project.target_id,
+            "preset": project.preset,
+        }
         h = hashlib.sha256()
         h.update(digest.encode())
-        h.update(json.dumps({"tool": tool_info, "target": project.target_id,
-                             "preset": project.preset}, sort_keys=True, ensure_ascii=False).encode())
+        h.update(
+            json.dumps(
+                {"tool": tool_info, "target": project.target_id, "preset": project.preset},
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode()
+        )
         return {"digest": h.hexdigest(), "details": details}
     if stage == "tinysoc_fpga":
         # Firmware lanes embedded into the IP affect the generated netlist.
         fpga_dir = project.fpga_dir or os.path.join(project.root, "FPGA_Prj")
-        digest, tree = tree_digest(fpga_dir, exclude_dirs=FPGA_OUTPUT_DIRS,
-                                   extra_exclude_names={"hqfpga.log"})
+        digest, tree = tree_digest(
+            fpga_dir, exclude_dirs=FPGA_OUTPUT_DIRS, extra_exclude_names={"hqfpga.log"}
+        )
         mcu_root = project.mcu_dir or os.path.join(project.root, "MCU_Prj")
         mdigest, mtree = tree_digest(mcu_root, exclude_dirs=MCU_OUTPUT_DIRS)
         h = hashlib.sha256()
         h.update(digest.encode())
         h.update(mdigest.encode())
-        h.update(json.dumps({"tool": tool_info, "target": project.target_id,
-                             "preset": project.preset}, sort_keys=True, ensure_ascii=False).encode())
-        return {"digest": h.hexdigest(),
-                "details": {"kind": "tinysoc-fpga", "fpga_files": tree["files"],
-                            "mcu_files": mtree["files"], "tool": tool_info,
-                            "target": project.target_id, "preset": project.preset}}
+        h.update(
+            json.dumps(
+                {"tool": tool_info, "target": project.target_id, "preset": project.preset},
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode()
+        )
+        return {
+            "digest": h.hexdigest(),
+            "details": {
+                "kind": "tinysoc-fpga",
+                "fpga_files": tree["files"],
+                "mcu_files": mtree["files"],
+                "tool": tool_info,
+                "target": project.target_id,
+                "preset": project.preset,
+            },
+        }
     return {"digest": "", "details": {}}
 
 
@@ -166,6 +216,7 @@ class ProjectLock:
             try:
                 import ctypes
                 from ctypes import wintypes
+
                 k32 = ctypes.windll.kernel32
                 handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
                 if not handle:
@@ -220,14 +271,18 @@ class ProjectLock:
                 if time.time() >= deadline:
                     raise SocError(
                         "TIMEOUT",
-                        f"等待项目写锁超时（{self.timeout:.0f}s）：另一个构建/合并任务正在使用此工程",
+                        f"Timed out waiting for project write lock ({self.timeout:.0f}s): another build/merge task is using this project",
                         stage="lock",
-                        next="等待占用该工程的进程结束后重试；确认无残留进程",
+                        next="Wait for the process using this project to finish and retry; verify no stale process remains",
                     )
                 time.sleep(0.2)
             except OSError as exc:
-                raise SocError("INSTALL_FAILED", f"无法创建项目锁: {exc}", stage="lock",
-                               next="检查工程目录权限/写锁占用")
+                raise SocError(
+                    "INSTALL_FAILED",
+                    f"Cannot create project lock: {exc}",
+                    stage="lock",
+                    next="Check project directory permissions and lock contention",
+                )
 
     def __enter__(self):
         return self.acquire()
@@ -301,8 +356,9 @@ def record_failure(project: Project, stage: str, record: dict) -> dict:
     return state
 
 
-def evaluate_stage(project: Project, stage: str, state: Optional[dict],
-                   current_digest: Optional[str]) -> dict:
+def evaluate_stage(
+    project: Project, stage: str, state: Optional[dict], current_digest: Optional[str]
+) -> dict:
     """Return freshness/status info for one stage record."""
     state = state or load_state(project)
     bucket = (state.get("stages") or {}).get(stage) or {}
@@ -321,12 +377,13 @@ def evaluate_stage(project: Project, stage: str, state: Optional[dict],
         "current_digest": current_digest,
     }
     if not latest and not last_success:
-        out["reason"] = "尚未构建"
+        out["reason"] = "Not built yet"
         return out
     if latest and latest.get("status") != "ok":
         out["status"] = "failed"
-        out["reason"] = (latest.get("message") or
-                         f"最近一次构建失败 (exit {latest.get('exit_code')})")
+        out["reason"] = (
+            latest.get("message") or f"Last build failed (exit {latest.get('exit_code')})"
+        )
         return out
     rec = last_success or latest
     if last_success is None:
@@ -334,11 +391,11 @@ def evaluate_stage(project: Project, stage: str, state: Optional[dict],
         return out
     if not current_digest:
         out["status"] = "unknown"
-        out["reason"] = "无法计算当前输入摘要（工具或工程状态不可用）"
+        out["reason"] = "Cannot compute current input digest (tools or project state unavailable)"
         return out
     if rec.get("input_digest") != current_digest:
         out["status"] = "stale"
-        out["reason"] = "输入文件/配置/工具版本已变化，需重新构建"
+        out["reason"] = "Input files/config/tool versions changed; rebuild required"
         return out
     # Verify recorded artifacts still exist and match digests.
     root = project.root
@@ -349,17 +406,17 @@ def evaluate_stage(project: Project, stage: str, state: Optional[dict],
         p = rel if os.path.isabs(rel) else os.path.join(root, rel.replace("/", os.sep))
         if not os.path.isfile(p):
             out["status"] = "stale"
-            out["reason"] = f"记录产物缺失: {rel}"
+            out["reason"] = f"Recorded artifact missing: {rel}"
             return out
         try:
             actual = sha256_file(p)
         except OSError:
             out["status"] = "stale"
-            out["reason"] = f"记录产物不可读: {rel}"
+            out["reason"] = f"Recorded artifact unreadable: {rel}"
             return out
         if art.get("sha256") and actual != art["sha256"]:
             out["status"] = "stale"
-            out["reason"] = f"记录产物内容已变化: {rel}"
+            out["reason"] = f"Recorded artifact content changed: {rel}"
             return out
     out["status"] = "ok"
     out["fresh"] = True

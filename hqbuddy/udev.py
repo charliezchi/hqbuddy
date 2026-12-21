@@ -46,8 +46,7 @@ def _resolve_part(target: str | None) -> str | None:
     return device.pick_device_interactive()
 
 
-def _run_hqfpga_sections(family: str, part: str, sections: list,
-                         base: str) -> dict:
+def _run_hqfpga_sections(family: str, part: str, sections: list, base: str) -> dict:
     """One hqfpga session per section (the 'udev.* commands interfere with
     each other within a single session).
 
@@ -57,27 +56,29 @@ def _run_hqfpga_sections(family: str, part: str, sections: list,
     sections_out: dict = {}
     for name in sections:
         out_path = f"{base}_{name}.txt"
-        tcl_path = os.path.join(os.environ.get("TEMP", os.getcwd()),
-                                f"_hqbuddy_udev_{os.getpid()}.tcl")
+        tcl_path = os.path.join(
+            os.environ.get("TEMP", os.getcwd()), f"_hqbuddy_udev_{os.getpid()}.tcl"
+        )
         tcl_path = tcl_path.replace(os.sep, "/")
         if name == "pkg":
             out_tcl = out_path.replace(os.sep, "/")
-            body = (f"dv.setup {family} {part}\n"
-                    f"'udev.pkg.report -file {{{out_tcl}}}\nexit\n")
+            body = f"dv.setup {family} {part}\n'udev.pkg.report -file {{{out_tcl}}}\nexit\n"
         else:
-            body = (f"dv.setup {family} {part}\n"
-                    f"puts \"@@UDEV@@\"\n'udev.report\nexit\n"
-                    if name == "arch" else
-                    f"dv.setup {family} {part}\n"
-                    f"puts \"@@UDEV@@\"\n'udev.iotype.report\nexit\n")
+            body = (
+                f'dv.setup {family} {part}\nputs "@@UDEV@@"\n\'udev.report\nexit\n'
+                if name == "arch"
+                else f'dv.setup {family} {part}\nputs "@@UDEV@@"\n\'udev.iotype.report\nexit\n'
+            )
         with open(tcl_path, "w", encoding="gbk") as f:
             f.write(body)
         try:
-            proc = subprocess.run(launcher.side_session_cmd(version["hqfpga_path"],
-                                                            tcl_path),
-                                  capture_output=True, timeout=600)
+            proc = subprocess.run(
+                launcher.side_session_cmd(version["hqfpga_path"], tcl_path),
+                capture_output=True,
+                timeout=600,
+            )
         except subprocess.TimeoutExpired:
-            print(f"Error: hqfpga 超时（600s）——'{name}' 报告生成挂起。")
+            print(f"Error: hqfpga timed out (600s)—'{name}' report generation hung.")
             sys.exit(1)
         try:
             out = proc.stdout.decode("utf-8")  # strict: detect GBK output
@@ -91,8 +92,7 @@ def _run_hqfpga_sections(family: str, part: str, sections: list,
             if not os.path.isfile(out_path):
                 print(f"Error: section '{name}' produced no file ({out_path}).")
                 _die_section(name, proc)
-            sections_out[name] = open(out_path, encoding="utf-8",
-                                      errors="replace").read()
+            sections_out[name] = open(out_path, encoding="utf-8", errors="replace").read()
             continue
 
         lines = []
@@ -103,10 +103,12 @@ def _run_hqfpga_sections(family: str, part: str, sections: list,
                 continue
             if seen:
                 lines.append(line)
-        while lines and (not lines[0].strip()
-                         or lines[0].startswith(("Info:", "====", "####", "= "))
-                         or "HqFpga(TM)" in lines[0]
-                         or lines[0].startswith(("Launching", "Copyright"))):
+        while lines and (
+            not lines[0].strip()
+            or lines[0].startswith(("Info:", "====", "####", "= "))
+            or "HqFpga(TM)" in lines[0]
+            or lines[0].startswith(("Launching", "Copyright"))
+        ):
             lines.pop(0)
         if not seen or not lines:
             print(f"Error: section '{name}' produced no output.")
@@ -137,16 +139,14 @@ def _parse_grids(arch_text: str) -> tuple[list, list]:
             rows_wanted = int(m.group(1))
             i += 2  # skip the column-index header line
             grid = []
-            while i < len(lines) and len(grid) < rows_wanted \
-                    and re.match(r"^\d+\t", lines[i]):
+            while i < len(lines) and len(grid) < rows_wanted and re.match(r"^\d+\t", lines[i]):
                 grid.append(lines[i].split("\t")[1:])
                 i += 1
             grids.append(grid)
-            # 紧随其后的第二张同尺寸网格（site 名称图），无独立标题
+            # The second same-size grid immediately follows (site name map), with no separate title
             if i < len(lines) and re.match(r"^\d+\t", lines[i]):
                 grid2 = []
-                while i < len(lines) and len(grid2) < rows_wanted \
-                        and re.match(r"^\d+\t", lines[i]):
+                while i < len(lines) and len(grid2) < rows_wanted and re.match(r"^\d+\t", lines[i]):
                     grid2.append(lines[i].split("\t")[1:])
                     i += 1
                 grids.append(grid2)
@@ -158,26 +158,42 @@ def _parse_grids(arch_text: str) -> tuple[list, list]:
 
 
 def _parse_counts(arch_text: str) -> list:
-    return [(m.group(1), int(m.group(2)))
-            for m in re.finditer(r"Count (\S+) : (\d+)", arch_text)]
+    return [(m.group(1), int(m.group(2))) for m in re.finditer(r"Count (\S+) : (\d+)", arch_text)]
 
 
 def _token_class(tok: str) -> str:
     if tok in (".", ""):
         return "empty"
-    for prefix, cls in (("PLB", "plb"), ("CIB", "cib"), ("EBR", "ebr"),
-                        ("DSP", "dsp"), ("PT", "io"), ("PB", "io"),
-                        ("PTS", "io")):
+    for prefix, cls in (
+        ("PLB", "plb"),
+        ("CIB", "cib"),
+        ("EBR", "ebr"),
+        ("DSP", "dsp"),
+        ("PT", "io"),
+        ("PB", "io"),
+        ("PTS", "io"),
+    ):
         if tok.startswith(prefix):
             return cls
     return "ip"
 
 
-_COLORS = {"plb": "#c8e6c9", "cib": "#cfd8dc", "ebr": "#ffe0b2",
-           "dsp": "#e1bee7", "io": "#b3e5fc", "ip": "#ffcdd2"}
-_LEGEND = [("PLB", "plb", "逻辑块"), ("CIB", "cib", "互连开关"),
-           ("EBR", "ebr", "块存储"), ("DSP", "dsp", "DSP"),
-           ("PT/PB/PTS", "io", "IO tile"), ("其它硬核", "ip", "PLL/JTAG/CM3 等")]
+_COLORS = {
+    "plb": "#c8e6c9",
+    "cib": "#cfd8dc",
+    "ebr": "#ffe0b2",
+    "dsp": "#e1bee7",
+    "io": "#b3e5fc",
+    "ip": "#ffcdd2",
+}
+_LEGEND = [
+    ("PLB", "plb", "Logic block"),
+    ("CIB", "cib", "Interconnect switch"),
+    ("EBR", "ebr", "Block RAM"),
+    ("DSP", "dsp", "DSP"),
+    ("PT/PB/PTS", "io", "IO tile"),
+    ("Other hard cores", "ip", "PLL/JTAG/CM3, etc."),
+]
 
 
 def _render_html(part: str, tile_grid, site_grid, counts) -> str:
@@ -191,20 +207,24 @@ def _render_html(part: str, tile_grid, site_grid, counts) -> str:
                 text = tok if show_text and tok != "." else ""
                 cells.append(f'<td class="{cls}" title="{tip}">{text}</td>')
             rows.append("<tr>" + "".join(cells) + "</tr>")
-        header = "<tr><td></td>" + "".join(
-            f'<td class="idx">{c}</td>' for c in range(len(grid[0]))) + "</tr>"
-        return ("<table class='grid'>" + header + "".join(rows) + "</table>")
+        header = (
+            "<tr><td></td>"
+            + "".join(f'<td class="idx">{c}</td>' for c in range(len(grid[0])))
+            + "</tr>"
+        )
+        return "<table class='grid'>" + header + "".join(rows) + "</table>"
 
     legend = "".join(
         f'<span class="lg"><span class="sw" style="background:{_COLORS[cls]}"></span>'
-        f'{label}（{desc}）</span>'
-        for label, cls, desc in _LEGEND)
-    count_rows = "".join(
-        f"<tr><td>{n}</td><td>{v}</td></tr>" for n, v in counts)
+        f"{label} ({desc})</span>"
+        for label, cls, desc in _LEGEND
+    )
+    count_rows = "".join(f"<tr><td>{n}</td><td>{v}</td></tr>" for n, v in counts)
     site_tbl = ""
     if site_grid:
-        site_tbl = ("<h2>Site 名称图（悬停查看坐标）</h2>"
-                    + render_grid(site_grid, show_text=True))
+        site_tbl = "<h2>Site Name Map (hover for coordinates)</h2>" + render_grid(
+            site_grid, show_text=True
+        )
     return f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>{part} — device architecture</title>
 <style>
@@ -218,21 +238,21 @@ table.grid td {{ width: 15px; height: 15px; font-size: 9px;
                 border: 1px solid #eee; text-align: center;
                 vertical-align: middle; overflow: hidden; }}
 td.idx {{ background: #f5f5f5; width: 24px; font-size: 9px; color: #666; }}
-td.plb {{ background: {_COLORS['plb']}; }}
-td.cib {{ background: {_COLORS['cib']}; }}
-td.ebr {{ background: {_COLORS['ebr']}; }}
-td.dsp {{ background: {_COLORS['dsp']}; }}
-td.io  {{ background: {_COLORS['io']}; }}
-td.ip  {{ background: {_COLORS['ip']}; }}
+td.plb {{ background: {_COLORS["plb"]}; }}
+td.cib {{ background: {_COLORS["cib"]}; }}
+td.ebr {{ background: {_COLORS["ebr"]}; }}
+td.dsp {{ background: {_COLORS["dsp"]}; }}
+td.io  {{ background: {_COLORS["io"]}; }}
+td.ip  {{ background: {_COLORS["ip"]}; }}
 table.cnt {{ border-collapse: collapse; font-family: sans-serif; font-size: 13px; }}
 table.cnt td, table.cnt th {{ border: 1px solid #ccc; padding: 2px 10px; }}
 </style></head><body>
 <h1>{part}</h1>
 <p>{legend}</p>
-<h2>Tile 类型图</h2>
+<h2>Tile Type Map</h2>
 {render_grid(tile_grid, show_text=False)}
 {site_tbl}
-<h2>资源 Count</h2>
+<h2>Resource Counts</h2>
 <table class="cnt"><tr><th>Resource</th><th>Count</th></tr>{count_rows}</table>
 </body></html>"""
 
@@ -256,8 +276,9 @@ def _pkg_csv(pkg_text: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run_udev(target: str | None, sections: list, out_dir: str | None = None,
-             arch_fmt: str = "html") -> None:
+def run_udev(
+    target: str | None, sections: list, out_dir: str | None = None, arch_fmt: str = "html"
+) -> None:
     """
     Generate native device reports ('udev.*), no design netlist required.
 
@@ -294,7 +315,8 @@ def run_udev(target: str | None, sections: list, out_dir: str | None = None,
         if arch_fmt == "html":
             p = base + "_arch.html"
             open(p, "w", encoding="utf-8").write(
-                _render_html(part, tile_grid, site_grid, _parse_counts(text)))
+                _render_html(part, tile_grid, site_grid, _parse_counts(text))
+            )
             written.append(p)
         elif arch_fmt == "csv":
             p = base + "_arch_tiles.csv"
@@ -308,7 +330,7 @@ def run_udev(target: str | None, sections: list, out_dir: str | None = None,
         p = base + "_iotype.txt"
         open(p, "w", encoding="utf-8").write(sections_out["iotype"].strip("\n") + "\n")
         written.append(p)
-        # 表格同时回显到终端（写文件之外的即时可读输出）
+        # Echo the table to the terminal as well (immediate output in addition to the file)
         print("")
         print(sections_out["iotype"])
     if "pkg" in sections_out:

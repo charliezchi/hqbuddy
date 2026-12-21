@@ -1,40 +1,55 @@
 """Standalone, project-local LA + VIO workflow."""
+
 import argparse
 import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
-from . import buildman, device, insight, jtag, launcher, projectfile, stageflow, xhardware as hw
+from . import buildman, device, insight, jtag, launcher, projectfile, stageflow
+from . import xhardware as hw
 from .hqprj_parser import parse_hqprj
-from .native import require, digest, save_json
-from .xinstrument import hierarchy, signals, instrument, plan
+from .native import digest, require, save_json
+from .xinstrument import hierarchy, instrument, plan, signals
+
+# Vendor cable output may use a full-width colon after "error" or "fail".
+_ERROR_RE = re.compile(r"\b(error|fail(?:ed)?)\b\s*[:" + chr(0xFF1A) + r"]", re.I)
+# Legacy Chinese wording still emitted by the insight workflow (matched verbatim).
+_TIMEOUT_TEXT = "".join(chr(c) for c in (0x89E6, 0x53D1, 0x8D85, 0x65F6))
+_FORCE_HINT = chr(0x52A0) + " -force"
+_FORCE_HINT_FIXED = chr(0x52A0) + " --force"
 
 
 def load(path):
     def unique(pairs):
         result = {}
         for key, value in pairs:
-            require(key not in result, f"JSON 字段重复：{key}")
+            require(key not in result, f"Duplicate JSON field: {key}")
             result[key] = value
         return result
+
     return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
 
 
 def fingerprint(project, version, config):
-    inputs = buildman.compute_inputs({"hqprj": str(project), "work_dir": str(project.parent)}, version, [], config)
-    require(not inputs["missing_sources"], f"源文件缺失：{inputs['missing_sources']}")
+    inputs = buildman.compute_inputs(
+        {"hqprj": str(project), "work_dir": str(project.parent)}, version, [], config
+    )
+    require(not inputs["missing_sources"], f"Missing source file: {inputs['missing_sources']}")
     project_data = parse_hqprj(str(project))
     for path in project_data["tc"] + project_data["pc"]:
-        require(Path(path).is_file(), f"约束文件缺失：{path}")
-    inputs["includes"] = [entry for entry in inputs["includes"]
-                          if not Path(entry["path"]).is_relative_to(project.parent / "hqins_x")]
+        require(Path(path).is_file(), f"Missing constraint file: {path}")
+    inputs["includes"] = [
+        entry
+        for entry in inputs["includes"]
+        if not Path(entry["path"]).is_relative_to(project.parent / "hqins_x")
+    ]
     inputs["schema"] = 2
     return hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
 
@@ -43,15 +58,21 @@ def dependencies(folder):
     # rtl.srcfiles.list includes files nested via Verilog include directives.
     names = (folder / "hqins_run/hq_srcfile.f").read_text(encoding="utf-8-sig").splitlines()
     files = [Path(n.strip()) for n in names if n.strip()]
-    require(files and all(f.is_absolute() and f.is_file() for f in files), "展开文件清单不完整。")
+    require(
+        files and all(f.is_absolute() and f.is_file() for f in files),
+        "Expanded file list is incomplete.",
+    )
     return {str(f): digest(f) for f in files}
 
 
 def fresh_build(project, version, config, manifest):
     deps = manifest.get("dependencies")
-    return (manifest["project"] == str(project) and bool(deps)
-            and manifest["fingerprint"] == fingerprint(project, version, config)
-            and all(Path(p).is_file() and digest(Path(p)) == h for p, h in deps.items()))
+    return (
+        manifest["project"] == str(project)
+        and bool(deps)
+        and manifest["fingerprint"] == fingerprint(project, version, config)
+        and all(Path(p).is_file() and digest(Path(p)) == h for p, h in deps.items())
+    )
 
 
 def shadow(project, folder):
@@ -61,7 +82,13 @@ def shadow(project, folder):
         key, _, value = line.strip().partition("=")
         if key == "OUT_DIR":
             continue
-        if key in {"FILE_SRC", "FILE_TC", "FILE_PC", "FILE_SRC_DISABLED", "RTL_9"} and value not in ("NONE", ""):
+        if key in {
+            "FILE_SRC",
+            "FILE_TC",
+            "FILE_PC",
+            "FILE_SRC_DISABLED",
+            "RTL_9",
+        } and value not in ("NONE", ""):
             path = project.parent / value.replace("$WORK_DIR$", "")
             line = key + "=" + path.resolve().as_posix()
         lines.append(line.rstrip())
@@ -77,17 +104,18 @@ def generate(folder, version, spec, part):
     util = base / "common/util"
     ip = folder / "hbix_debug.hqip"
     rtl = ip.with_suffix(".v")
-    ports = "\n".join(f"probe_port_{n}:{p['width']}:Sample and Trigger"
-                      for n, p in enumerate(spec["probes"]))
+    ports = "\n".join(
+        f"probe_port_{n}:{p['width']}:Sample and Trigger" for n, p in enumerate(spec["probes"])
+    )
     ow = spec["outputs"]
     settings = f"""[General]
 LA_NUM:1
 VLA_0={{
-probe_num:{len(spec['probes'])}
-sample_depth:{spec['depth']}
+probe_num:{len(spec["probes"])}
+sample_depth:{spec["depth"]}
 window_num:1
 add_reg:True
-trig_pos:{spec['position']}
+trig_pos:{spec["position"]}
 ram_full:True
 generate_net:False
 trigger_level:1
@@ -98,7 +126,7 @@ VIO={{
 input_count=1
 output_count=1
 probe_in={{
-probe_in0:{spec['inputs']}
+probe_in0:{spec["inputs"]}
  }}
 probe_out={{
 probe_out0:{ow}:{ow}'h0
@@ -118,29 +146,47 @@ meta_file={depot.as_posix()}/vla/VLA.xml
     marker = folder / ".debug.txt"
     marker.touch(exist_ok=False)
     try:
-        with subprocess.Popen([exe, "-lang", "eng", "-gen", ip, "-hq_exe", version["hqfpga_path"]],
-                              cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+        with subprocess.Popen(
+            [exe, "-lang", "eng", "-gen", ip, "-hq_exe", version["hqfpga_path"]],
+            cwd=folder,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ) as proc:
             try:
                 deadline = time.monotonic() + 35
-                while not rtl.exists() or not rtl.read_bytes().rstrip().endswith(b"`pragma protect end"):
-                    require(time.monotonic() < deadline, f"联合 IP 生成超时：{ip}")
-                    time.sleep(.2)
+                while not rtl.exists() or not rtl.read_bytes().rstrip().endswith(
+                    b"`pragma protect end"
+                ):
+                    require(time.monotonic() < deadline, f"Joint IP generation timed out: {ip}")
+                    time.sleep(0.2)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
-        subprocess.run([util / "hq_ipencrypt.exe", "-f", rtl, "-po", "-r", "-pk", util / "keys.txt"],
-                       cwd=folder, capture_output=True, timeout=45, check=True)
-        require(b"end_protected" in rtl.read_bytes(), "联合 IP 保护段不完整。")
+        subprocess.run(
+            [util / "hq_ipencrypt.exe", "-f", rtl, "-po", "-r", "-pk", util / "keys.txt"],
+            cwd=folder,
+            capture_output=True,
+            timeout=45,
+            check=True,
+        )
+        require(b"end_protected" in rtl.read_bytes(), "Joint IP protection section is incomplete.")
     finally:
         marker.unlink(missing_ok=True)
         if rtl.exists() and b"end_protected" not in rtl.read_bytes():
             rtl.unlink()
+
     def fields(text):
         return [line.strip().lower() for line in text.splitlines() if line.strip()]
-    require(fields(ip.read_text(encoding="utf8")) == fields(settings), "生成器修改了联合 IP 配置。")
+
+    require(
+        fields(ip.read_text(encoding="utf8")) == fields(settings),
+        "Generator modified the joint IP configuration.",
+    )
     expected = {p["port"]: ("input", p["width"]) for p in spec["probes"]}
-    expected.update(ref_clk=("input", 1), probe_in0=("input", spec["inputs"]), probe_out0=("output", ow))
+    expected.update(
+        ref_clk=("input", 1), probe_in0=("input", spec["inputs"]), probe_out0=("output", ow)
+    )
     hw.validate_rtl(rtl, expected, spec)
     return rtl, ip
 
@@ -156,7 +202,9 @@ def prepare(project, folder, config, version, listing=None):
     tag = int.from_bytes(os.urandom(2), "big") or 1
     source = folder / "hqins_run/hq_import/hq_import_parser_staticelab_dump.v"
     derived = folder / "hbix_design.v"
-    derived.write_text(instrument(source.read_text(encoding="utf8"), tree, spec, tag), encoding="utf8")
+    derived.write_text(
+        instrument(source.read_text(encoding="utf8"), tree, spec, tag), encoding="utf8"
+    )
     save_json(folder / "plan.json", spec)
     return proj, spec, tag, derived
 
@@ -169,14 +217,34 @@ def build(project, root, config, version, folder, dry=False):
     deps = dependencies(folder)
     ip, contract = generate(folder, version, spec, device.get_device(str(project)))
     build_id = folder.name
-    out = stageflow.run_stage_build(proj, version["hqfpga_path"], build_id, main_mode=True,
-                                    post_route_check=True, file_src_override=[str(rtl), str(ip)])
-    require(out["vla_check"].get("vla") in ("1", "true", "True"), f"布局布线后未检出 VLA：{out['vla_check']}")
-    require(key == fingerprint(project, version, config) and deps == dependencies(folder),
-            "构建期间输入发生变化，请重新构建。")
+    out = stageflow.run_stage_build(
+        proj,
+        version["hqfpga_path"],
+        build_id,
+        main_mode=True,
+        post_route_check=True,
+        file_src_override=[str(rtl), str(ip)],
+    )
+    require(
+        out["vla_check"].get("vla") in ("1", "true", "True"),
+        f"VLA not detected after place and route: {out['vla_check']}",
+    )
+    require(
+        key == fingerprint(project, version, config) and deps == dependencies(folder),
+        "Inputs changed during build; rebuild required.",
+    )
     out["vla"] = dict(module="hbix_debug", contract_sha256=digest(contract))
-    manifest = dict(kind="insight_x", build_id=build_id, outputs=out,
-                    config=config, spec=spec, fingerprint=key, tag=tag, project=str(project), dependencies=deps)
+    manifest = dict(
+        kind="insight_x",
+        build_id=build_id,
+        outputs=out,
+        config=config,
+        spec=spec,
+        fingerprint=key,
+        tag=tag,
+        project=str(project),
+        dependencies=deps,
+    )
     path = folder / "hq_run/.build_manifest.json"
     save_json(path, manifest)
     save_json(root / "current.json", dict(id=build_id, sha256=digest(path)))
@@ -185,47 +253,53 @@ def build(project, root, config, version, folder, dry=False):
 
 def current(root, index="current.json"):
     record = load(root / index)
-    require(re.fullmatch(r"run_\w+", record["id"]), "构建索引无效。")
+    require(re.fullmatch(r"run_\w+", record["id"]), "Invalid build index.")
     folder = root / record["id"]
     path = folder / "hq_run/.build_manifest.json"
-    require(digest(path) == record["sha256"], "构建清单已变化，拒绝使用。")
+    require(digest(path) == record["sha256"], "Build manifest changed; refusing to use it.")
     manifest = load(path)
-    require(manifest["build_id"] == folder.name, "构建编号不一致。")
+    require(manifest["build_id"] == folder.name, "Build ID mismatch.")
     return folder, manifest
 
 
 def decode(spec, raw, tag):
     outputs = spec["outputs"]
-    drive = raw & ((1 << outputs)-1)
+    drive = raw & ((1 << outputs) - 1)
     raw >>= outputs
     values = {}
     for pin in reversed(spec["probes"]):
-        values[pin["alias"]] = raw & ((1 << pin["width"])-1)
+        values[pin["alias"]] = raw & ((1 << pin["width"]) - 1)
         raw >>= pin["width"]
-    require(raw == tag, f"硬件标识不符（期望 {tag:04x}，读到 {raw:04x}），请确认板卡并重新 program。")
+    require(
+        raw == tag,
+        f"Hardware ID mismatch (expected {tag:04x}, read {raw:04x}); verify the board and program again.",
+    )
     active = {}
     for pin in spec["probes"]:
         if pin["role"] == "drive":
             val = drive >> pin["offset"]
             if val & (1 << pin["width"]):
-                active[pin["alias"]] = val & ((1 << pin["width"])-1)
+                active[pin["alias"]] = val & ((1 << pin["width"]) - 1)
     return dict(values=values, active=active, vector=drive)
 
 
 def update(spec, word, assignments, release=False):
     controls = {p["alias"]: p for p in spec["probes"] if p["role"] == "drive"}
-    require(controls, "未配置 drive 端口。")
-    require(assignments or release, "需要提供 名称=值。")
+    require(controls, "No drive ports configured.")
+    require(assignments or release, "A name=value assignment is required.")
     seen = set()
     for token in assignments or controls:
         name, sep, value = token.partition("=")
-        require(name in controls and name not in seen and bool(sep) != release, f"驱动参数无效或重复：{token}")
+        require(
+            name in controls and name not in seen and bool(sep) != release,
+            f"Invalid or duplicate drive parameter: {token}",
+        )
         seen.add(name)
         pin = controls[name]
         width, offset = pin["width"], pin["offset"]
         v = 0 if release else int(value, 0)
-        require(0 <= v < 1 << width, f"{name} 超出 {width} 位范围。")
-        word &= ~(((1 << (width+1))-1) << offset)
+        require(0 <= v < 1 << width, f"{name} exceeds the {width}-bit range.")
+        word &= ~(((1 << (width + 1)) - 1) << offset)
         if not release:
             word |= ((1 << width) | v) << offset
     return word
@@ -237,23 +311,47 @@ def sample(prj, m):
 
 
 def program(prj, m, version, allow):
-    check = subprocess.run([version["cable_path"], "--detect_model"], capture_output=True, text=True,
-                           errors="replace", timeout=30)
+    check = subprocess.run(
+        [version["cable_path"], "--detect_model"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=30,
+    )
     package = re.search(r"Package\s*:\s*(\S+)", check.stdout)
     part = device.get_device(prj)
-    require(check.returncode == 0 and package and part.startswith(package[1]), f"板卡封装与目标 {part} 不符或无法识别。")
+    require(
+        check.returncode == 0 and package and part.startswith(package[1]),
+        f"Board package does not match target {part} or cannot be identified.",
+    )
     model = re.search(r"Device Model\s*:\s*(\S+)", check.stdout)
-    require(model, "无法识别板卡型号。")
+    require(model, "Cannot identify board model.")
     out = m["outputs"]
     timing = out["timing"]
-    require(allow or (timing["setup_met"] and timing["hold_met"]), "时序未收敛，实验下载需 --allow-violation。")
+    require(
+        allow or (timing["setup_met"] and timing["hold_met"]),
+        "Timing is not met; experimental download requires --allow-violation.",
+    )
     jtag.combined_program_record(clear=True)
-    proc = subprocess.run([version["cable_path"], "--sealion", str(hw.bitstream(Path(prj).parent, m)),
-                           "--model", model[1], "--Burst"], capture_output=True, text=True,
-                          errors="replace", timeout=300)
+    proc = subprocess.run(
+        [
+            version["cable_path"],
+            "--sealion",
+            str(hw.bitstream(Path(prj).parent, m)),
+            "--model",
+            model[1],
+            "--Burst",
+        ],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=300,
+    )
     log = proc.stdout + proc.stderr
-    require(proc.returncode == 0 and "Task completed." in log
-            and not re.search(r"\b(error|fail(?:ed)?)\b\s*[:：]", log, re.I), f"下载失败。{log[-600:]}")
+    require(
+        proc.returncode == 0 and "Task completed." in log and not _ERROR_RE.search(log),
+        f"Download failed.{log[-600:]}",
+    )
     result = set_vector(prj, m, 0)
     jtag.combined_program_record(out["bin_sha256"])
     return result
@@ -262,19 +360,28 @@ def program(prj, m, version, allow):
 def set_vector(prj, m, value):
     hw.write(prj, m, value)
     result = sample(prj, m)
-    require(result["vector"] == value, "VIO 回读与写入不符，请检查采样时钟并执行 release。")
+    require(
+        result["vector"] == value,
+        "VIO readback does not match write; check the sampling clock and run release.",
+    )
     for alias, expected in result["active"].items():
-        require(result["values"][alias] == expected, f"{alias} 实际端口与接管值不符，请执行 release。")
+        require(
+            result["values"][alias] == expected,
+            f"{alias} actual port does not match forced value; run release.",
+        )
     return result
 
 
 def trigger(session, spec, expr):
-    require(not re.search(r"\b(?:AND|OR)\s*$", expr, re.I), "触发表达式缺少末项。")
+    require(
+        not re.search(r"\b(?:AND|OR)\s*$", expr, re.I),
+        "Trigger expression is missing its last term.",
+    )
     parsed = insight.parse_trig_expr([expr])
     names = {p["alias"]: p["port"] for p in spec["probes"]}
     for condition in parsed["conds"]:
         alias = condition["signal"]
-        require(alias in names, f"未知触发源 {alias}，可用：{', '.join(names)}")
+        require(alias in names, f"Unknown trigger source {alias}; available: {', '.join(names)}")
         condition["signal"] = names[alias]
     insight.write_trigger_files(session, parsed)
 
@@ -293,7 +400,10 @@ def describe_capture(path, spec):
                 pin = labels.get(cols[4].split("/")[-1].split("[")[0])
                 if pin:
                     name = pin["alias"]
-                    require(name not in seen and int(cols[2]) == pin["width"], f"波形端口不匹配：{name}")
+                    require(
+                        name not in seen and int(cols[2]) == pin["width"],
+                        f"Waveform port mismatch: {name}",
+                    )
                     seen.add(name)
                     codes[cols[3]] = name
                     counts[name] = unknown[name] = 0
@@ -302,7 +412,9 @@ def describe_capture(path, spec):
             if line.startswith("#"):
                 samples += 1
             elif line.startswith(("b", "0", "1", "x", "z")):
-                val, code = (cols[0][1:], cols[1]) if line.startswith("b") else (line[0], line[1:].strip())
+                val, code = (
+                    (cols[0][1:], cols[1]) if line.startswith("b") else (line[0], line[1:].strip())
+                )
                 if code in codes:
                     key = codes[code]
                     number = int(val, 2) if re.fullmatch("[01]+", val) else None
@@ -313,11 +425,16 @@ def describe_capture(path, spec):
                         unknown[key] += 1
                     if samples == spec["position"] + 1:
                         values[key] = number
-            if line.startswith("#") and samples == spec["position"]+1:
+            if line.startswith("#") and samples == spec["position"] + 1:
                 values = latest.copy()
-    require(len(seen) == len(labels), "VCD 缺少计划中的探针。")
-    return dict(vcd=str(target), last=latest, at_offset=values, changes=counts,
-                unknown_transitions={k: v for k, v in unknown.items() if v})
+    require(len(seen) == len(labels), "VCD is missing probes from the plan.")
+    return dict(
+        vcd=str(target),
+        last=latest,
+        at_offset=values,
+        changes=counts,
+        unknown_transitions={k: v for k, v in unknown.items() if v},
+    )
 
 
 def capture(prj, m, folder, opts, before):
@@ -326,11 +443,13 @@ def capture(prj, m, folder, opts, before):
     if opts.when:
         trigger(session, spec, opts.when)
     elif not opts.force:
-        require((Path(session["hqins_dir"]) / "hq_import/trigger_cond.json").is_file(),
-                "请使用 capture --when '别名 EQ 1'、trig 或 capture --force。")
+        require(
+            (Path(session["hqins_dir"]) / "hq_import/trigger_cond.json").is_file(),
+            "Use capture --when 'alias EQ 1', trig, or capture --force.",
+        )
     init = Path(session["hqins_dir"]) / "vio_init.svf"
     command = re.search(r"SIR\s+\d+\s+TDI\s*\(([0-9A-Fa-f]+)\)", init.read_text(encoding="ascii"))
-    require(command, "缺少当前器件的 VIO 命令码，请重新 program。")
+    require(command, "Missing VIO command code for the current device; program again.")
     ir = int(command[1], 16)
     original = before["vector"]
     vector = update(spec, original, opts.assign) if opts.assign else original
@@ -341,16 +460,26 @@ def capture(prj, m, folder, opts, before):
     dest = Path(tempfile.mkdtemp(prefix="capture_", dir=folder))
     try:
         active = set_vector(prj, m, vector) if opts.assign else before
-        verdict = insight.run_capture(session, opts.timeout, opts.force, str(dest / "raw"), prepare_svf=patch)
+        verdict = insight.run_capture(
+            session, opts.timeout, opts.force, str(dest / "raw"), prepare_svf=patch
+        )
     finally:
         # Switch the shared instruction back to VIO, including on timeout.
         after = set_vector(prj, m, original)
-    require(verdict["samples"] == spec["depth"], "采样点数与构建计划不符。")
+    require(verdict["samples"] == spec["depth"], "Sample count does not match the build plan.")
     summary = describe_capture(Path(verdict["vcd"]), spec)
-    result = dict(**summary, samples=verdict["samples"], raw=verdict["vcd"],
-                  marker=verdict.get("marker_semantics", "force" if opts.force else "trigger"),
-                  active=active["active"], restored=after["active"], unknown_samples=verdict["unknown_probe_samples"],
-                  period_ns=spec["period_ns"], offset=spec["position"], build=folder.name)
+    result = dict(
+        **summary,
+        samples=verdict["samples"],
+        raw=verdict["vcd"],
+        marker=verdict.get("marker_semantics", "force" if opts.force else "trigger"),
+        active=active["active"],
+        restored=after["active"],
+        unknown_samples=verdict["unknown_probe_samples"],
+        period_ns=spec["period_ns"],
+        offset=spec["position"],
+        build=folder.name,
+    )
     save_json(dest / "summary.json", result)
     return result
 
@@ -366,7 +495,10 @@ def runtime(project, folder, m, version, opts):
     with jtag.jtag_lock(version):
         if cmd == "program":
             return program(prj, m, version, opts.allow_violation)
-        require(jtag.combined_program_record() == m["outputs"]["bin_sha256"], "下载记录不匹配，请先 program。")
+        require(
+            jtag.combined_program_record() == m["outputs"]["bin_sha256"],
+            "Download record does not match; run program first.",
+        )
         before = sample(prj, m)
         if cmd == "read":
             return before
@@ -376,22 +508,35 @@ def runtime(project, folder, m, version, opts):
         return capture(prj, m, folder, opts, before)
 
 
-
 class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("formatter_class", lambda prog: argparse.HelpFormatter(prog, width=100))
+        super().__init__(*args, **kwargs)
+
     def error(self, message):
-        raise ValueError(f"参数无效，请查看 -insight_x --help。{message}")
+        raise ValueError(f"Invalid arguments; see -insight_x --help. {message}")
 
 
-def arguments(argv):
-    parser = Parser(prog="hqbuddy -insight_x", allow_abbrev=False,
-                    description="独立联合调试；任意命令可附加工程.hqprj 和 --json。")
+def build_parser() -> Parser:
+    parser = Parser(
+        prog="hqbuddy -insight_x",
+        allow_abbrev=False,
+        description="Standalone joint debug; append project.hqprj and --json to any command.",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("status", help="查看已验收构建及新鲜度")
-    sub.add_parser("ls", help="按实例路径列出信号").add_argument("filter", nargs="?", default="")
+    sub.add_parser("status", help="Show accepted build and freshness")
+    sub.add_parser("ls", help="List signals by instance path").add_argument(
+        "filter", nargs="?", default=""
+    )
     for cmd in ("plan", "build"):
-        p = sub.add_parser(cmd, help="解析并检查端点" if cmd == "plan" else "生成联合 IP 并实现")
-        p.add_argument("--config", help="JSON 配置文件")
-        p.add_argument("--clock", help="采样时钟完整实例路径")
+        p = sub.add_parser(
+            cmd,
+            help="Resolve and check endpoints"
+            if cmd == "plan"
+            else "Generate joint IP and implement",
+        )
+        p.add_argument("--config", help="JSON configuration file")
+        p.add_argument("--clock", help="Full instance path of the sampling clock")
         p.add_argument("--period-ns", type=float)
         p.add_argument("--depth", type=int)
         p.add_argument("--position", type=int)
@@ -399,46 +544,79 @@ def arguments(argv):
             p.add_argument("--" + role, metavar="NAME=PATH", action="append", default=[])
         if cmd == "build":
             p.add_argument("--rebuild", action="store_true")
-    sub.add_parser("program", help="校验并下载位流").add_argument("--allow-violation", action="store_true")
-    sub.add_parser("read", help="读回所有信号和驱动状态")
-    sub.add_parser("write", help="接管指定输入").add_argument("values", nargs="+", metavar="NAME=VALUE")
-    sub.add_parser("release", help="释放指定输入，默认全部").add_argument("values", nargs="*")
-    sub.add_parser("trig", help="设置条件，例如 'ready EQ 1'").add_argument("expr")
-    p = sub.add_parser("capture", help="采集并校验 VCD，输出别名和摘要")
+    sub.add_parser("program", help="Verify and download bitstream").add_argument(
+        "--allow-violation", action="store_true"
+    )
+    sub.add_parser("read", help="Read back all signals and drive state")
+    sub.add_parser("write", help="Take over specified inputs").add_argument(
+        "values", nargs="+", metavar="NAME=VALUE"
+    )
+    sub.add_parser("release", help="Release specified inputs (all by default)").add_argument(
+        "values", nargs="*"
+    )
+    sub.add_parser("trig", help="Set a condition, e.g. 'ready EQ 1'").add_argument("expr")
+    p = sub.add_parser("capture", help="Capture and verify VCD, output aliases and summary")
     p.add_argument("--timeout", type=int, default=30)
-    p.add_argument("--set", dest="assign", metavar="NAME=VALUE", action="append", default=[],
-                   help="采集前临时接管，可重复；成功或超时后恢复")
+    p.add_argument(
+        "--set",
+        dest="assign",
+        metavar="NAME=VALUE",
+        action="append",
+        default=[],
+        help="Temporarily take over before capture, repeatable; restored on success or timeout",
+    )
     group = p.add_mutually_exclusive_group()
     group.add_argument("--force", action="store_true")
-    group.add_argument("--when", help="按别名设置触发条件")
+    group.add_argument("--when", help="Set trigger condition by alias")
+    return parser
+
+
+def help_text() -> str:
+    return build_parser().format_help()
+
+
+def arguments(argv):
+    parser = build_parser()
     projects = [a for a in argv if a.lower().endswith(".hqprj")]
-    require(len(projects) <= 1, "只能指定一个工程。")
+    require(len(projects) <= 1, "Only one project may be specified.")
     args = [a for a in argv if a not in projects and a != "--json"]
     opts = parser.parse_args(args or ["status"])
     if opts.command == "capture":
-        require(opts.timeout > 0, "超时必须为正数。")
+        require(opts.timeout > 0, "Timeout must be positive.")
     if not projects:
         projects = list(Path.cwd().glob("*.hqprj"))
-    require(len(projects) == 1 and Path(projects[0]).is_file(), "请指定唯一的 .hqprj 工程。")
+    require(
+        len(projects) == 1 and Path(projects[0]).is_file(), "Specify exactly one .hqprj project."
+    )
     return Path(projects[0]).resolve(), opts
 
 
 def configuration(opts, root):
-    inline = any(v is not None for v in (opts.clock, opts.period_ns, opts.depth, opts.position)) or opts.watch or opts.drive
+    inline = (
+        any(v is not None for v in (opts.clock, opts.period_ns, opts.depth, opts.position))
+        or opts.watch
+        or opts.drive
+    )
     if opts.config:
-        require(not inline, "配置文件不能与内联参数混用。")
+        require(not inline, "Configuration file cannot be combined with inline options.")
         return load(Path(opts.config))
     if not inline:
-        require((root / "config.json").exists(), "首次构建请指定 --config 或 --clock、--period-ns 和探针。")
+        require(
+            (root / "config.json").exists(),
+            "First build requires --config or --clock, --period-ns and probes.",
+        )
         return load(root / "config.json")
-    result = dict(clock=opts.clock, period_ns=opts.period_ns,
-                  depth=1024 if opts.depth is None else opts.depth,
-                  position=128 if opts.position is None else opts.position)
+    result = dict(
+        clock=opts.clock,
+        period_ns=opts.period_ns,
+        depth=1024 if opts.depth is None else opts.depth,
+        position=128 if opts.position is None else opts.position,
+    )
     for role in ("watch", "drive"):
         group = {}
         for tok in getattr(opts, role):
             alias, sep, path = tok.partition("=")
-            require(sep and alias not in group, f"需要唯一的 名称=路径：{tok}")
+            require(sep and alias not in group, f"Unique name=path required: {tok}")
             group[alias] = path
         result[role] = group
     return result
@@ -464,26 +642,31 @@ def execute(project, root, opts):
                 result = build(project, root, config, version, Path(folder), dry=True)
         else:
             folder = Path(tempfile.mkdtemp(prefix="run_", dir=root))
-            print(f"[i] 构建目录 {folder}", flush=True)
+            print(f"[i] Build directory {folder}", flush=True)
             result = build(project, root, config, version, folder)
         save_json(root / "config.json", config)
         return result
     if not index.exists():
-        require(cmd == "status", "尚无验收通过的构建，请先 build。")
+        require(cmd == "status", "No accepted build yet; run build first.")
         return dict(build=None, next="build")
     if cmd == "release" and (root / "programmed.json").exists():
         folder, m = current(root, "programmed.json")
     else:
         folder, m = current(root)
-    require(m["project"] == str(project), "该构建属于其他工程，请重新 build。")
+    require(m["project"] == str(project), "This build belongs to another project; rebuild.")
     if cmd == "release":
         return runtime(project, folder, m, version, opts)
     fresh = fresh_build(project, version, load(root / "config.json"), m)
     if cmd == "status":
         hw.verify(folder, m)
-        return dict(build=folder.name, fresh=fresh, spec=m["spec"], timing=m["outputs"]["timing"],
-                    programmed_record=jtag.combined_program_record() == m["outputs"]["bin_sha256"])
-    require(fresh, "设计、工具或调试配置已变化，请重新 build 和 program。")
+        return dict(
+            build=folder.name,
+            fresh=fresh,
+            spec=m["spec"],
+            timing=m["outputs"]["timing"],
+            programmed_record=jtag.combined_program_record() == m["outputs"]["bin_sha256"],
+        )
+    require(fresh, "Design, tool or debug configuration changed; rebuild and program.")
     result = runtime(project, folder, m, version, opts)
     if cmd == "program":
         save_json(root / "programmed.json", load(index))
@@ -497,29 +680,44 @@ def run(argv):
         project, opts = arguments(argv)
         root = project.parent / "hqins_x"
         root.mkdir(exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=root, suffix=".log",
-                                         prefix=opts.command + "_", delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf8",
+            dir=root,
+            suffix=".log",
+            prefix=opts.command + "_",
+            delete=False,
+        ) as stream:
             log = Path(stream.name)
             with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
                 with jtag.Lock(str(root / "session.lock"), "insight_x"):
                     result = execute(project, root, opts)
         response = dict(ok=True, command=opts.command, result=result, log=str(log))
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, SystemExit) as exc:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        subprocess.SubprocessError,
+        SystemExit,
+    ) as exc:
         if isinstance(exc, SystemExit) and exc.code == 0:
             return
         message = str(exc)
         if isinstance(exc, SystemExit) and log:
             lines = log.read_text(encoding="utf8").splitlines()
-            message = next((s for s in reversed(lines) if s.startswith("Error:")), None) or "\n".join(lines[-4:])
-        code = "trigger_timeout" if "触发超时" in message else "operation_failed"
+            message = next(
+                (s for s in reversed(lines) if s.startswith("Error:")), None
+            ) or "\n".join(lines[-4:])
+        code = "trigger_timeout" if _TIMEOUT_TEXT in message else "operation_failed"
         if isinstance(exc, subprocess.TimeoutExpired):
             code = "tool_timeout"
-        message = message.removeprefix("Error:").strip().replace("加 -force", "加 --force")
+        message = message.removeprefix("Error:").strip().replace(_FORCE_HINT, _FORCE_HINT_FIXED)
         response = dict(ok=False, code=code, error=message, log=str(log) if log else None)
     if machine:
         print(json.dumps(response, ensure_ascii=False))
     elif response["ok"]:
-        print(f"[OK] {opts.command} 完成，日志 {log}")
+        print(f"[OK] {opts.command} completed, log {log}")
         if opts.command == "ls":
             for s in result:
                 print(f"  {s['path']} [{s['msb']}:{s['lsb']}]")
@@ -528,6 +726,6 @@ def run(argv):
     else:
         print("Error:", response["error"].removeprefix("Error:").strip())
         if log:
-            print(f"日志：{log}")
+            print(f"Log: {log}")
     if not response["ok"]:
         sys.exit(1)

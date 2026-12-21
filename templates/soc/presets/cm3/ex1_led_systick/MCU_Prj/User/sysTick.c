@@ -2,24 +2,24 @@
 #include "core_cm3.h"
 #include "sysTick.h"
 
-#define TICKS_PER_SEC 1000 //每秒多少个Tick
+#define TICKS_PER_SEC 1000 // Number of ticks per second
 uint32_t TimingDelay = 0;
 
-/*sysTick初始化*/
+/* SysTick initialization */
 void SysTick_Init(void) 
 {	
-	/* SystemFrequency / 1000 1ms 中断一次
-	* SystemFrequency / 100000 10us 中断一次
-	* SystemFrequency / 1000000 1us 中断一次
+	/* SystemFrequency / 1000: interrupt every 1ms
+	* SystemFrequency / 100000: interrupt every 10us
+	* SystemFrequency / 1000000: interrupt every 1us
 	*/
 	SysTick_Config(SystemCoreClock/TICKS_PER_SEC);
 }
 
 /**
-* @brief us 延时程序,1ms 为一个单位
+* @brief us delay routine, 1ms per unit
 * @param
-* @arg nTime: Delay_ms( 1 ) 则实现的延时为1 * 1ms = 1ms
-* @retval 无
+* @arg nTime: Delay_ms( 1 ) produces a delay of 1 * 1ms = 1ms
+* @retval None
 */
 void Delay_ms(uint32_t nTime)
 {

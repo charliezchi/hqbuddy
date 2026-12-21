@@ -3,15 +3,12 @@
 import glob
 import os
 import re
-import shutil
 import subprocess
 import sys
-import time
 
 from . import launcher
 from .hqprj_parser import parse_hqprj
 from .utils import wait_process
-
 
 TCL_DIR = "hq_tcl"
 
@@ -64,19 +61,32 @@ def _generate_temp_tcl(hqprj_path: str, output_tcl: str | None = None) -> str:
 # Official per-stage hook points (build/common/debug/step_dbg_sample.tcl);
 # values are TCL scripts the engine runs before/after each stage.
 HOOK_STEPS = (
-    "BeforeAnalyzeHDL", "AfterAnalyzeHDL",
+    "BeforeAnalyzeHDL",
+    "AfterAnalyzeHDL",
     "Sdb.Init",
-    "SdbOpt.BeforeMuxOpt", "SdbOpt.AfterMuxOpt",
-    "SdbOpt.BeforeFsmOpt", "SdbOpt.AfterFsmOpt",
-    "SdbOpt.BeforeExprOpt", "SdbOpt.AfterExprOpt",
-    "SdbOpt.BeforeResShare", "SdbOpt.AfterResShare",
-    "SdbOpt.BeforeInferSrl", "SdbOpt.AfterInferSrl",
-    "BeforeDesignEntry", "AfterDesignEntry",
-    "BeforeTmap", "AfterTmap",
-    "BeforePack", "AfterPack",
-    "BeforePlace", "AfterCoreNplace", "AfterPlace",
-    "BeforeRoute", "AfterRoute",
-    "BeforeBitgen", "AfterBitgen",
+    "SdbOpt.BeforeMuxOpt",
+    "SdbOpt.AfterMuxOpt",
+    "SdbOpt.BeforeFsmOpt",
+    "SdbOpt.AfterFsmOpt",
+    "SdbOpt.BeforeExprOpt",
+    "SdbOpt.AfterExprOpt",
+    "SdbOpt.BeforeResShare",
+    "SdbOpt.AfterResShare",
+    "SdbOpt.BeforeInferSrl",
+    "SdbOpt.AfterInferSrl",
+    "BeforeDesignEntry",
+    "AfterDesignEntry",
+    "BeforeTmap",
+    "AfterTmap",
+    "BeforePack",
+    "AfterPack",
+    "BeforePlace",
+    "AfterCoreNplace",
+    "AfterPlace",
+    "BeforeRoute",
+    "AfterRoute",
+    "BeforeBitgen",
+    "AfterBitgen",
 )
 
 
@@ -143,9 +153,16 @@ def _apply_flow_hooks(full_tcl: str, hooks: list, hook_file: str | None) -> None
         print(f"  [HOOK] file: {hook_file}")
 
 
-def _make_looptdo_tcl(full_tcl_path: str, *, jobs: int = 2, n: int = 1,
-                      timeout: int = 1800, slack: float = 0.0,
-                      hold_slack: float = 0.0, rundir: str = "looptdo_run") -> None:
+def _make_looptdo_tcl(
+    full_tcl_path: str,
+    *,
+    jobs: int = 2,
+    n: int = 1,
+    timeout: int = 1800,
+    slack: float = 0.0,
+    hold_slack: float = 0.0,
+    rundir: str = "looptdo_run",
+) -> None:
     """
     Post-process the generated TCL for looptdo mode.
 
@@ -182,18 +199,22 @@ def _make_looptdo_tcl(full_tcl_path: str, *, jobs: int = 2, n: int = 1,
     # spaces, Chinese characters or brackets.
     script_dir = os.path.dirname(os.path.abspath(full_tcl_path))
     try:
-        from .opt import _tcl_vars, _split_tcl_words, _stage_looptdo_constraints
+        from .opt import _split_tcl_words, _stage_looptdo_constraints, _tcl_vars
+
         tcl_vals = _tcl_vars(kept)
+
         def _unwrap_list(raw):
             if not raw:
                 return []
             return [w for w in _split_tcl_words(raw) if w]
+
         meta_constraints = {
             "SDC_FILE": _unwrap_list(tcl_vals.get("SDC_FILE", "")),
             "UPC_FILE": _unwrap_list(tcl_vals.get("UPC_FILE", "")),
         }
         staged = _stage_looptdo_constraints(
-            meta_constraints, os.path.join(script_dir, "looptdo_constraints"), "ltd")
+            meta_constraints, os.path.join(script_dir, "looptdo_constraints"), "ltd"
+        )
     except Exception:
         staged = {}
     kept.append("\n# Staged ASCII-safe constraint copies for the vendor search\n")
@@ -203,7 +224,8 @@ def _make_looptdo_tcl(full_tcl_path: str, *, jobs: int = 2, n: int = 1,
     kept.append(
         f"design.looptdo -sdc $SDC_FILE -upc $UPC_FILE "
         f"-slack {slack:g} -hold_slack {hold_slack:g} "
-        f"-j {jobs} -n {n} -timeout {timeout} -rundir {{{rundir}}}\n")
+        f"-j {jobs} -n {n} -timeout {timeout} -rundir {{{rundir}}}\n"
+    )
 
     with open(full_tcl_path, "w", encoding="gbk") as f:
         f.writelines(kept)
@@ -276,7 +298,7 @@ def _make_bin_only_tcl(full_tcl_path: str, bin_name: str | None = None) -> None:
         clean_name = bin_name
         for ext in known_exts:
             if clean_name.lower().endswith(ext):
-                clean_name = clean_name[:-len(ext)]
+                clean_name = clean_name[: -len(ext)]
                 break
         final_target = f"{clean_name}{bitgen_ext}"
 
@@ -310,13 +332,13 @@ def _run_hqfpga(hqfpga_path: str, temp_tcl: str, work_dir: str, extra=()) -> Non
     except ValueError:  # different drive
         script = temp_tcl
     cmd = [hqfpga_path, "-cmd", script, *extra]
-    print(f"[FPGA] 工作目录：{work_dir}，执行：{' '.join(cmd)}", flush=True)
+    print(f"[FPGA] Working directory: {work_dir}, command: {' '.join(cmd)}", flush=True)
     proc = subprocess.Popen(cmd, cwd=work_dir)
     wait_process(proc)
 
     if proc.returncode != 0:
-        print(f"")
-        print(f"Error: hqfpga 异常退出，返回码 {proc.returncode}")
+        print("")
+        print(f"Error: hqfpga exited abnormally with return code {proc.returncode}")
         # normalize: crash codes like 0xFFFFFFFF are meaningless to shells
         sys.exit(proc.returncode if 0 < proc.returncode < 256 else 1)
 
@@ -347,7 +369,8 @@ def _cleanup_temp_tcl(path: str) -> None:
 
 def _inject_synopt_if_present(flow_tcl: str, hqprj_path: str) -> None:
     """Apply -synopt sidecar overrides to a freshly generated flow TCL."""
-    from .synopt import load_overrides, inject_synopt
+    from .synopt import inject_synopt, load_overrides
+
     if os.path.isfile(flow_tcl) and load_overrides(hqprj_path):
         lines = open(flow_tcl, encoding="gbk", errors="replace").read().splitlines()
         lines = inject_synopt(lines, hqprj_path)
@@ -358,7 +381,7 @@ def _inject_synopt_if_present(flow_tcl: str, hqprj_path: str) -> None:
 def _resolve_hqfpga() -> str:
     """Resolve hqfpga path or exit with error."""
     version = launcher.require_hqfpga_version()
-    return version['hqfpga_path']
+    return version["hqfpga_path"]
 
 
 def _bitstream_dirs(work_dir: str, hqprj_path: str | None = None) -> list:
@@ -381,8 +404,7 @@ def _bitstream_dirs(work_dir: str, hqprj_path: str | None = None) -> list:
     return uniq
 
 
-def _fresh_bitstream(work_dir: str, since: float,
-                     hqprj_path: str | None = None) -> str | None:
+def _fresh_bitstream(work_dir: str, since: float, hqprj_path: str | None = None) -> str | None:
     """Return the newest .bin/.bit produced after `since`, or None. The flow
     can exit 0 while bitgen actually failed, so the artifact (not the exit
     code) is truth."""
@@ -396,19 +418,24 @@ def _fresh_bitstream(work_dir: str, since: float,
     return max(fresh, key=os.path.getmtime)
 
 
-def _check_bitstream(work_dir: str, since: float,
-                     hqprj_path: str | None = None) -> None:
+def _check_bitstream(work_dir: str, since: float, hqprj_path: str | None = None) -> None:
     """Verify a fresh bitstream was produced; the flow can exit 0 while
     bitgen actually failed, so the artifact (not the exit code) is truth."""
     if _fresh_bitstream(work_dir, since, hqprj_path) is None:
         print("")
-        print("Error: flow finished but no fresh .bin/.bit was produced "
-              "(bitgen likely failed). Check hqfpga.log and the .rpt reports.")
+        print(
+            "Error: flow finished but no fresh .bin/.bit was produced "
+            "(bitgen likely failed). Check hqfpga.log and the .rpt reports."
+        )
         sys.exit(1)
 
 
-def run_flow(hqprj_path: str, output_tcl: str | None = None,
-             hooks: list | None = None, hook_file: str | None = None) -> None:
+def run_flow(
+    hqprj_path: str,
+    output_tcl: str | None = None,
+    hooks: list | None = None,
+    hook_file: str | None = None,
+) -> None:
     """
     Run the flow command: generate temp TCL and execute via hqfpga (normal mode).
 
@@ -442,11 +469,12 @@ def run_flow(hqprj_path: str, output_tcl: str | None = None,
     # marker AND the device-variable block before trusting it
     with open(full_tcl, encoding="gbk", errors="replace") as f:
         head = [f.readline() for _ in range(50)]
-    if not head[0].startswith("#[hqprj2tcl]") or \
-            not any(ln.startswith("set DEV_") for ln in head):
-        print(f"Error: {full_tcl} looks like a partial hqprj2tcl output "
-              f"(marker/device block missing; conversion likely crashed) "
-              f"— delete it and retry.")
+    if not head[0].startswith("#[hqprj2tcl]") or not any(ln.startswith("set DEV_") for ln in head):
+        print(
+            f"Error: {full_tcl} looks like a partial hqprj2tcl output "
+            f"(marker/device block missing; conversion likely crashed) "
+            f"— delete it and retry."
+        )
         sys.exit(1)
 
     if hooks or hook_file:
@@ -456,8 +484,12 @@ def run_flow(hqprj_path: str, output_tcl: str | None = None,
     _inject_synopt_if_present(full_tcl, hqprj_path)
 
 
-def run_flow_looptdo(hqprj_path: str, output_tcl: str | None = None,
-                     hooks: list | None = None, hook_file: str | None = None) -> None:
+def run_flow_looptdo(
+    hqprj_path: str,
+    output_tcl: str | None = None,
+    hooks: list | None = None,
+    hook_file: str | None = None,
+) -> None:
     """
     Run the flow in looptdo mode.
 
@@ -502,13 +534,18 @@ def run_flow_looptdo(hqprj_path: str, output_tcl: str | None = None,
 
     # per-project synthesis option overrides (-synopt sidecar)
     _inject_synopt_if_present(flow_tcl, hqprj_path)
-    print(f"Run: hqbuddy -cmd \"{os.path.abspath(flow_tcl)}\"")
+    print(f'Run: hqbuddy -cmd "{os.path.abspath(flow_tcl)}"')
     print(f"     (working directory: {work_dir})")
-    print(f"Or isolated search: hqbuddy -build -looptdo \"{os.path.abspath(hqprj_path)}\"")
+    print(f'Or isolated search: hqbuddy -build -looptdo "{os.path.abspath(hqprj_path)}"')
 
 
-def run_flow_bin_only(hqprj_path: str, bin_name: str | None = None, output_tcl: str | None = None,
-                      hooks: list | None = None, hook_file: str | None = None) -> None:
+def run_flow_bin_only(
+    hqprj_path: str,
+    bin_name: str | None = None,
+    output_tcl: str | None = None,
+    hooks: list | None = None,
+    hook_file: str | None = None,
+) -> None:
     """
     Run the flow in bin-only mode.
 
@@ -562,13 +599,18 @@ def _extract_sweep_parts(lines: list) -> dict:
     the P&R/report/bitgen commands kept verbatim. Per-seed TCLs re-emit the
     P&R commands unchanged — their writers all take cwd-relative filenames,
     and each seed runs with cwd=<its own seed dir>."""
-    flatten_idx = next((i for i, ln in enumerate(lines)
-                        if ln.strip().startswith("design.flatten")), None)
-    pack_idx = next((i for i, ln in enumerate(lines)
-                     if ln.strip().startswith(("design.pack", "impl.pack"))), None)
+    flatten_idx = next(
+        (i for i, ln in enumerate(lines) if ln.strip().startswith("design.flatten")), None
+    )
+    pack_idx = next(
+        (i for i, ln in enumerate(lines) if ln.strip().startswith(("design.pack", "impl.pack"))),
+        None,
+    )
     if flatten_idx is None or pack_idx is None or flatten_idx >= pack_idx:
-        print("Error: cannot split synthesis from P&R in generated TCL "
-              "(need design.flatten followed by design.pack)")
+        print(
+            "Error: cannot split synthesis from P&R in generated TCL "
+            "(need design.flatten followed by design.pack)"
+        )
         sys.exit(1)
 
     def _last_cmd(*prefixes: str) -> str | None:
@@ -588,24 +630,26 @@ def _extract_sweep_parts(lines: list) -> dict:
     # earlier ones dump the packed/placed netlist and stay dropped)
     xpn_cmd = _last_cmd("xpn.write")
     # place utilization report: the nl.report line carrying -location
-    place_rpt_cmd = next((ln.strip() for ln in lines
-                          if ln.strip().startswith("nl.report") and "-location" in ln),
-                         None)
+    place_rpt_cmd = next(
+        (ln.strip() for ln in lines if ln.strip().startswith("nl.report") and "-location" in ln),
+        None,
+    )
 
     if not all((place_cmd, route_cmd, bitgen_cmd, ta_cmd)):
-        print("Error: could not locate place/route/bitgen/timing-report steps "
-              "in generated TCL")
+        print("Error: could not locate place/route/bitgen/timing-report steps in generated TCL")
         sys.exit(1)
 
     # the sweep owns -seed; strip any fixed value so seeds really differ
     place_cmd = re.sub(r"\s+-seed\s+\S+", "", place_cmd)
 
     return {
-        "synth_lines": lines[:flatten_idx + 1],
-        "constraint_block": lines[flatten_idx + 1:pack_idx],
-        "constraint_sets": [ln for ln in lines[:flatten_idx + 1]
-                            if ln.strip().startswith(("set SDC_FILE", "set UPC_FILE",
-                                                      "set TOP_MODULE"))],
+        "synth_lines": lines[: flatten_idx + 1],
+        "constraint_block": lines[flatten_idx + 1 : pack_idx],
+        "constraint_sets": [
+            ln
+            for ln in lines[: flatten_idx + 1]
+            if ln.strip().startswith(("set SDC_FILE", "set UPC_FILE", "set TOP_MODULE"))
+        ],
         "pack_cmd": pack_cmd,
         "place_cmd": place_cmd,
         "route_cmd": route_cmd,
@@ -656,10 +700,17 @@ def _build_seed_tcl(parts: dict, seed: int, udb_abs: str) -> str:
     return "".join(lines)
 
 
-def run_seed_sweep(hqprj_path: str, n: int = 3, j: int = 2, ins: bool = False,
-                   no_dl: bool = False, ins_x: bool = False) -> dict:
+def run_seed_sweep(
+    hqprj_path: str,
+    n: int = 3,
+    j: int = 2,
+    ins: bool = False,
+    no_dl: bool = False,
+    ins_x: bool = False,
+) -> dict:
     """Compatibility wrapper: multi-seed sweep in the unified hq_opt workspace."""
     from . import opt
+
     flow = "insight_x" if ins_x else ("insight" if ins else "main")
     result = opt.run_seed_sweep(hqprj_path, n=n, j=j, flow=flow, no_dl=no_dl)
     if isinstance(result, dict) and result.get("summary"):

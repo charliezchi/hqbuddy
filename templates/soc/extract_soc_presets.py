@@ -28,8 +28,14 @@ DEFAULT_ROOTS = {
 
 # Skip examples that are huge or non-MDK (documented in soc.md reference instead)
 SKIP_EXAMPLES = {
-    "ex20_ddr_as_ram", "ex21_bootloader", "ex22_lwip", "ex22_can",
-    "ex23_FreeRTOS", "ex24_FreeRTOS", "ex24_eclipse", "ex25_mqtt",
+    "ex20_ddr_as_ram",
+    "ex21_bootloader",
+    "ex22_lwip",
+    "ex22_can",
+    "ex23_FreeRTOS",
+    "ex24_FreeRTOS",
+    "ex24_eclipse",
+    "ex25_mqtt",
     "ex26_AHB2DDRC_Cahce",
 }
 
@@ -73,12 +79,13 @@ def hqprj_device(path: str) -> str:
             if "=" in line:
                 k, v = line.strip().split("=", 1)
                 kv[k] = v
-    return f"{kv.get('DIE','')}-{kv.get('SPEEDS','')}{kv.get('PACKAGES','')}-{kv.get('CONDITION','')}"
+    return f"{kv.get('DIE', '')}-{kv.get('SPEEDS', '')}{kv.get('PACKAGES', '')}-{kv.get('CONDITION', '')}"
 
 
 def mdk_bin_name(preset_dir: str) -> str:
     """Pull the AfterMake bin output name from the preset's .uvprojx."""
     import re
+
     mdk = os.path.join(preset_dir, "MCU_Prj", "MDK")
     if not os.path.isdir(mdk):
         return ""
@@ -131,9 +138,7 @@ def main():
             nm = 0
             for d in sorted(os.listdir(ex_dir)):
                 if d.startswith("MCU_Prj"):
-                    nm += copy_tree_filtered(
-                        os.path.join(ex_dir, d),
-                        os.path.join(preset_dir, d))
+                    nm += copy_tree_filtered(os.path.join(ex_dir, d), os.path.join(preset_dir, d))
             hqprj = os.path.join(preset_dir, "FPGA_Prj", "hq_prj", "hq_prj.hqprj")
             presets[ex] = {
                 "core": core,
@@ -143,7 +148,9 @@ def main():
             }
             print(f"[{core}] {ex}: {nf} fpga + {nm} mcu files")
 
-        with open(os.path.join(OUT, "presets", f"{core}.manifest.json"), "w", encoding="utf-8") as f:
+        with open(
+            os.path.join(OUT, "presets", f"{core}.manifest.json"), "w", encoding="utf-8"
+        ) as f:
             json.dump(presets, f, indent=2, ensure_ascii=False)
 
     print("\nDone.")

@@ -9,16 +9,16 @@ set fpgaBinFileDir="%baseDir%%fpgaBinFile%"
 set cm3BinFileDir="%baseDir%%CM33BinFile%"
 set fpgaAndCm3BinFileDir="%baseDir%%fpgaAndCm3BinFile%"
 
-:: hqdnload安装目录
+:: hqdnload installation directory
 set HqDnLoadDir= D:\hqui\hqv3_xist_3.0.6_FT090925_win64\build\hqdnload
 
 
 cd %HqDnLoadDir%
 
-::合并fpga和CM33的Bin文件
+:: Merge the FPGA and CM33 bin files
 cable.exe --merge %fpgaBinFileDir% --cm3file %cm3BinFileDir% --remap  "000"
 
-::下载合并后的文件
+:: Download the merged file
 cable.exe --sealion  %fpgaAndCm3BinFileDir% --model SA30K --Burst
 
 ::pause

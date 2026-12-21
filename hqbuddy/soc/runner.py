@@ -9,10 +9,10 @@ process tree is terminated with ``taskkill /T /F`` when a timeout hits.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import os
 import subprocess
 import time
+from dataclasses import dataclass
 from typing import Optional, Sequence
 
 
@@ -80,14 +80,18 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 class Runner:
     """Default subprocess runner; tests replace this object via set_runner."""
 
-    def run(self, argv: Sequence[str], *,
-            cwd: Optional[str] = None,
-            env: Optional[dict] = None,
-            timeout: Optional[float] = None,
-            log_path: Optional[str] = None,
-            input_text: Optional[str] = None,
-            encoding: Optional[str] = None,
-            console: bool = False) -> RunResult:
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Optional[str] = None,
+        env: Optional[dict] = None,
+        timeout: Optional[float] = None,
+        log_path: Optional[str] = None,
+        input_text: Optional[str] = None,
+        encoding: Optional[str] = None,
+        console: bool = False,
+    ) -> RunResult:
         args = [str(a) for a in argv]
         if not args:
             raise ValueError("empty argv")
@@ -143,8 +147,12 @@ class Runner:
             raise
         duration = time.time() - started
         if encoding:
-            stdout = stdout_b.decode(encoding, errors="replace") if isinstance(stdout_b, bytes) else ""
-            stderr = stderr_b.decode(encoding, errors="replace") if isinstance(stderr_b, bytes) else ""
+            stdout = (
+                stdout_b.decode(encoding, errors="replace") if isinstance(stdout_b, bytes) else ""
+            )
+            stderr = (
+                stderr_b.decode(encoding, errors="replace") if isinstance(stderr_b, bytes) else ""
+            )
         else:
             stdout = decode_output(stdout_b) if isinstance(stdout_b, bytes) else ""
             stderr = decode_output(stderr_b) if isinstance(stderr_b, bytes) else ""
@@ -163,10 +171,17 @@ class Runner:
                         fh.write(stderr_b)
             except OSError:
                 pass
-        return RunResult(argv=args, returncode=rc, stdout=stdout, stderr=stderr,
-                         timed_out=timed_out, duration=duration, log_path=log_path,
-                         stdout_bytes=stdout_b if isinstance(stdout_b, bytes) else b"",
-                         stderr_bytes=stderr_b if isinstance(stderr_b, bytes) else b"")
+        return RunResult(
+            argv=args,
+            returncode=rc,
+            stdout=stdout,
+            stderr=stderr,
+            timed_out=timed_out,
+            duration=duration,
+            log_path=log_path,
+            stdout_bytes=stdout_b if isinstance(stdout_b, bytes) else b"",
+            stderr_bytes=stderr_b if isinstance(stderr_b, bytes) else b"",
+        )
 
 
 _default_runner = Runner()

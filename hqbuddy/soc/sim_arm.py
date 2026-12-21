@@ -20,16 +20,15 @@ import tempfile
 from typing import Optional
 
 from .. import config as config_mod
-from . import artifacts
-from . import preflight
+from . import artifacts, preflight
 from . import project as project_mod
 from . import runner as runner_mod
 from . import simenv as simenv_mod
 from . import tools as tools_mod
-from .uart import decode_uart_8n1
 from .errors import SocError
+from .uart import decode_uart_8n1
 
-TIMING_DISCLAIMER = "功能仿真局部 +notimingchecks，timing_checked=false"
+TIMING_DISCLAIMER = "Functional simulation only +notimingchecks, timing_checked=false"
 REQUIRED_STAR_PORTS = {
     "DONE_GWE": "1'b1",
     "SRAMTEST": "80'd0",
@@ -140,40 +139,56 @@ def adapt_star_wrapper(text: str, *, source_name: str = "xsIP_STAR_Processor.v")
     matches = []
     for m in re.finditer(r"\b(STAR|xsSTAR)\s+(\w+)\s*\(", masked):
         # Exclude module declarations such as "module STAR #(..."
-        before = masked[max(0, m.start() - 30):m.start()]
+        before = masked[max(0, m.start() - 30) : m.start()]
         if re.search(r"\bmodule\s*$", before):
             continue
         matches.append((m.start(), m.end(), m.group(1), m.group(2)))
     if not matches:
-        raise SocError("SIM_MISMATCH",
-                       f"{source_name}: 未找到受支持的 STAR/xsSTAR 实例（未知包装器签名）",
-                       stage="adapter",
-                       next="使用官方 ex4_uart 的 xsIP_STAR_Processor.v，或按设计文档适配新签名")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: no supported STAR/xsSTAR instance found (unknown wrapper signature)",
+            stage="adapter",
+            next="Use xsIP_STAR_Processor.v from official ex4_uart, or adapt the new signature per the design docs",
+        )
     if len(matches) > 1:
-        raise SocError("SIM_MISMATCH",
-                       f"{source_name}: 发现 {len(matches)} 个 STAR/xsSTAR 实例（重复实例），拒绝适配",
-                       stage="adapter")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: found {len(matches)} STAR/xsSTAR instances (duplicate instances), refusing to adapt",
+            stage="adapter",
+        )
     start, end, module, inst = matches[0]
     if module == "STAR" and inst != "u_star":
-        raise SocError("SIM_MISMATCH",
-                       f"{source_name}: 未知 STAR 实例签名 '{module} {inst}'（期望 STAR u_star）",
-                       stage="adapter")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: unknown STAR instance signature '{module} {inst}' (expected STAR u_star)",
+            stage="adapter",
+        )
     if module == "xsSTAR" and inst != "u_star":
         # Already-adapted 50K wrapper uses xsSTAR inst, but for SK7Z-80 require
         # the known u_star signature; register-specific adapter rejects.
-        raise SocError("SIM_MISMATCH",
-                       f"{source_name}: 未知 xsSTAR 实例名字 '{inst}'（期望 u_star）",
-                       stage="adapter")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: unknown xsSTAR instance name '{inst}' (expected u_star)",
+            stage="adapter",
+        )
     open_idx = end - 1
     close_idx = _find_matching_paren(masked, open_idx)
     if close_idx is None:
-        raise SocError("SIM_MISMATCH", f"{source_name}: STAR 端口列表括号不匹配", stage="adapter")
-    after = masked[close_idx + 1:].lstrip()
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: unmatched parenthesis in STAR port list",
+            stage="adapter",
+        )
+    after = masked[close_idx + 1 :].lstrip()
     if not after.startswith(";"):
-        raise SocError("SIM_MISMATCH", f"{source_name}: STAR 实例缺少结束分号", stage="adapter")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: STAR instance missing terminating semicolon",
+            stage="adapter",
+        )
 
-    port_region_orig = text[open_idx + 1:close_idx]
-    port_region_masked = masked[open_idx + 1:close_idx]
+    port_region_orig = text[open_idx + 1 : close_idx]
+    port_region_masked = masked[open_idx + 1 : close_idx]
     existing: dict[str, str] = {}
     duplicate = set()
     for pm in re.finditer(r"\.(\w+)\s*\(", port_region_masked):
@@ -181,21 +196,28 @@ def adapt_star_wrapper(text: str, *, source_name: str = "xsIP_STAR_Processor.v")
         p_open_rel = pm.end() - 1
         p_close_rel = _find_matching_paren(port_region_masked, p_open_rel)
         if p_close_rel is None:
-            raise SocError("SIM_MISMATCH", f"{source_name}: 端口 {pname} 括号不匹配",
-                           stage="adapter")
-        expr = port_region_orig[p_open_rel + 1:p_close_rel].strip()
+            raise SocError(
+                "SIM_MISMATCH",
+                f"{source_name}: unmatched parenthesis for port {pname}",
+                stage="adapter",
+            )
+        expr = port_region_orig[p_open_rel + 1 : p_close_rel].strip()
         if pname in existing:
             duplicate.add(pname)
         existing[pname] = expr
     if duplicate:
-        raise SocError("SIM_MISMATCH",
-                       f"{source_name}: 端口重复连接 {sorted(duplicate)}（端口冲突）",
-                       stage="adapter")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"{source_name}: duplicate port connections {sorted(duplicate)} (port conflict)",
+            stage="adapter",
+        )
     for pname, expr in existing.items():
         if pname in REQUIRED_STAR_PORTS and expr == "":
-            raise SocError("SIM_MISMATCH",
-                           f"{source_name}: 必需端口 {pname} 为空连接（端口冲突）",
-                           stage="adapter")
+            raise SocError(
+                "SIM_MISMATCH",
+                f"{source_name}: required port {pname} is an empty connection (port conflict)",
+                stage="adapter",
+            )
     missing: list[tuple[str, str]] = []
     preserved: list[str] = []
     for pname, val in REQUIRED_STAR_PORTS.items():
@@ -204,14 +226,18 @@ def adapt_star_wrapper(text: str, *, source_name: str = "xsIP_STAR_Processor.v")
             is_zero = _const_is_zero(expr)
             if pname == "SRAMTEST":
                 if is_zero is False:
-                    raise SocError("SIM_MISMATCH",
-                                   f"{source_name}: SRAMTEST 已连接非零常量 {expr}（端口冲突）",
-                                   stage="adapter")
+                    raise SocError(
+                        "SIM_MISMATCH",
+                        f"{source_name}: SRAMTEST is connected to non-zero constant {expr} (port conflict)",
+                        stage="adapter",
+                    )
             else:
                 if is_zero is True:
-                    raise SocError("SIM_MISMATCH",
-                                   f"{source_name}: {pname} 已连接为 0（端口冲突，应有效高电平）",
-                                   stage="adapter")
+                    raise SocError(
+                        "SIM_MISMATCH",
+                        f"{source_name}: {pname} is connected to 0 (port conflict, should be active high)",
+                        stage="adapter",
+                    )
             preserved.append(pname)
         else:
             missing.append((pname, val))
@@ -231,19 +257,32 @@ def adapt_star_wrapper(text: str, *, source_name: str = "xsIP_STAR_Processor.v")
         if last_sig < 0:
             sep = ""
             insert_pos = open_idx + 1
-            block = "\n" + indent + "    " + (",\n" + indent + "    ").join(
-                f".{p}({v})" for p, v in missing) + "\n" + indent
+            block = (
+                "\n"
+                + indent
+                + "    "
+                + (",\n" + indent + "    ").join(f".{p}({v})" for p, v in missing)
+                + "\n"
+                + indent
+            )
         else:
             insert_rel = last_sig + 1
             char_at = port_region_orig[last_sig] if last_sig < len(port_region_orig) else ""
             sep = "" if char_at == "," else ","
             insert_pos = open_idx + 1 + insert_rel
-            block = sep + "\n" + indent + "    " + (",\n" + indent + "    ").join(
-                f".{p}({v})" for p, v in missing) + "\n" + indent
+            block = (
+                sep
+                + "\n"
+                + indent
+                + "    "
+                + (",\n" + indent + "    ").join(f".{p}({v})" for p, v in missing)
+                + "\n"
+                + indent
+            )
         new_text = new_text[:insert_pos] + block + new_text[insert_pos:]
         changed = True
     if module != "xsSTAR":
-        new_text = new_text[:start] + "xsSTAR" + new_text[start + len(module):]
+        new_text = new_text[:start] + "xsSTAR" + new_text[start + len(module) :]
         changed = True
     # Validate result syntax basics and idempotency.
     return {
@@ -269,7 +308,10 @@ def _parse_top_module_ports(text: str) -> tuple[Optional[str], dict]:
     name = m.group(1)
     header = m.group(2)
     ports = {}
-    for pm in re.finditer(r"\b(input|output|inout)\b\s*(?:wire|reg|logic)?\s*(?:signed)?\s*(?:\[[^\]]+\]\s*)?([A-Za-z_]\w*)", header):
+    for pm in re.finditer(
+        r"\b(input|output|inout)\b\s*(?:wire|reg|logic)?\s*(?:signed)?\s*(?:\[[^\]]+\]\s*)?([A-Za-z_]\w*)",
+        header,
+    ):
         ports[pm.group(2)] = pm.group(1)
     if not ports:
         # Non-ANSI port list: collect names then default direction unknown
@@ -280,16 +322,21 @@ def _parse_top_module_ports(text: str) -> tuple[Optional[str], dict]:
 
 def parse_sim_time_ns(value: str) -> float:
     if not isinstance(value, str) or not value.strip():
-        raise SocError("BAD_ARGUMENT", "--time 需要带单位的正值，例如 201us / 20ms / 500ns",
-                       stage="parse")
+        raise SocError(
+            "BAD_ARGUMENT",
+            "--time requires a positive value with unit, e.g. 201us / 20ms / 500ns",
+            stage="parse",
+        )
     m = re.fullmatch(r"\s*([0-9]+(?:\.[0-9]+)?)\s*(ns|us|ms|s)\s*", value)
     if not m:
-        raise SocError("BAD_ARGUMENT",
-                       f"非法 --time '{value}'：必须为带单位的正值（ns/us/ms/s）",
-                       stage="parse")
+        raise SocError(
+            "BAD_ARGUMENT",
+            f"Invalid --time '{value}': must be a positive value with unit (ns/us/ms/s)",
+            stage="parse",
+        )
     num = float(m.group(1))
     if num <= 0:
-        raise SocError("BAD_ARGUMENT", f"--time 必须为正数: {value}", stage="parse")
+        raise SocError("BAD_ARGUMENT", f"--time must be positive: {value}", stage="parse")
     mult = {"ns": 1.0, "us": 1e3, "ms": 1e6, "s": 1e9}[m.group(2)]
     return num * mult
 
@@ -297,50 +344,82 @@ def parse_sim_time_ns(value: str) -> float:
 def validate_firmware(raw: bytes, spec, *, path: str = "fw.bin") -> dict:
     """Validate raw ARM firmware image header vectors/range (R10/A18)."""
     if not raw:
-        raise SocError("ARTIFACT_INVALID", "固件为空（0 字节），拒绝仿真", stage="firmware",
-                       target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            "Firmware is empty (0 bytes), refusing to simulate",
+            stage="firmware",
+            target=spec.id,
+        )
     # Reject text HEX masquerading as BIN
     sample = raw[:4096]
     is_text = b"\x00" not in sample and all(b in b"0123456789abcdefABCDEF: \t\r\n" for b in sample)
     if sample.lstrip().startswith(b":") or (is_text and b"\n" in sample):
-        raise SocError("BAD_FORMAT",
-                       "检测到文本 HEX 内容；首期仅支持原始 BIN，不把文本 HEX 当 BIN",
-                       stage="firmware", target=spec.id,
-                       next="使用 objcopy -O binary 生成原始 BIN")
+        raise SocError(
+            "BAD_FORMAT",
+            "Text HEX content detected; only raw BIN is supported initially, text HEX is not treated as BIN",
+            stage="firmware",
+            target=spec.id,
+            next="Use objcopy -O binary to produce a raw BIN",
+        )
     if len(raw) > spec.irom.size:
-        raise SocError("ARTIFACT_INVALID",
-                       f"固件大小 {len(raw)} B 超过 IROM 容量 {spec.irom.size} B",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            f"Firmware size {len(raw)} B exceeds IROM capacity {spec.irom.size} B",
+            stage="firmware",
+            target=spec.id,
+        )
     if len(raw) < 8:
-        raise SocError("ARTIFACT_INVALID", "固件小于 8 字节，无法包含 MSP 与复位向量",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            "Firmware is smaller than 8 bytes and cannot contain MSP and reset vector",
+            stage="firmware",
+            target=spec.id,
+        )
     msp = int.from_bytes(raw[0:4], "little")
     reset = int.from_bytes(raw[4:8], "little")
     if msp % 8 != 0:
-        raise SocError("ARTIFACT_INVALID",
-                       f"初始 MSP 0x{msp:08X} 未 8 字节对齐",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            f"Initial MSP 0x{msp:08X} is not 8-byte aligned",
+            stage="firmware",
+            target=spec.id,
+        )
     if not (spec.iram.base <= msp <= spec.iram.base + spec.iram.size):
-        raise SocError("ARTIFACT_INVALID",
-                       f"初始 MSP 0x{msp:08X} 不在 IRAM 合法范围 "
-                       f"[0x{spec.iram.base:08X}, 0x{spec.iram.base + spec.iram.size:08X}]",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            f"Initial MSP 0x{msp:08X} is outside the valid IRAM range "
+            f"[0x{spec.iram.base:08X}, 0x{spec.iram.base + spec.iram.size:08X}]",
+            stage="firmware",
+            target=spec.id,
+        )
     if (reset & 1) == 0:
-        raise SocError("ARTIFACT_INVALID",
-                       f"复位向量 0x{reset:08X} 为偶数（缺少 Thumb 位），拒绝仿真",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            f"Reset vector 0x{reset:08X} is even (missing Thumb bit), refusing to simulate",
+            stage="firmware",
+            target=spec.id,
+        )
     reset_addr = reset & ~1
     if not (spec.irom.base <= reset_addr < spec.irom.base + spec.irom.size):
-        raise SocError("ARTIFACT_INVALID",
-                       f"复位向量地址 0x{reset_addr:08X} 超出 IROM 范围",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            f"Reset vector address 0x{reset_addr:08X} is outside IROM range",
+            stage="firmware",
+            target=spec.id,
+        )
     if reset_addr >= len(raw):
-        raise SocError("ARTIFACT_INVALID",
-                       f"复位向量地址 0x{reset_addr:08X} 超出固件映像长度 {len(raw)} B",
-                       stage="firmware", target=spec.id)
+        raise SocError(
+            "ARTIFACT_INVALID",
+            f"Reset vector address 0x{reset_addr:08X} is outside firmware image length {len(raw)} B",
+            stage="firmware",
+            target=spec.id,
+        )
     return {
-        "path": path, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
-        "msp": f"0x{msp:08X}", "reset_vector": f"0x{reset:08X}",
+        "path": path,
+        "size": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "msp": f"0x{msp:08X}",
+        "reset_vector": f"0x{reset:08X}",
         "reset_address": f"0x{reset_addr:08X}",
         "irom": {"base": f"0x{spec.irom.base:08X}", "size": spec.irom.size},
         "iram": {"base": f"0x{spec.iram.base:08X}", "size": spec.iram.size},
@@ -357,30 +436,42 @@ PRELOAD_EXPERIMENT = {
     "model_sha256": "dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364",
     "environment": "hqbuddy 3.74.0 + HqFpga 3.1.1 FT122026 + ModelSim SE-64 2020.4",
     "status": "unavailable",
-    "summary": "当前加密模型未提供可验证的公开固件预载接口",
+    "summary": "The current encrypted model provides no verifiable public firmware preload interface",
     "checks": [
-        {"name": "encrypted model compile/load",
-         "command": "vlog -work XiST_SHARK xsSTAR.vp / vopt -L XiST_SHARK",
-         "result": "0 errors; module xsSTAR compiled and bound from XiST_SHARK (vopt: Loading module XiST_SHARK.xsSTAR)"},
-        {"name": "public hierarchy introspection",
-         "command": "find instances -r /tb_star/*",
-         "result": "u_star 实例类型为 xsSTAR；周围仅有工程包装器模块，无公开预载模块"},
-        {"name": "protected internal objects",
-         "command": "find signals /tb_star/dut/core_inst/inst/u_star/*",
-         "result": "仅返回 133 个顶层端口信号，无任何内部寄存器/存储器/预载钩子可见"},
-        {"name": "memory object discovery",
-         "command": "mem list; mem list -r",
-         "result": "空列表：模型内无可通过公开 ModelSim 接口访问的 memory 对象"},
-        {"name": "model interface review",
-         "result": "参数均为配置项；SRAMTEST[79:0]/SRAMRDATA[31:0] 为未公开地址/数据协议的测试端口；"
-                   "未发现文档化的 mem load/$readmemh 钩子或 IROM/IRAM 预载入口"},
+        {
+            "name": "encrypted model compile/load",
+            "command": "vlog -work XiST_SHARK xsSTAR.vp / vopt -L XiST_SHARK",
+            "result": "0 errors; module xsSTAR compiled and bound from XiST_SHARK (vopt: Loading module XiST_SHARK.xsSTAR)",
+        },
+        {
+            "name": "public hierarchy introspection",
+            "command": "find instances -r /tb_star/*",
+            "result": "u_star instance type is xsSTAR; only project wrapper modules around it, no public preload module",
+        },
+        {
+            "name": "protected internal objects",
+            "command": "find signals /tb_star/dut/core_inst/inst/u_star/*",
+            "result": "Returns only 133 top-level port signals; no internal registers/memories/preload hooks are visible",
+        },
+        {
+            "name": "memory object discovery",
+            "command": "mem list; mem list -r",
+            "result": "Empty list: no memory objects inside the model accessible through public ModelSim interfaces",
+        },
+        {
+            "name": "model interface review",
+            "result": "Parameters are all configuration items; SRAMTEST[79:0]/SRAMRDATA[31:0] are test ports with an undocumented address/data protocol; "
+            "no documented mem load/$readmemh hook or IROM/IRAM preload entry was found",
+        },
     ],
-    "conclusion": ("无法在不假设内部层级、不绕过 P1735 保护的前提下执行并读回固件预载；"
-                   "本环境 firmware 模式按设计返回 PRELOAD_UNAVAILABLE (exit 3)。"),
+    "conclusion": (
+        "Firmware preload cannot be performed and read back without assuming internal hierarchy or bypassing P1735 protection; "
+        "in this environment firmware mode returns PRELOAD_UNAVAILABLE (exit 3) by design."
+    ),
     "vendor_request": [
-        "公开受支持的内存初始化方式（如 $readmemh/mem load 钩子、参数或公开端口协议）",
-        "IROM 0x00000000 (2 MiB) / IRAM 0x20000000 (128 KiB) 的可写映射、地址偏移与复位行为说明",
-        "可验证的读回接口与授权说明（不要求明文核心源码）",
+        "Publicly supported memory initialization method (e.g. $readmemh/mem load hook, parameter, or public port protocol)",
+        "Writable mapping, address offsets, and reset behavior for IROM 0x00000000 (2 MiB) / IRAM 0x20000000 (128 KiB)",
+        "Verifiable read-back interface and licensing terms (plaintext core source not required)",
     ],
 }
 
@@ -397,15 +488,18 @@ def preload_capability(*, cfg=None, root=None, runner=None) -> dict:
     v = tools_mod.resolve_hqfpga(cfg)
     model = ""
     if v:
-        model = os.path.join(v["path"], "build", "common", "sim", "verilog",
-                             "XIST", "shark", "xsSTAR.vp")
+        model = os.path.join(
+            v["path"], "build", "common", "sim", "verilog", "XIST", "shark", "xsSTAR.vp"
+        )
     return {
         "available": False,
         "code": "PRELOAD_UNAVAILABLE",
-        "message": "当前模型未提供可验证的预载接口",
+        "message": "The current model provides no verifiable preload interface",
         "model": model if os.path.isfile(model) else "",
-        "fix": ("模型冒烟与已有固件验证按文档继续；固件执行需厂商提供公开内存初始化接口/地址映射，"
-                "或提供支持公开预载接口的模型版本"),
+        "fix": (
+            "Model smoke tests and existing firmware validation continue per docs; firmware execution requires the vendor to provide a public memory initialization interface/address map, "
+            "or a model version supporting a public preload interface"
+        ),
         "experiment": PRELOAD_EXPERIMENT,
     }
 
@@ -414,14 +508,19 @@ def preload_capability(*, cfg=None, root=None, runner=None) -> dict:
 # Testbench generation and simulation
 # ---------------------------------------------------------------------------
 
-def _generate_tb(top_module: str, ports: dict, *, sim_end_ns: float,
-                 trace_file: str = "uart_trace.txt") -> str:
+
+def _generate_tb(
+    top_module: str, ports: dict, *, sim_end_ns: float, trace_file: str = "uart_trace.txt"
+) -> str:
     required = ("CLK_IN", "RST_N", "UART0_TX", "UART0_RX", "SWD_CLK", "SWD_IO")
     missing = [p for p in required if p not in ports]
     if missing:
-        raise SocError("SIM_MISMATCH",
-                       f"包装器顶层 {top_module} 缺少必需端口: {', '.join(missing)}",
-                       stage="tb", next="使用 ex4_uart 的官方 STAR 包装器")
+        raise SocError(
+            "SIM_MISMATCH",
+            f"Wrapper top module {top_module} is missing required ports: {', '.join(missing)}",
+            stage="tb",
+            next="Use the official STAR wrapper from ex4_uart",
+        )
     civil_lines = []
     connections = []
     declared = set()
@@ -549,8 +648,12 @@ def _log_has_error(text: str) -> list[str]:
     errs = []
     for line in text.splitlines():
         s = line.strip()
-        if re.search(r"\*\*\s*(Error|Fatal)\b", s) or re.search(r"\bFatal\s*:", s) or \
-                re.search(r"^\s*Error\s*:", s) or "TB_ERROR" in s:
+        if (
+            re.search(r"\*\*\s*(Error|Fatal)\b", s)
+            or re.search(r"\bFatal\s*:", s)
+            or re.search(r"^\s*Error\s*:", s)
+            or "TB_ERROR" in s
+        ):
             # Ignore summary lines like "Errors: 0"
             if re.search(r"\bErrors?\s*:\s*0\b", s, re.I):
                 continue
@@ -566,112 +669,175 @@ def _read_log_text(path: str) -> str:
         return ""
 
 
-def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
-                 fw_path: Optional[str] = None, expect: Optional[str] = None,
-                 tb_path: Optional[str] = None, baud: Optional[int] = None,
-                 time_str: str = "201us", timeout: int = 300,
-                 cfg: Optional[dict] = None, root: Optional[str] = None,
-                 runner=None) -> dict:
+def run_star_sim(
+    project: project_mod.Project,
+    *,
+    mode: str = "smoke",
+    fw_path: Optional[str] = None,
+    expect: Optional[str] = None,
+    tb_path: Optional[str] = None,
+    baud: Optional[int] = None,
+    time_str: str = "201us",
+    timeout: int = 300,
+    cfg: Optional[dict] = None,
+    root: Optional[str] = None,
+    runner=None,
+) -> dict:
     cfg = cfg or config_mod.load_config()
     runner = runner or runner_mod.get_runner()
     if mode not in ("smoke", "firmware"):
-        raise SocError("BAD_ARGUMENT", f"未知 sim --mode '{mode}'（smoke|firmware）",
-                       stage="parse")
+        raise SocError(
+            "BAD_ARGUMENT", f"Unknown sim --mode '{mode}' (smoke|firmware)", stage="parse"
+        )
     if project.target_id != "sk7z80":
-        raise SocError("UNSUPPORTED",
-                       f"目标 {project.target_id} 的加密 STAR 仿真尚未开放/验证",
-                       stage="sim", target=project.target_id,
-                       next="当前仅 sk7z80 采用官方 xsSTAR.vp；30K/50K 未验证不宣传支持")
+        raise SocError(
+            "UNSUPPORTED",
+            f"Encrypted STAR simulation for target {project.target_id} is not yet available/verified",
+            stage="sim",
+            target=project.target_id,
+            next="Currently only sk7z80 uses the official xsSTAR.vp; 30K/50K are unverified and not advertised as supported",
+        )
     if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0:
-        raise SocError("BAD_ARGUMENT", "--timeout 必须为正整数秒", stage="parse")
+        raise SocError(
+            "BAD_ARGUMENT", "--timeout must be a positive integer number of seconds", stage="parse"
+        )
     sim_end_ns = parse_sim_time_ns(time_str)
     if mode == "smoke":
         if fw_path or expect is not None:
-            raise SocError("BAD_ARGUMENT", "smoke 模式禁止传 --fw/--expect",
-                           stage="parse")
+            raise SocError(
+                "BAD_ARGUMENT", "smoke mode does not accept --fw/--expect", stage="parse"
+            )
     else:
         if not fw_path:
-            raise SocError("BAD_ARGUMENT", "firmware 模式需要 --fw <fw.bin>", stage="parse")
+            raise SocError("BAD_ARGUMENT", "firmware mode requires --fw <fw.bin>", stage="parse")
         if expect is None or expect == "":
-            raise SocError("BAD_ARGUMENT", "firmware 模式需要非空 --expect 文本", stage="parse")
+            raise SocError(
+                "BAD_ARGUMENT", "firmware mode requires non-empty --expect text", stage="parse"
+            )
         fw_abs = os.path.abspath(fw_path)
         if not os.path.isfile(fw_abs):
-            raise SocError("BAD_ARGUMENT", f"固件文件不存在: {fw_path}", stage="firmware")
+            raise SocError(
+                "BAD_ARGUMENT", f"Firmware file does not exist: {fw_path}", stage="firmware"
+            )
         raw = open(fw_abs, "rb").read()
         fw_info = validate_firmware(raw, project.spec, path=fw_abs)
     # Preflight (for firmware, validate firmware BEFORE probing preload so bad
     # images get deterministic input errors even if model lacks preload).
-    checks = preflight.require_checks(project, "smoke", command="sim", mode=mode,
-                                      cfg=cfg, root=root, runner=runner)
+    checks = preflight.require_checks(
+        project, "smoke", command="sim", mode=mode, cfg=cfg, root=root, runner=runner
+    )
     if mode == "firmware":
         pre = preload_capability(cfg=cfg, root=root, runner=runner)
         if not pre.get("available"):
-            raise SocError(pre.get("code") or "PRELOAD_UNAVAILABLE",
-                           pre.get("message") or "当前模型未提供可验证的预载接口",
-                           stage="preload", target="sk7z80", mode="firmware",
-                           next="hqbuddy -soc sim --mode smoke",
-                           details={"preload": pre, "firmware": fw_info,
-                                    "model": pre.get("model", "")})
+            raise SocError(
+                pre.get("code") or "PRELOAD_UNAVAILABLE",
+                pre.get("message") or "The current model provides no verifiable preload interface",
+                stage="preload",
+                target="sk7z80",
+                mode="firmware",
+                next="hqbuddy -soc sim --mode smoke",
+                details={"preload": pre, "firmware": fw_info, "model": pre.get("model", "")},
+            )
         # Verified preload path is implemented below once a public interface exists.
-        raise SocError("PRELOAD_UNAVAILABLE",
-                       "预载接口尚未实现（无已验证公开接口）", stage="preload",
-                       target="sk7z80", mode="firmware")
+        raise SocError(
+            "PRELOAD_UNAVAILABLE",
+            "Preload interface is not implemented yet (no verified public interface)",
+            stage="preload",
+            target="sk7z80",
+            mode="firmware",
+        )
     # Resolve components from checks / environment
-    ms_check = next((c for c in checks if c.get("id") == "modelsim"), {})
     ms = simenv_mod.resolve_modelsim(cfg, runner=runner, avoid_roots=[project.root])
     if not ms.get("ok"):
-        raise SocError(ms.get("reason_code") or "TOOL_MISSING",
-                       ms.get("message") or "ModelSim 不可用", stage="modelsim",
-                       target="sk7z80", next=ms.get("fix", ""))
+        raise SocError(
+            ms.get("reason_code") or "TOOL_MISSING",
+            ms.get("message") or "ModelSim is unavailable",
+            stage="modelsim",
+            target="sk7z80",
+            next=ms.get("fix", ""),
+        )
     hq = tools_mod.hqfpga_component(cfg, purpose="fpga")
     if not hq.get("ok"):
-        raise SocError(hq.get("reason_code") or "TOOL_MISSING",
-                       hq.get("message") or "未找到 HqFpga 加密模型", stage="model",
-                       target="sk7z80", next=hq.get("fix", ""))
-    model = simenv_mod.model_info(hq.get("hqfpga_root") or (hq.get("version_dict") or {}).get("path", ""), "shark")
+        raise SocError(
+            hq.get("reason_code") or "TOOL_MISSING",
+            hq.get("message") or "HqFpga encrypted model not found",
+            stage="model",
+            target="sk7z80",
+            next=hq.get("fix", ""),
+        )
+    model = simenv_mod.model_info(
+        hq.get("hqfpga_root") or (hq.get("version_dict") or {}).get("path", ""), "shark"
+    )
     if not model.get("ok"):
-        raise SocError(model.get("reason_code") or "MODEL_MISSING",
-                       model.get("message") or "缺少官方加密模型 xsSTAR.vp",
-                       stage="model", target="sk7z80",
-                       next="修复 HqFpga 安装后重跑 hqbuddy -simlib")
+        raise SocError(
+            model.get("reason_code") or "MODEL_MISSING",
+            model.get("message") or "Missing official encrypted model xsSTAR.vp",
+            stage="model",
+            target="sk7z80",
+            next="Fix the HqFpga installation and re-run hqbuddy -simlib",
+        )
     # Never trust a model file located inside the project/work tree.
     try:
-        if os.path.commonpath([os.path.normcase(os.path.realpath(model["path"])),
-                               os.path.normcase(os.path.realpath(project.root))]) == \
-                os.path.normcase(os.path.realpath(project.root)):
-            raise SocError("MODEL_UNTRUSTED",
-                           f"加密模型位于工程目录内，拒绝使用工程内同名模型: {model['path']}",
-                           stage="model", target="sk7z80",
-                           next="仅使用所选 HqFpga 安装树中的官方 xsSTAR.vp 并重跑 -simlib")
+        if os.path.commonpath(
+            [
+                os.path.normcase(os.path.realpath(model["path"])),
+                os.path.normcase(os.path.realpath(project.root)),
+            ]
+        ) == os.path.normcase(os.path.realpath(project.root)):
+            raise SocError(
+                "MODEL_UNTRUSTED",
+                f"Encrypted model is inside the project directory; refusing to use a same-named model in the project: {model['path']}",
+                stage="model",
+                target="sk7z80",
+                next="Use only the official xsSTAR.vp from the selected HqFpga install tree and re-run -simlib",
+            )
     except ValueError:
         pass
     # Wrapper resolution & adaptation (in memory then temp file)
     wrapper_rel = project.data.get("wrapper") or project.spec.wrapper_relpath
     if not wrapper_rel:
-        raise SocError("PROJECT_INVALID", "工程未声明 STAR 包装器路径", stage="adapter")
+        raise SocError(
+            "PROJECT_INVALID", "Project does not declare a STAR wrapper path", stage="adapter"
+        )
     try:
         wrapper_path = project_mod._contained(project.root, wrapper_rel)
     except SocError as exc:
         raise SocError(exc.code, exc.message, stage="adapter", target="sk7z80")
     if not os.path.isfile(wrapper_path):
-        raise SocError("PROJECT_INVALID", f"缺少 STAR 包装器: {wrapper_path}",
-                       stage="adapter", target="sk7z80")
+        raise SocError(
+            "PROJECT_INVALID",
+            f"Missing STAR wrapper: {wrapper_path}",
+            stage="adapter",
+            target="sk7z80",
+        )
     orig_bytes = open(wrapper_path, "rb").read()
     orig_sha = hashlib.sha256(orig_bytes).hexdigest()
     wrapper_text = runner_mod.decode_output(orig_bytes)
     adapted = adapt_star_wrapper(wrapper_text, source_name=os.path.basename(wrapper_path))
     top_module, top_ports = _parse_top_module_ports(adapted["text"])
     if not top_module:
-        raise SocError("SIM_MISMATCH", "无法解析 STAR 包装器顶层模块声明", stage="adapter")
+        raise SocError(
+            "SIM_MISMATCH",
+            "Cannot parse STAR wrapper top-level module declaration",
+            stage="adapter",
+        )
     # Build TB (custom protocol or generated)
     if tb_path:
-        tb_src_text = open(tb_path, "r", encoding="utf-8", errors="replace").read() if os.path.isfile(tb_path) else ""
+        tb_src_text = (
+            open(tb_path, "r", encoding="utf-8", errors="replace").read()
+            if os.path.isfile(tb_path)
+            else ""
+        )
         if not tb_src_text:
-            raise SocError("BAD_ARGUMENT", f"TB 文件不存在或为空: {tb_path}", stage="tb")
+            raise SocError(
+                "BAD_ARGUMENT", f"TB file does not exist or is empty: {tb_path}", stage="tb"
+            )
         if not re.search(r"\bmodule\s+tb_star\b", _mask_verilog(tb_src_text)):
-            raise SocError("SIM_MISMATCH",
-                           "自定义 --tb 必须遵循约定协议：顶层模块 tb_star，并提供 uart_trace.txt 与 SIM_DONE 监测标记",
-                           stage="tb")
+            raise SocError(
+                "SIM_MISMATCH",
+                "Custom --tb must follow the agreed protocol: top-level module tb_star, providing uart_trace.txt and the SIM_DONE monitor marker",
+                stage="tb",
+            )
         tb_text = tb_src_text
         custom_tb = True
     else:
@@ -701,8 +867,8 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
         fh.write(tb_text)
 
     ms_env = tools_mod.make_local_env(
-        [ms.get("bin_dir") or ""], base_env=os.environ,
-        avoid_roots=[project.root, os.getcwd()])
+        [ms.get("bin_dir") or ""], base_env=os.environ, avoid_roots=[project.root, os.getcwd()]
+    )
     ms_env["MODELSIM"] = local_ini
     warnings: list[str] = []
     step_logs: list[str] = []
@@ -713,24 +879,43 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
         step_logs.append(lp)
         r = runner.run(argv, cwd=work_dir, env=ms_env, timeout=to, log_path=lp)
         if r.timed_out:
-            raise SocError("TIMEOUT", f"{name} 超时（{to}s），已终止进程树",
-                           stage=name, target="sk7z80", log=lp, mode=mode)
+            raise SocError(
+                "TIMEOUT",
+                f"{name} timed out ({to}s), process tree terminated",
+                stage=name,
+                target="sk7z80",
+                log=lp,
+                mode=mode,
+            )
         text = _read_log_text(lp) or (r.output or "")
         warnings.extend(_collect_warnings(text))
         errs = _log_has_error(text)
-        if re.search(r"license checkout|unable to checkout|checkout failed|licen[cs]e error|FLEXnet",
-                     text, re.I):
+        if re.search(
+            r"license checkout|unable to checkout|checkout failed|licen[cs]e error|FLEXnet",
+            text,
+            re.I,
+        ):
             detail = errs[0] if errs else ((text.strip().splitlines() or [""])[-1][:200])
-            raise SocError("LICENSE_UNAVAILABLE",
-                           f"ModelSim 授权失败（{name}）: {detail}",
-                           stage=name, target="sk7z80", log=lp, mode=mode,
-                           next="检查 ModelSim/QuestaSim 授权与许可环境变量（禁止自动安装商业组件）",
-                           warnings=warnings)
+            raise SocError(
+                "LICENSE_UNAVAILABLE",
+                f"ModelSim license checkout failed ({name}): {detail}",
+                stage=name,
+                target="sk7z80",
+                log=lp,
+                mode=mode,
+                next="Check ModelSim/QuestaSim licensing and license environment variables (commercial components are never installed automatically)",
+                warnings=warnings,
+            )
         if r.returncode != 0 or errs:
-            raise SocError("TOOL_FAILED",
-                           f"{name} 失败 (exit {r.returncode})" + (f": {errs[0]}" if errs else ""),
-                           stage=name, target="sk7z80", log=lp, mode=mode,
-                           warnings=warnings)
+            raise SocError(
+                "TOOL_FAILED",
+                f"{name} failed (exit {r.returncode})" + (f": {errs[0]}" if errs else ""),
+                stage=name,
+                target="sk7z80",
+                log=lp,
+                mode=mode,
+                warnings=warnings,
+            )
         return r
 
     try:
@@ -740,28 +925,44 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
         vopt = tools.get("vopt")
         vsim = tools.get("vsim")
         if not all((vlib, vlog, vopt, vsim)):
-            raise SocError("TOOL_MISSING", "ModelSim 工具不完整", stage="modelsim")
+            raise SocError("TOOL_MISSING", "ModelSim tools are incomplete", stage="modelsim")
         _step("vlib", [vlib, "work"], 120)
         _step("vlog_wrapper", [vlog, "-work", "work", adapted_path], 300)
         _step("vlog_tb", [vlog, "-work", "work", tb_work_path], 300)
         # Explicit optimization step (checks exit code and transcript errors).
         opt_name = "sim_opt"
-        _step("vopt", [vopt, "-work", "work", "-L", "XiST_SHARK",
-                       "-o", opt_name, "work.tb_star"], 600)
+        _step(
+            "vopt", [vopt, "-work", "work", "-L", "XiST_SHARK", "-o", opt_name, "work.tb_star"], 600
+        )
         run_time_arg = time_str
         do_file = os.path.join(work_dir, "run_sim.do")
         with open(do_file, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(f"run {run_time_arg}\nquit -f\n")
-        vsim_args = [vsim, "-c", "-t", "1ns", "-L", "XiST_SHARK",
-                     "+notimingchecks", opt_name, "-do", do_file]
+        vsim_args = [
+            vsim,
+            "-c",
+            "-t",
+            "1ns",
+            "-L",
+            "XiST_SHARK",
+            "+notimingchecks",
+            opt_name,
+            "-do",
+            do_file,
+        ]
         _step("vsim", vsim_args, timeout)
         trace_work = os.path.join(work_dir, "uart_trace.txt")
         trace_saved = os.path.join(keep_dir, "uart_trace.txt")
         if not os.path.isfile(trace_work):
-            raise SocError("ASSERTION_FAILED",
-                           "仿真未生成 uart_trace.txt（TB 未遵循监测协议或未运行）",
-                           stage="vsim", target="sk7z80", mode=mode,
-                           log=os.path.join(logs_dir, "vsim.log"), warnings=warnings)
+            raise SocError(
+                "ASSERTION_FAILED",
+                "Simulation did not generate uart_trace.txt (TB did not follow the monitor protocol or did not run)",
+                stage="vsim",
+                target="sk7z80",
+                mode=mode,
+                log=os.path.join(logs_dir, "vsim.log"),
+                warnings=warnings,
+            )
         shutil.copyfile(trace_work, trace_saved)
         trace = _parse_trace_file(trace_saved)
         vsim_log = os.path.join(logs_dir, "vsim.log")
@@ -770,46 +971,83 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
         # Assertions on smoke/firmware evidence
         reset_ns = trace.get("reset_release_ns")
         if not reset_ns or reset_ns <= 0:
-            raise SocError("ASSERTION_FAILED", "仿真未观察到复位释放标记",
-                           stage="vsim", target="sk7z80", mode=mode,
-                           log=vsim_log, warnings=warnings)
+            raise SocError(
+                "ASSERTION_FAILED",
+                "Simulation did not observe the reset release marker",
+                stage="vsim",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+                warnings=warnings,
+            )
         clock_edges = trace.get("clock_edges")
         if not clock_edges or clock_edges <= 0:
-            raise SocError("ASSERTION_FAILED",
-                           f"仿真时钟未运行（clock_edges={clock_edges}）",
-                           stage="vsim", target="sk7z80", mode=mode,
-                           log=vsim_log, warnings=warnings)
+            raise SocError(
+                "ASSERTION_FAILED",
+                f"Simulation clock is not running (clock_edges={clock_edges})",
+                stage="vsim",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+                warnings=warnings,
+            )
         tb_end = trace.get("tb_end_ns")
         if tb_end is None or tb_end + 1e-6 < sim_end_ns:
-            raise SocError("ASSERTION_FAILED",
-                           f"仿真未达到指定时间（TB_END={tb_end}ns < 目标 {sim_end_ns}ns，可能提前退出）",
-                           stage="vsim", target="sk7z80", mode=mode,
-                           log=vsim_log, warnings=warnings)
+            raise SocError(
+                "ASSERTION_FAILED",
+                f"Simulation did not reach the specified time (TB_END={tb_end}ns < target {sim_end_ns}ns, may have exited early)",
+                stage="vsim",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+                warnings=warnings,
+            )
         if not sim_done:
-            raise SocError("ASSERTION_FAILED",
-                           "本次 vsim transcript 缺少 SIM_DONE 结束标记（提前退出或旧日志伪造）",
-                           stage="vsim", target="sk7z80", mode=mode,
-                           log=vsim_log, warnings=warnings)
+            raise SocError(
+                "ASSERTION_FAILED",
+                "This vsim transcript is missing the SIM_DONE end marker (early exit or forged stale log)",
+                stage="vsim",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+                warnings=warnings,
+            )
         tx_final = trace.get("tx_final", "x")
         if tx_final not in ("0", "1"):
-            raise SocError("ASSERTION_FAILED",
-                           f"仿真终点 TX 为 {tx_final.upper()}（未知四态，不能判为 smoke 通过）",
-                           stage="vsim", target="sk7z80", mode=mode,
-                           log=vsim_log, warnings=warnings)
+            raise SocError(
+                "ASSERTION_FAILED",
+                f"Simulation final TX is {tx_final.upper()} (unknown four-state value, cannot pass smoke)",
+                stage="vsim",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+                warnings=warnings,
+            )
         decode_baud = float(baud or _detect_wrapper_baud(wrapper_text))
-        dec = decode_uart_8n1(trace["events"], baud=decode_baud,
-                              start_ns=reset_ns, end_ns=tb_end)
+        dec = decode_uart_8n1(trace["events"], baud=decode_baud, start_ns=reset_ns, end_ns=tb_end)
         # For this target, X/Z on TX after reset release is a verification failure.
         if dec.xz_events:
-            raise SocError("ASSERTION_FAILED",
-                           dec.errors[0] if dec.errors else "TX 线上出现 X/Z",
-                           stage="uart", target="sk7z80", mode=mode,
-                           log=vsim_log, warnings=warnings, details={"uart": dec.to_dict()})
+            raise SocError(
+                "ASSERTION_FAILED",
+                dec.errors[0] if dec.errors else "X/Z appeared on TX line",
+                stage="uart",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+                warnings=warnings,
+                details={"uart": dec.to_dict()},
+            )
         expected_sha = orig_sha
         post_orig_sha = hashlib.sha256(open(wrapper_path, "rb").read()).hexdigest()
         if post_orig_sha != expected_sha:
-            raise SocError("ASSERTION_FAILED", "仿真过程中原包装器文件被修改（应仅适配临时副本）",
-                           stage="adapter", target="sk7z80", mode=mode, log=vsim_log)
+            raise SocError(
+                "ASSERTION_FAILED",
+                "Original wrapper file was modified during simulation (only a temporary copy should be adapted)",
+                stage="adapter",
+                target="sk7z80",
+                mode=mode,
+                log=vsim_log,
+            )
         summary = {
             "schema": 1,
             "command": "sim",
@@ -819,7 +1057,9 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
             "exit_code": 0,
             "code": "OK",
             "stage": "sim",
-            "message": "加密模型冒烟通过（smoke_pass；firmware_verified=false）" if mode == "smoke" else "",
+            "message": "Encrypted model smoke passed (smoke_pass; firmware_verified=false)"
+            if mode == "smoke"
+            else "",
             "smoke_pass": mode == "smoke",
             "firmware_verified": False,
             "timing_checked": False,
@@ -843,12 +1083,17 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
                 "source_unchanged": True,
             },
             "model": {
-                "path": model["path"], "sha256": model["sha256"],
-                "family": "shark", "library": "XiST_SHARK",
-                "binding": ("Loaded module XiST_SHARK.xsSTAR from vopt log; temporary work library "
-                            "contains no xsSTAR module") if "Loading module XiST_SHARK.xsSTAR" in (
-                                _read_log_text(os.path.join(logs_dir, "vopt.log")) or "")
-                           else "work library contains no xsSTAR module; elaborated against XiST_SHARK via -L",
+                "path": model["path"],
+                "sha256": model["sha256"],
+                "family": "shark",
+                "library": "XiST_SHARK",
+                "binding": (
+                    "Loaded module XiST_SHARK.xsSTAR from vopt log; temporary work library "
+                    "contains no xsSTAR module"
+                )
+                if "Loading module XiST_SHARK.xsSTAR"
+                in (_read_log_text(os.path.join(logs_dir, "vopt.log")) or "")
+                else "work library contains no xsSTAR module; elaborated against XiST_SHARK via -L",
             },
             "uart": dec.to_dict(),
             "baud": decode_baud,
@@ -866,8 +1111,13 @@ def run_star_sim(project: project_mod.Project, *, mode: str = "smoke",
             "warnings": warnings,
             "log": os.path.join(keep_dir, "sim_manifest.json"),
             "tools": checks,
-            "artifacts": [{"path": trace_saved.replace("\\", "/"), "size": os.path.getsize(trace_saved),
-                           "sha256": artifacts.sha256_file(trace_saved)}],
+            "artifacts": [
+                {
+                    "path": trace_saved.replace("\\", "/"),
+                    "size": os.path.getsize(trace_saved),
+                    "sha256": artifacts.sha256_file(trace_saved),
+                }
+            ],
         }
         with open(os.path.join(keep_dir, "sim_manifest.json"), "w", encoding="utf-8") as fh:
             json.dump(summary, fh, indent=2, ensure_ascii=False)

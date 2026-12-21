@@ -4,30 +4,30 @@
 #include "watchdog.h"
 
 
-/*看门狗初始化*/
+/*Watchdog initialization*/
 void watchdog_init(void)
 {
 	WatchDog_DeInit();
 	
-	WatchDog_Unlock();	//解锁看门狗
-	WatchDog_Set_Counter(50000000);	//设置看门狗加载值 设置为为50000000(2s内就要喂狗,PCLK=25M)
-	WatchDog_Config(WDG_RST_Output_Enable,WDG_CNT_INT_Enable);	//使能开门狗复位输出和计数器中断
-	WatchDog_Lock();	//锁定看门狗
+	WatchDog_Unlock();	//Unlock watchdog
+	WatchDog_Set_Counter(50000000);	//Set watchdog load value to 50000000 (must feed within 2s, PCLK=25M)
+	WatchDog_Config(WDG_RST_Output_Enable,WDG_CNT_INT_Enable);	//Enable watchdog reset output and counter interrupt
+	WatchDog_Lock();	//Lock watchdog
 }
 
-/*看门狗中断服务函数*/
+/*Watchdog interrupt service routine*/
 void NMI_Handler(void)
 {
-	/*LED2亮灭控制*/
+	/*LED2 on/off control*/
 	GPIO_TogglePin(STAR_GPIO0, GPIO_Pin_0);	
-	//WatchDog_Interrupt_Clear();	//清除中断---如果需要产生系统复位，则不要清除中断 在中断产生后会进行系统复位
+	//WatchDog_Interrupt_Clear();	//Clear interrupt---if a system reset is needed, do not clear the interrupt; a system reset occurs after the interrupt is generated
 }
 
-/*看门狗喂狗函数*/
+/*Watchdog feed function*/
 void watchdog_feed(uint32_t reload)
 {
 	WatchDog_Unlock();
-	WatchDog_Set_Counter(reload); //重新设置reload值进行喂狗
+	WatchDog_Set_Counter(reload); //Write the reload value again to feed the watchdog
 	WatchDog_Lock();
 }
 
@@ -38,10 +38,10 @@ void watchdog_test(void)
 	
 	while(1)
 	{
-		loadnum=WatchDog_Get_CurrentCounter(); //获取看门狗当前计数值，如果计数值快要为0 则重新喂狗，在看门狗计数值为0前要喂狗 否则会复位
+		loadnum=WatchDog_Get_CurrentCounter(); //Get the current watchdog counter value; if it is close to 0, feed the watchdog again before it reaches 0, otherwise a reset occurs
 		if(loadnum<500)
 		{		
-			//watchdog_feed(50000000);	//喂狗-不喂狗会进行复位
+			//watchdog_feed(50000000);	//Feed watchdog; otherwise a reset occurs
 		}
 	}	
 }

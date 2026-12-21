@@ -1,16 +1,16 @@
 """Host the installed HQWave in an independent process."""
+
 import argparse
 import ctypes
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from . import launcher
-
 
 PATTERNS = ("*.vcd", "hqins_run/hq_import/*.vcd", "hqins_x/run_*/capture_*/signals.vcd")
 
@@ -26,9 +26,11 @@ def selection(paths, pick=False):
         elif len(paths) == 1 and (p.is_dir() or (p.is_file() and p.suffix.lower() == ".hqprj")):
             root = p if p.is_dir() else p.parent
         else:
-            raise ValueError(f"请指定已有的 VCD 文件，或单个工程、目录。收到 {item}")
+            raise ValueError(
+                f"Specify an existing VCD file, or a single project or directory. Got {item}"
+            )
     if pick and files:
-        raise ValueError("--pick 仅接受工程或目录。")
+        raise ValueError("--pick only accepts a project or directory.")
     return dict(root=str(root), files=list(map(str, files)), pick=pick, patterns=PATTERNS)
 
 
@@ -64,7 +66,9 @@ def launch(version, options):
     home = Path(version["path"]) / "build/HqInsight/instrumentor"
     for part in ("python36.dll", "lib/hqwave2/hqwave_manager.pyc", "lib/library.zip"):
         if not (home / part).is_file():
-            raise ValueError(f"缺少 HQWave 运行组件 {home / part}，请切换 HqFPGA 版本。")
+            raise ValueError(
+                f"Missing HQWave runtime component {home / part}; switch the HqFPGA version."
+            )
     host = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     viewer = Path(__file__).resolve().parents[1] / "templates/hqwave.py"
     with tempfile.TemporaryDirectory(prefix="hqwave_") as folder:
@@ -77,9 +81,14 @@ def launch(version, options):
         if bundle:
             ctypes.windll.kernel32.SetDllDirectoryW(None)
         try:
-            proc = subprocess.Popen([host, "-NoProfile", "-NonInteractive", "-Command", _HOST],
-                                    cwd=home, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+            proc = subprocess.Popen(
+                [host, "-NoProfile", "-NonInteractive", "-Command", _HOST],
+                cwd=home,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
         finally:
             if bundle:
                 ctypes.windll.kernel32.SetDllDirectoryW(bundle)
@@ -93,31 +102,48 @@ def launch(version, options):
             if time.monotonic() > deadline:
                 proc.terminate()
                 proc.wait()
-                raise ValueError("HQWave 启动超时，请检查安装及波形大小。")
+                raise ValueError(
+                    "HQWave startup timed out; check the installation and waveform size."
+                )
             time.sleep(0.05)
         if not ready.exists():
             log = Path(folder) / "error"
-            detail = log.read_text(encoding="utf8")[-1000:] if log.exists() else f"退出码 {proc.returncode}"
-            raise ValueError(f"HQWave 启动失败。{detail}")
+            detail = (
+                log.read_text(encoding="utf8")[-1000:]
+                if log.exists()
+                else f"exit code {proc.returncode}"
+            )
+            raise ValueError(f"HQWave failed to start. {detail}")
         return json.loads(ready.read_text(encoding="utf8"))
 
 
+HELP_TEXT = """Usage: hqbuddy -wave [--pick] [project.hqprj | directory | file.vcd ...]
+Opens the latest waveform by default; --pick selects files manually. Multiple VCD files can be opened at once.
+Window shortcuts    Ctrl+O Add file    Ctrl+L Open latest    F5 Reload    Ctrl+W Close current tab"""
+
+
+def help_text() -> str:
+    return HELP_TEXT + "\n"
+
+
 def run(args):
-    help_text = """Usage: hqbuddy -wave [--pick] [工程.hqprj | 目录 | 文件.vcd ...]
-默认打开最新波形，--pick 手动选择文件。可一次打开多个 VCD。
-窗口快捷键    Ctrl+O 添加文件    Ctrl+L 打开最新    F5 重载    Ctrl+W 关闭当前页"""
+    text = HELP_TEXT
     if "-h" in args or "--help" in args:
-        print(help_text)
+        print(text)
         return
-    parser = argparse.ArgumentParser(prog="hqbuddy -wave", allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        prog="hqbuddy -wave",
+        formatter_class=lambda prog: argparse.HelpFormatter(prog, width=100),
+        allow_abbrev=False,
+    )
     parser.add_argument("paths", nargs="*")
     parser.add_argument("--pick", action="store_true")
     opts, unknown = parser.parse_known_intermixed_args(args)
     if unknown:
-        sys.exit(f"Error: 无法识别选项 {unknown[0]}\n{help_text}")
+        sys.exit(f"Error: Unknown option {unknown[0]}\n{text}")
     try:
         options = selection(opts.paths, opts.pick)
         opened = launch(launcher.require_hqfpga_version(), options)
     except (ValueError, OSError) as exc:
         sys.exit(f"Error: {exc}")
-    print("[OK] HQWave 已启动", *(opened or ["请选择 VCD 文件。"]))
+    print("[OK] HQWave launched", *(opened or ["Please select a VCD file."]))

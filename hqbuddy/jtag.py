@@ -14,10 +14,8 @@ svf.log copy and TDO values for reproduction.
 """
 
 import ctypes
-import glob
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -48,8 +46,7 @@ class Lock:
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        payload = json.dumps({"pid": os.getpid(), "op": self.op,
-                              "time": time.time()}).encode()
+        payload = json.dumps({"pid": os.getpid(), "op": self.op, "time": time.time()}).encode()
         deadline = time.time() + 0  # single attempt; stale handled below
         while True:
             try:
@@ -67,18 +64,22 @@ class Lock:
             pid = holder.get("pid")
             age = time.time() - holder.get("time", 0)
             if pid and _pid_alive(pid):
-                print(f"Error: {self.op} 锁被占用: {self.path}")
-                print(f"       持有者 pid={pid}（{age:.0f}s 前, op={holder.get('op')}）仍存活——"
-                      "等它结束或手动删除锁文件。")
+                print(f"Error: {self.op} lock is held: {self.path}")
+                print(
+                    f"       holder pid={pid} ({age:.0f}s ago, op={holder.get('op')}) is still alive--"
+                    "wait for it to finish or delete the lock file manually."
+                )
                 sys.exit(1)
             # dead holder or corrupt lock: reclaim
-            print(f"Warning: 回收失效的 {self.op} 锁（pid={pid} 已不存在）: {self.path}")
+            print(
+                f"Warning: reclaiming stale {self.op} lock (pid={pid} no longer exists): {self.path}"
+            )
             try:
                 os.unlink(self.path)
             except OSError:
                 pass
             if time.time() > deadline + 3:
-                print(f"Error: {self.op} 锁无法回收: {self.path}")
+                print(f"Error: cannot reclaim {self.op} lock: {self.path}")
                 sys.exit(1)
             deadline = time.time()
             time.sleep(0.2)
@@ -151,16 +152,22 @@ def _log(session: str | None, name: str, text: str) -> None:
     if not session:
         return
     try:
-        with open(os.path.join(session, name), "a", encoding="utf-8",
-                  errors="replace", newline="") as f:
+        with open(
+            os.path.join(session, name), "a", encoding="utf-8", errors="replace", newline=""
+        ) as f:
             f.write(text.rstrip("\r\n") + "\n")
     except OSError:
         pass
 
 
-def play_svf(cable_exe: str, svf_path: str, out_tdo: str = "366",
-             timeout: int = 120, session: str | None = None,
-             label: str = "play") -> list:
+def play_svf(
+    cable_exe: str,
+    svf_path: str,
+    out_tdo: str = "366",
+    timeout: int = 120,
+    session: str | None = None,
+    label: str = "play",
+) -> list:
     """Play an SVF under the JTAG lock; return Received:TDO values.
 
     Every play is logged: cable stdout and the shared svf.log are copied into
@@ -170,24 +177,28 @@ def play_svf(cable_exe: str, svf_path: str, out_tdo: str = "366",
     started = time.time()
     with jtag_lock({"cable_path": cable_exe}):
         log_path = os.path.join(os.path.dirname(cable_exe), "svf.log")
-        _log(session, "transactions.log",
-             f"=== {label} {time.strftime('%H:%M:%S')} svf={svf_path}")
+        _log(session, "transactions.log", f"=== {label} {time.strftime('%H:%M:%S')} svf={svf_path}")
         try:
             proc = subprocess.run(
-                [cable_exe, "--svf", svf_path.replace(os.sep, "/"),
-                 "--outTDO", out_tdo, "--debug"],
-                capture_output=True, text=True, errors="replace", timeout=timeout)
+                [cable_exe, "--svf", svf_path.replace(os.sep, "/"), "--outTDO", out_tdo, "--debug"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout,
+            )
         except subprocess.TimeoutExpired:
             _log(session, "transactions.log", f"TIMEOUT after {timeout}s")
-            print(f"Error: cable.exe 播放 SVF 超时（{timeout}s）——JTAG 连接或板卡状态异常。")
-            print(f"       会话日志: {session or '(无会话目录)'}")
+            print(
+                f"Error: cable.exe timed out playing SVF ({timeout}s)--JTAG connection or board state abnormal."
+            )
+            print(f"       Session log: {session or '(no session directory)'}")
             sys.exit(1)
         out = (proc.stdout or "") + (proc.stderr or "")
         _log(session, "transactions.log", f"exit={proc.returncode}")
         _log(session, "transactions.log", out)
         _log(session, "cable_output.txt", out)
         if proc.returncode != 0:
-            print(f"Error: cable.exe 播放 SVF 失败（code {proc.returncode}）。")
+            print(f"Error: cable.exe failed to play SVF (code {proc.returncode}).")
             for ln in out.splitlines()[-15:]:
                 print("  " + ln)
             sys.exit(1)
@@ -197,9 +208,13 @@ def play_svf(cable_exe: str, svf_path: str, out_tdo: str = "366",
             log_mtime = 0
         if log_mtime < started - 1:
             _log(session, "transactions.log", "SVF LOG STALE")
-            print(f"Error: {log_path} 未随本次播放更新——")
-            print("       cable 安装目录只读，或有另一个 hqbuddy/GUI 正在并发使用 cable。")
-            print("       TDO 读数不可信，中止（排查占用后重试）。")
+            print(f"Error: {log_path} was not updated by this play--")
+            print(
+                "       the cable install directory may be read-only, or another hqbuddy/GUI is using cable concurrently."
+            )
+            print(
+                "       TDO readings are not trustworthy; aborting (check for other users and retry)."
+            )
             sys.exit(1)
         try:
             log_txt = open(log_path, "r", encoding="utf-8", errors="replace").read()
@@ -210,7 +225,7 @@ def play_svf(cable_exe: str, svf_path: str, out_tdo: str = "366",
         for line in log_txt.splitlines():
             line = line.strip()
             if line.startswith("Received:TDO(") and line.endswith(")"):
-                values.append(line[len("Received:TDO("):-1])
+                values.append(line[len("Received:TDO(") : -1])
         _log(session, "transactions.log", "TDO: " + " ".join(values))
         # keep a copy of the exact SVF that produced this TDO
         if session:

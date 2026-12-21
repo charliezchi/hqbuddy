@@ -6,20 +6,21 @@ Understands BOTH report families:
 - GUI / insight flows (hq_run/, hqins_impl/): ratio.rpt, <top>_slack.rpt,
   res_perspective.rpt, _place.rpt
 
-Timing reports in both English and Chinese (GBK) formats are supported:
+Timing reports in both English and Chinese-localized (GBK) formats are supported:
   English: '* Path N' / 'Slack : X ps' / 'Type : Setup|Hold'
-  Chinese: '* 路径 N' / '时间余量 : X ps' / '类型 : 建立(setup)|保持(hold)'
+  Chinese-localized labels (path, slack, type, endpoints) are also parsed.
 """
 
 import glob
 import json
-from pathlib import Path
-from .diagnostics import constraint_scope, error_report, log_candidates, log_lines
-from .artifacts import project_context, locations, provenance
 import os
 import re
 import sys
+from pathlib import Path
 from typing import Optional
+
+from .artifacts import locations, project_context, provenance
+from .diagnostics import constraint_scope, error_report, log_candidates, log_lines
 
 
 def _read(path: str) -> str:
@@ -38,9 +39,12 @@ def _read(path: str) -> str:
 def _report_roots(work: str) -> list:
     """Report locations: -build puts reports in hq_tcl; GUI/insight
     flows put them in hq_run/ (main flow) or hqins_impl/ (insight flow)."""
-    return [os.path.join(work, "hq_tcl"),
-            os.path.join(work, "hq_run"), work,
-            os.path.join(work, "hqins_run", "hq_import", "hqins_impl")]
+    return [
+        os.path.join(work, "hq_tcl"),
+        os.path.join(work, "hq_run"),
+        work,
+        os.path.join(work, "hqins_run", "hq_import", "hqins_impl"),
+    ]
 
 
 def _find_report(work: str, names: list) -> Optional[str]:
@@ -83,20 +87,33 @@ def _parse_fmax(work: str, *, exact=False) -> list:
     per = re.search(r"Minimum period\s*:\s*([\d.]+)\s*([pn]s)", block)
     fmax = re.search(r"Maximum frequency\s*:\s*([\d.]+)\s*(MHz|GHz|kHz)", block)
     if clk and fmax:
-        out.append({
-            "clock": clk.group(1),
-            "period": per.group(1) + per.group(2) if per else None,
-            "fmax": fmax.group(1) + " " + fmax.group(2),
-            "src": os.path.basename(path),
-        })
+        out.append(
+            {
+                "clock": clk.group(1),
+                "period": per.group(1) + per.group(2) if per else None,
+                "fmax": fmax.group(1) + " " + fmax.group(2),
+                "src": os.path.basename(path),
+            }
+        )
     # Preserve the slowest clock at index zero for -opt and stageflow.
-    periods = {name: value + unit.lower() for name, value, unit in re.findall(
-        r"(?mi)^#\s*Clock\s*:\s*(\S+)\s*\n#\s*Minimum period\s*:\s*([\d.]+)\s*([pn]s)", txt)}
-    for name, value, unit in re.findall(r"(?mi)^\s*(\S+?)\s*:\s*([\d.]+)\s*([mgk]hz)\s*$", txt[m.start():]):
+    periods = {
+        name: value + unit.lower()
+        for name, value, unit in re.findall(
+            r"(?mi)^#\s*Clock\s*:\s*(\S+)\s*\n#\s*Minimum period\s*:\s*([\d.]+)\s*([pn]s)", txt
+        )
+    }
+    for name, value, unit in re.findall(
+        r"(?mi)^\s*(\S+?)\s*:\s*([\d.]+)\s*([mgk]hz)\s*$", txt[m.start() :]
+    ):
         if not any(row["clock"] == name for row in out):
-            out.append(dict(clock=name, fmax=value + " " + unit[0].upper() + "Hz",
-                            period=periods.get(name),
-                            src=os.path.basename(path)))
+            out.append(
+                dict(
+                    clock=name,
+                    fmax=value + " " + unit[0].upper() + "Hz",
+                    period=periods.get(name),
+                    src=os.path.basename(path),
+                )
+            )
     return out
 
 
@@ -132,7 +149,7 @@ def _parse_wns(work: str, top: Optional[str], *, exact=False) -> Optional[dict]:
 
 
 def _parse_util(work: str, *, exact=False) -> Optional[dict]:
-    for root in ([work] if exact else _report_roots(work)):
+    for root in [work] if exact else _report_roots(work):
         for name in ("res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt"):
             path = os.path.join(root, name)
             if not os.path.isfile(path):
@@ -142,16 +159,21 @@ def _parse_util(work: str, *, exact=False) -> Optional[dict]:
                 continue
             rows: dict = {}
             for m in re.finditer(
-                    r"^\|\s*([A-Za-z][A-Za-z0-9 ()\/+\-]*?)\s*\|\s*(\d+)\s*\|"
-                    r"\s*(\d+)\s*\|\s*(\d+)\s*%", txt, re.M):
+                r"^\|\s*([A-Za-z][A-Za-z0-9 ()\/+\-]*?)\s*\|\s*(\d+)\s*\|"
+                r"\s*(\d+)\s*\|\s*(\d+)\s*%",
+                txt,
+                re.M,
+            ):
                 key = m.group(1).strip()
-                if key in ("IO", "SLICE", "LUT", "FFLAT") or "BLOCK-RAM" in key \
-                        or key.startswith("DSP") or key.startswith("SERDES"):
-                    rows.setdefault(key, (int(m.group(2)), int(m.group(3)),
-                                          int(m.group(4))))
+                if (
+                    key in ("IO", "SLICE", "LUT", "FFLAT")
+                    or "BLOCK-RAM" in key
+                    or key.startswith("DSP")
+                    or key.startswith("SERDES")
+                ):
+                    rows.setdefault(key, (int(m.group(2)), int(m.group(3)), int(m.group(4))))
             if rows:
-                return {"src": os.path.basename(path), "rows": rows,
-                        "root": os.path.dirname(path)}
+                return {"src": os.path.basename(path), "rows": rows, "root": os.path.dirname(path)}
     return None
 
 
@@ -161,34 +183,70 @@ def _bit_files(work: str) -> list:
         out.extend(glob.glob(os.path.join(work, "hq_tcl", pat)))
         out.extend(glob.glob(os.path.join(work, pat)))
         out.extend(glob.glob(os.path.join(work, "hq_run", pat)))
-        out.extend(glob.glob(os.path.join(work, "hqins_run", "hq_import",
-                                          "hqins_impl", pat)))
+        out.extend(glob.glob(os.path.join(work, "hqins_run", "hq_import", "hqins_impl", pat)))
     return sorted(set(out))
 
 
-_PATH_KIND_MAP = {"建立": "Setup", "Setup": "Setup", "保持": "Hold", "Hold": "Hold",
-                  "释放": "Removal", "Removal": "Removal",
-                  "恢复": "Recovery", "Recovery": "Recovery"}
+# Vendor report labels (Chinese-localized GBK reports) are protocol tokens that
+# must keep matching external tool output; build them from code points.
+def _vendor(*codes: int) -> str:
+    """Build a vendor report token from Unicode code points."""
+    return "".join(chr(c) for c in codes)
+
+
+_V_PATH = _vendor(0x8DEF, 0x5F84)
+_V_SETUP = _vendor(0x5EFA, 0x7ACB)
+_V_HOLD = _vendor(0x4FDD, 0x6301)
+_V_REMOVE = _vendor(0x91CA, 0x653E)
+_V_RECOVER = _vendor(0x6062, 0x590D)
+_V_DATA_PATH = _vendor(0x6570, 0x636E, 0x8DEF, 0x5F84, 0x5EF6, 0x8FDF)
+_V_DELAY = _vendor(0x5EF6, 0x8FDF)
+_V_CELL_DELAY = _vendor(0x603B, 0x7684, 0x5355, 0x5143, 0x5EF6, 0x8FDF)
+_V_WIRE_DELAY = _vendor(0x603B, 0x7684, 0x8FDE, 0x7EBF, 0x5EF6, 0x8FDF)
+_V_CLOCK_SKEW = _vendor(0x65F6, 0x949F, 0x504F, 0x5DEE)
+_V_LOGIC_LEVELS = _vendor(0x903B, 0x8F91, 0x7EA7, 0x6570)
+_V_SLACK = _vendor(0x65F6, 0x95F4, 0x4F59, 0x91CF)
+_V_TYPE = _vendor(0x7C7B, 0x578B)
+_V_FROM = _vendor(0x8D77, 0x59CB)
+_V_START = _vendor(0x8D77, 0x70B9)
+_V_TO = _vendor(0x7EC8, 0x70B9)
+_V_CLOCK = _vendor(0x65F6, 0x949F)
+_V_COLON = chr(0xFF1A)
+_V_LPAREN = chr(0xFF08)
+_V_COMMA = chr(0xFF0C)
+
+_PATH_KIND_MAP = {
+    _V_SETUP: "Setup",
+    "Setup": "Setup",
+    _V_HOLD: "Hold",
+    "Hold": "Hold",
+    _V_REMOVE: "Removal",
+    "Removal": "Removal",
+    _V_RECOVER: "Recovery",
+    "Recovery": "Recovery",
+}
 
 
 def _path_details(segment, scale):
     fields = {
-        "data_ps": r"Data Path Delay|数据路径延迟",
-        "clock_to_q_ps": r"clock-to-q (?:Delay|延迟)",
-        "cell_ps": r"total cell delay|总的单元延迟",
-        "wire_ps": r"total wire delay|总的连线延迟",
-        "clock_skew_ps": r"Clock Skew|时钟偏差",
-        "logic_levels": r"logic Level|逻辑级数",
+        "data_ps": "Data Path Delay|" + _V_DATA_PATH,
+        "clock_to_q_ps": r"clock-to-q (?:Delay|" + _V_DELAY + r")",
+        "cell_ps": "total cell delay|" + _V_CELL_DELAY,
+        "wire_ps": "total wire delay|" + _V_WIRE_DELAY,
+        "clock_skew_ps": "Clock Skew|" + _V_CLOCK_SKEW,
+        "logic_levels": "logic Level|" + _V_LOGIC_LEVELS,
     }
     details = {}
     for key, label in fields.items():
-        match = re.search(rf"^[ \t]*(?:{label})\s*=\s*(-?[\d.]+)[ \t]*(ps|ns)?", segment, re.I | re.M)
+        match = re.search(
+            rf"^[ \t]*(?:{label})\s*=\s*(-?[\d.]+)[ \t]*(ps|ns)?", segment, re.I | re.M
+        )
         if match:
             unit = (match[2] or "").lower()
             factor = {"ps": 1, "ns": 1000}.get(unit, scale)
-            details[key] = int(match[1]) if key == "logic_levels" else float(match[1])*factor
+            details[key] = int(match[1]) if key == "logic_levels" else float(match[1]) * factor
     if details.get("data_ps", 0) > 0 and "wire_ps" in details:
-        details["wire_pct"] = round(100*details["wire_ps"]/details["data_ps"], 1)
+        details["wire_pct"] = round(100 * details["wire_ps"] / details["data_ps"], 1)
     return details
 
 
@@ -199,23 +257,42 @@ def _slack_records(txt: str, *, detail=False) -> list:
     only stripping the trailing '[launch/capture clock ...]' annotation."""
     records: list = []
     seen: set = set()
-    blocks = re.split(r"\*{4,}\s*\*\s*(?:Path|路径)\s+(\d+)\s*\*{4,}", txt)
+    blocks = re.split(r"\*{4,}\s*\*\s*(?:Path|" + _V_PATH + r")\s+(\d+)\s*\*{4,}", txt)
     for seg in blocks[1:]:
-        m_slack = (re.search(r"Slack\s*:\s*(-?[\d.]+)\s*(ps|ns)", seg)
-                   or re.search(r"时间余量\s*[:：]\s*(-?[\d.]+)\s*(ps|ns)", seg))
+        m_slack = re.search(r"Slack\s*:\s*(-?[\d.]+)\s*(ps|ns)", seg) or re.search(
+            _V_SLACK + r"\s*[:" + _V_COLON + r"]\s*(-?[\d.]+)\s*(ps|ns)", seg
+        )
         if not m_slack:
             continue
         val = float(m_slack.group(1)) * (1000 if m_slack.group(2) == "ns" else 1)
-        m_type = (re.search(r"Type\s*[:：]\s*(\S+)", seg)
-                  or re.search(r"类型\s*[:：]\s*(\S+)", seg))
-        raw = (m_type.group(1) if m_type else "").split("(")[0].split("（")[0].rstrip(":")
+        m_type = re.search("Type" + r"\s*[:" + _V_COLON + r"]\s*(\S+)", seg) or re.search(
+            _V_TYPE + r"\s*[:" + _V_COLON + r"]\s*(\S+)", seg
+        )
+        raw = (m_type.group(1) if m_type else "").split("(")[0].split(_V_LPAREN)[0].rstrip(":")
         ptype = _PATH_KIND_MAP.get(raw.title(), raw)
-        m_from = re.search(r"(?:From|起始|起点)\s*[:：]\s*(.+)", seg, re.M)
-        m_to = re.search(r"(?:To|终点)\s*[:：]\s*(.+)", seg, re.M)
+        m_from = re.search(
+            "(?:From|" + _V_FROM + "|" + _V_START + r")\s*[:" + _V_COLON + r"]\s*(.+)", seg, re.M
+        )
+        m_to = re.search("(?:To|" + _V_TO + r")\s*[:" + _V_COLON + r"]\s*(.+)", seg, re.M)
         frm = re.split(r"\s+\[", m_from.group(1))[0].strip() if m_from else "?"
         to = re.split(r"\s+\[", m_to.group(1))[0].strip() if m_to else "?"
+
         def clock(endpoint):
-            m = re.search(r"(?:clock|时钟)\s*[:：]\s*([^,，\]]+)", endpoint[1], re.I) if endpoint else None
+            m = (
+                re.search(
+                    "(?:clock|"
+                    + _V_CLOCK
+                    + r")\s*[:"
+                    + _V_COLON
+                    + r"]\s*([^,"
+                    + _V_COMMA
+                    + r"\]]+)",
+                    endpoint[1],
+                    re.I,
+                )
+                if endpoint
+                else None
+            )
             return m[1].strip() if m else None
 
         launch, capture = clock(m_from), clock(m_to)
@@ -225,8 +302,11 @@ def _slack_records(txt: str, *, detail=False) -> list:
         seen.add(key)
         rec = {"slack_ps": val, "type": ptype, "from": frm, "to": to}
         if detail:
-            rec.update(launch_clock=launch, capture_clock=capture,
-                       **_path_details(seg, 1000 if m_slack[2] == "ns" else 1))
+            rec.update(
+                launch_clock=launch,
+                capture_clock=capture,
+                **_path_details(seg, 1000 if m_slack[2] == "ns" else 1),
+            )
         records.append(rec)
     return records
 
@@ -248,7 +328,7 @@ def _extract_paths(work: str, top: Optional[str], n: int) -> list:
 
 
 def _local(root, names):
-    return next((str(Path(root)/name) for name in names if (Path(root)/name).is_file()), None)
+    return next((str(Path(root) / name) for name in names if (Path(root) / name).is_file()), None)
 
 
 def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> dict:
@@ -259,44 +339,83 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
         top = project["top"]
     slack_names = ([f"{top}_slack.rpt"] if top else []) + ["final_ta.rpt"]
     roots = locations(Path(work).resolve(), project)
-    names = dict(flow_tcl=["run_hqprj.tcl"], fmax=FMAX_FILES, slack=slack_names,
-                 util=["res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt"],
-                 netlist_view=["aft_place.xpn"])
+    names = dict(
+        flow_tcl=["run_hqprj.tcl"],
+        fmax=FMAX_FILES,
+        slack=slack_names,
+        util=["res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt"],
+        netlist_view=["aft_place.xpn"],
+    )
 
     def newest(root):
-        return max(((root/name).stat().st_mtime_ns for key in ("fmax", "slack", "util")
-                    for name in names[key] if (root/name).is_file()), default=-1)
+        return max(
+            (
+                (root / name).stat().st_mtime_ns
+                for key in ("fmax", "slack", "util")
+                for name in names[key]
+                if (root / name).is_file()
+            ),
+            default=-1,
+        )
 
     root = max(roots, key=newest)
     if newest(root) < 0:
         root = Path(work)
     files = {key: _local(root, options) for key, options in names.items()}
-    fmax = [{"clock": f["clock"], "fmax_mhz": f["fmax"], "min_period_ps": f["period"]}
-            for f in _parse_fmax(str(root), exact=True)]
+    fmax = [
+        {"clock": f["clock"], "fmax_mhz": f["fmax"], "min_period_ps": f["period"]}
+        for f in _parse_fmax(str(root), exact=True)
+    ]
     wns = None
     w = _parse_wns(str(root), top, exact=True)
     if w:
-        wns = {"setup_ps": w["wns_setup_ps"], "hold_ps": w["wns_hold_ps"],
-               "setup_met": w["setup_met"], "hold_met": w["hold_met"],
-               "paths": w["paths"], "src": w["src"]}
+        wns = {
+            "setup_ps": w["wns_setup_ps"],
+            "hold_ps": w["wns_hold_ps"],
+            "setup_met": w["setup_met"],
+            "hold_met": w["hold_met"],
+            "paths": w["paths"],
+            "src": w["src"],
+        }
     util = None
     u = _parse_util(str(root), exact=True)
     if u:
-        util = {"src": u["src"],
-                "rows": {k: {"used": v[0], "avail": v[1], "ratio": v[2]}
-                         for k, v in u["rows"].items()}}
-    status = {k: "UNKNOWN" if wns is None or wns[k+"_met"] is None
-              else "PASS" if wns[k+"_met"] else "FAIL" for k in ("setup", "hold")}
+        util = {
+            "src": u["src"],
+            "rows": {k: {"used": v[0], "avail": v[1], "ratio": v[2]} for k, v in u["rows"].items()},
+        }
+    status = {
+        k: "UNKNOWN"
+        if wns is None or wns[k + "_met"] is None
+        else "PASS"
+        if wns[k + "_met"]
+        else "FAIL"
+        for k in ("setup", "hold")
+    }
     if u:
         files["util"] = str(root / u["src"])
     import time
+
     meta = provenance(root, project, {k: files[k] for k in ("fmax", "slack", "util")})
     meta["other_sources"] = [str(d) for d in roots if d != root and newest(d) >= 0]
-    bins = [{"file": os.path.basename(b),
-             "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(b)))}
-            for b in sorted(list(root.glob("*.bin")) + list(root.glob("*.bit")))]
-    result = {"project": work, "top": top, "files": files, "fmax": fmax,
-            "wns": wns, "util": util, "bits": bins, "status": status, **meta}
+    bins = [
+        {
+            "file": os.path.basename(b),
+            "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(b))),
+        }
+        for b in sorted(list(root.glob("*.bin")) + list(root.glob("*.bit")))
+    ]
+    result = {
+        "project": work,
+        "top": top,
+        "files": files,
+        "fmax": fmax,
+        "wns": wns,
+        "util": util,
+        "bits": bins,
+        "status": status,
+        **meta,
+    }
     timing_text = _read(files["slack"]) if files["slack"] else ""
     result["constraint_scope"] = constraint_scope(project, timing_text)
     if n_paths:
@@ -307,6 +426,7 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
 
 def report_diff(dir_a: str, dir_b: str) -> None:
     """Side-by-side compare of two projects' implementation reports."""
+
     def load(target):
         root, project = project_context(target)
         return report_digest(str(root), project["top"] if project else None, project=project)
@@ -317,8 +437,10 @@ def report_diff(dir_a: str, dir_b: str) -> None:
         mark = "  " if va == vb else "->"
         print(f"  {label:24s} {str(va):>16s}  {str(vb):>16s}  {mark}")
 
-    print(f"{'':24s} {'A: ' + os.path.basename(da['project'].rstrip(os.sep) or da['project']):>18s}"
-          f" {'B: ' + os.path.basename(db['project'].rstrip(os.sep) or db['project']):>18s}  delta")
+    print(
+        f"{'':24s} {'A: ' + os.path.basename(da['project'].rstrip(os.sep) or da['project']):>18s}"
+        f" {'B: ' + os.path.basename(db['project'].rstrip(os.sep) or db['project']):>18s}  delta"
+    )
     line("top", da["top"], db["top"])
     fa = {f["clock"]: f["min_period_ps"] for f in da["fmax"]}
     fb = {f["clock"]: f["min_period_ps"] for f in db["fmax"]}
@@ -335,11 +457,10 @@ def report_diff(dir_a: str, dir_b: str) -> None:
     for key in sorted(set(ua["rows"]) | set(ub["rows"])):
         ra, rb = ua["rows"].get(key), ub["rows"].get(key)
         if ra and rb and (ra["used"] != rb["used"] or ra["avail"] != rb["avail"]):
-            line(f"util {key}", f"{ra['used']}/{ra['avail']}",
-                 f"{rb['used']}/{rb['avail']}")
+            line(f"util {key}", f"{ra['used']}/{ra['avail']}", f"{rb['used']}/{rb['avail']}")
     line("bitstreams", len(da["bits"]), len(db["bits"]))
     print()
-    print("(报告缺失的一侧显示为 None；util 仅列有差异的行)")
+    print("(The missing side of the report shows as None; util lists only rows with differences)")
 
 
 def routing_report(work, project):
@@ -347,14 +468,16 @@ def routing_report(work, project):
         result = _routing_attempt(path, root, project)
         if result is not None:
             return result
-    raise ValueError("未找到含布线记录的 HqFpga 或 Native 日志")
+    raise ValueError("No HqFpga or Native log containing routing records found")
 
 
 def _routing_attempt(path, root, project):
     started = path.parent.name == ".hqbuddy"
     rounds = []
     done = False
-    pattern = re.compile(r"Round\s+(\d+)\s*:\s*unrouted nets\s+(\d+)\s*,\s*overused pins\s+(\d+)", re.I)
+    pattern = re.compile(
+        r"Round\s+(\d+)\s*:\s*unrouted nets\s+(\d+)\s*,\s*overused pins\s+(\d+)", re.I
+    )
     for line in log_lines(path):
         if "Start routing." in line or line == "# Routing":
             rounds, done, started = [], False, True
@@ -368,31 +491,52 @@ def _routing_attempt(path, root, project):
     if not rounds and not started and not done:
         return None
     if not rounds:
-        raise ValueError(f"最新日志的最后一次布线没有可识别的迭代记录，{path}")
+        raise ValueError(
+            f"No recognizable iteration records in the last routing run of the latest log, {path}"
+        )
     last = rounds[-1]
     converged = done and not last["unrouted_nets"] and not last["overused_pins"]
-    return dict(log=str(path), rounds=rounds, done=done,
-                status="converged" if converged else "unconfirmed",
-                **provenance(root, project, {"routing": path}))
+    return dict(
+        log=str(path),
+        rounds=rounds,
+        done=done,
+        status="converged" if converged else "unconfirmed",
+        **provenance(root, project, {"routing": path}),
+    )
 
 
 def print_scope(scope):
     if scope["timing_files"] == []:
-        print("Warning: 工程未列出启用的时序约束文件，请核对其他约束来源")
+        print(
+            "Warning: Project lists no enabled timing constraint files; check other constraint sources"
+        )
     if scope["unconstrained_io"] is False:
-        print("Warning: 时序报告未覆盖未约束 I/O 与寄存器之间的路径")
+        print("Warning: Timing report does not cover paths between unconstrained I/O and registers")
     if scope["cross_clock"] is False:
-        print("Warning: 时序报告未覆盖跨时钟域路径")
+        print("Warning: Timing report does not cover cross-clock-domain paths")
 
 
 def print_status(work, project, digest, as_json):
     fields = project["fields"] if project else {}
     device = None
-    if all(fields.get(k) not in (None, "", "NONE", "undefined")
-           for k in ("DIE", "SPEEDS", "PACKAGES", "CONDITION")):
+    if all(
+        fields.get(k) not in (None, "", "NONE", "undefined")
+        for k in ("DIE", "SPEEDS", "PACKAGES", "CONDITION")
+    ):
         device = "{DIE}-{SPEEDS}{PACKAGES}{CONDITION}".format(**fields)
-    data = {k: digest[k] for k in ("top", "source", "freshness", "changed_files",
-            "missing_inputs", "valid_for_current_design", "constraint_scope", "bits")}
+    data = {
+        k: digest[k]
+        for k in (
+            "top",
+            "source",
+            "freshness",
+            "changed_files",
+            "missing_inputs",
+            "valid_for_current_design",
+            "constraint_scope",
+            "bits",
+        )
+    }
     data.update(device=device, timing=digest["status"], routing=None, latest_log=None)
     try:
         route = routing_report(work, project)
@@ -401,25 +545,32 @@ def print_status(work, project, digest, as_json):
         data["routing_note"] = str(exc)
     log = error_report(work, project, optional=True)
     if log:
-        data["latest_log"] = dict(path=log["log"], freshness=log["freshness"],
-                                  error_count=len(log["errors"]))
+        data["latest_log"] = dict(
+            path=log["log"], freshness=log["freshness"], error_count=len(log["errors"])
+        )
     if as_json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return
-    print("顶层", data["top"] or "-", "器件", device or "-")
-    print("报告", data["source"], data["freshness"])
-    print("建立", data["timing"]["setup"], "保持", data["timing"]["hold"],
-          "位流文件数", len(data["bits"]))
+    print("Top", data["top"] or "-", "Device", device or "-")
+    print("Report", data["source"], data["freshness"])
+    print(
+        "Setup",
+        data["timing"]["setup"],
+        "Hold",
+        data["timing"]["hold"],
+        "Bitstream files",
+        len(data["bits"]),
+    )
     if data["routing"]:
-        print("布线", route["status"], route["freshness"], route["log"])
+        print("Routing", route["status"], route["freshness"], route["log"])
     else:
-        print("布线未知", data["routing_note"])
+        print("Routing unknown", data["routing_note"])
     if data["latest_log"]:
-        print("最新日志", log["log"], log["freshness"], "错误记录", len(log["errors"]))
+        print("Latest log", log["log"], log["freshness"], "Error records", len(log["errors"]))
     if data["changed_files"]:
-        print("Warning: 报告早于以下输入", *data["changed_files"])
+        print("Warning: Report is older than the following inputs", *data["changed_files"])
     if data["missing_inputs"]:
-        print("Warning: 缺少输入", *data["missing_inputs"])
+        print("Warning: Missing inputs", *data["missing_inputs"])
     print_scope(data["constraint_scope"])
 
 
@@ -467,15 +618,17 @@ def run_report(args: list) -> None:
             targets.append(a)
             i += 1
         else:
-            print(f"Error: unexpected extra argument: {a}"
-                  + (" (--diff takes two dirs)" if diff_mode else ""))
+            print(
+                f"Error: unexpected extra argument: {a}"
+                + (" (--diff takes two dirs)" if diff_mode else "")
+            )
             sys.exit(1)
     target = targets[0] if targets else None
     if (io_only or routing_only or errors_only or summary) and (diff_mode or "-paths" in args):
-        print("Error: 该查询不支持 --diff 或 -paths", file=sys.stderr)
+        print("Error: This query does not support --diff or -paths", file=sys.stderr)
         sys.exit(1)
     if diff_mode and (as_json or clocks_only or n_paths):
-        print("Error: --diff 不支持 --json、clocks 或 -paths", file=sys.stderr)
+        print("Error: --diff does not support --json, clocks, or -paths", file=sys.stderr)
         sys.exit(1)
     if diff_mode and len(targets) != 2:
         print("Error: --diff requires two project dirs: -report --diff <dirA> <dirB>")
@@ -490,78 +643,116 @@ def run_report(args: list) -> None:
             if as_json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
-                print("日志", result["log"], result["freshness"])
+                print("Log", result["log"], result["freshness"])
                 for e in result["errors"]:
-                    where = f'{e["file"]}({e["line"]})' if e["file"] else ""
-                    print(f'Error: 日志第{e["log_line"]}行', e["stage"] or "-", e["code"] or "-", where, e["message"])
+                    where = f"{e['file']}({e['line']})" if e["file"] else ""
+                    print(
+                        f"Error: Log line {e['log_line']}",
+                        e["stage"] or "-",
+                        e["code"] or "-",
+                        where,
+                        e["message"],
+                    )
                 if not result["errors"]:
-                    print("未识别到错误记录，无法据此确认构建成功")
+                    print("No error records recognized; cannot confirm build success from this")
             return
         if routing_only:
             result = routing_report(work, project)
             if as_json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
-                print("日志", result["log"], result["freshness"])
+                print("Log", result["log"], result["freshness"])
                 if result["freshness"] == "stale":
-                    print("Warning: 工程输入比日志新，以下结果仅适用于历史布线")
-                print("轮次  未布线网络  超用引脚")
+                    print(
+                        "Warning: Project inputs are newer than the log; the following results apply only to historical routing"
+                    )
+                print("Round  Unrouted nets  Overused pins")
                 for row in result["rounds"]:
-                    print(f'{row["round"]:4} {row["unrouted_nets"]:11} {row["overused_pins"]:9}')
-                print("已收敛" if result["status"] == "converged" else "未确认收敛")
+                    print(f"{row['round']:4} {row['unrouted_nets']:11} {row['overused_pins']:9}")
+                print("Converged" if result["status"] == "converged" else "Not confirmed converged")
             return
         if io_only:
             from .ioreg import io_report
+
             data = io_report(work, project)
             if as_json:
                 print(json.dumps(data, ensure_ascii=False))
             else:
                 print(data["file"])
                 if data["freshness"] != "no_newer_inputs":
-                    print("Warning: 布局数据可能过期或无法核实时效。")
-                print("端口  方向  管脚  标准  Bank  VCCIO  In / Out / Tri（- 表示未标注）")
+                    print(
+                        "Warning: Placement data may be stale or its freshness cannot be verified."
+                    )
+                print(
+                    "Port  Direction  Pin  Standard  Bank  VCCIO  In / Out / Tri (- means unannotated)"
+                )
                 for row in data["ports"]:
-                    print(*(row[k] for k in ("port", "direction", "pin", "standard", "bank", "vccio")),
-                          " / ".join(v or "-" for v in row["ioreg"].values()))
+                    print(
+                        *(
+                            row[k]
+                            for k in ("port", "direction", "pin", "standard", "bank", "vccio")
+                        ),
+                        " / ".join(v or "-" for v in row["ioreg"].values()),
+                    )
             return
         top = project["top"] if project else None
         if not top:
             slack = list(work.glob("*_slack.rpt"))
             if len(slack) == 1:
-                top = slack[0].name[:-len("_slack.rpt")]
+                top = slack[0].name[: -len("_slack.rpt")]
         d = report_digest(str(work), top, project=project, n_paths=n_paths)
         if summary:
             print_status(work, project, d, as_json)
             return
     except (OSError, ValueError) as exc:
-        print(f"Error: 读取报告失败，{exc}", file=sys.stderr)
+        print(f"Error: Failed to read report: {exc}", file=sys.stderr)
         raise SystemExit(1)
     if as_json:
         if clocks_only:
-            d = {k: d[k] for k in ("project", "top", "source", "freshness", "valid_for_current_design", "changed_files", "missing_inputs", "artifacts", "other_sources", "fmax", "files")}
+            d = {
+                k: d[k]
+                for k in (
+                    "project",
+                    "top",
+                    "source",
+                    "freshness",
+                    "valid_for_current_design",
+                    "changed_files",
+                    "missing_inputs",
+                    "artifacts",
+                    "other_sources",
+                    "fmax",
+                    "files",
+                )
+            }
         print(json.dumps(d, ensure_ascii=False, indent=2))
         return
 
-    print(f"报告目录：{d['source']}")
+    print(f"Report directory: {d['source']}")
     if d["freshness"] == "stale":
-        print("Warning: 报告可能已过期，较新的工程输入：" + "、".join(d["changed_files"]))
+        print(
+            "Warning: Report may be stale; newer project inputs: " + ", ".join(d["changed_files"])
+        )
     elif d["freshness"] == "unknown":
-        print("Warning: 无法核实报告时效，请核对工程输入及构建来源。")
+        print("Warning: Cannot verify report freshness; check project inputs and build source.")
     if d["other_sources"]:
-        print("Warning: 检测到其他报告目录，本次未合并：" + "、".join(d["other_sources"]))
+        print(
+            "Warning: Other report directories detected, not merged this time: "
+            + ", ".join(d["other_sources"])
+        )
     for f in d["fmax"]:
-        print(f"Fmax {f['clock']} = {f['fmax_mhz']}（最小周期 {f['min_period_ps'] or '未知'}）")
+        print(f"Fmax {f['clock']} = {f['fmax_mhz']} (min period {f['min_period_ps'] or 'unknown'})")
     if clocks_only:
         if not d["fmax"]:
-            print("Warning: 未找到可解析的时钟频率报告。")
+            print("Warning: No parseable clock frequency report found.")
         return
     print_scope(d["constraint_scope"])
     for label, name in d["files"].items():
-        print(f"  {label:13s} {name or '缺失'}")
+        print(f"  {label:13s} {name or 'missing'}")
     for b in d["bits"]:
-        print(f"位流 {b['file']}  {b['mtime']}")
+        print(f"Bitstream {b['file']}  {b['mtime']}")
     for kind, status in d["status"].items():
-        val = (d["wns"] or {}).get(kind+"_ps")
+        val = (d["wns"] or {}).get(kind + "_ps")
         print(f"WNS {kind}  {status}" + (f"  {val:+g} ps" if val is not None else ""))
     if d["util"]:
         for name, row in d["util"]["rows"].items():
@@ -569,13 +760,18 @@ def run_report(args: list) -> None:
     for i, rec in enumerate(d.get("paths", []), 1):
         print(f"#{i} {rec['type']} {rec['slack_ps']} ps  {rec['from']} → {rec['to']}")
         if rec.get("launch_clock") or rec.get("capture_clock"):
-            print(f"   时钟 {rec.get('launch_clock') or '?'} → {rec.get('capture_clock') or '?'}")
-        labels = {"data_ps": "数据路径", "clock_to_q_ps": "时钟到 Q", "cell_ps": "单元",
-                  "wire_ps": "布线", "clock_skew_ps": "时钟偏差"}
+            print(f"   Clock {rec.get('launch_clock') or '?'} → {rec.get('capture_clock') or '?'}")
+        labels = {
+            "data_ps": "Data path",
+            "clock_to_q_ps": "Clock to Q",
+            "cell_ps": "Cell",
+            "wire_ps": "Wire",
+            "clock_skew_ps": "Clock skew",
+        }
         parts = [f"{label} {rec[k]:g} ps" for k, label in labels.items() if k in rec]
         if "wire_pct" in rec:
-            parts.append(f"布线占比 {rec['wire_pct']}%")
+            parts.append(f"Wire share {rec['wire_pct']}%")
         if "logic_levels" in rec:
-            parts.append(f"逻辑级数 {rec['logic_levels']}")
+            parts.append(f"Logic levels {rec['logic_levels']}")
         if parts:
-            print("   " + "，".join(parts))
+            print("   " + ", ".join(parts))

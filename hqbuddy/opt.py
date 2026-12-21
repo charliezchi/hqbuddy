@@ -25,14 +25,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 import uuid
 
 from . import launcher
 from .downloader import read_bitstream_header
 from .hqprj_parser import parse_hqprj
-from .native import digest, require, write
+from .native import require, write
 from .physical import Index
 
 OPT_DIR = "hq_opt"
@@ -49,9 +48,7 @@ STATUSES = ("qualified", "timing_violation", "timing_unknown", "incomplete", "to
 _FAIL_STATUSES = ("timing_unknown", "incomplete", "tool_failed")
 _LOCK_NAME = "opt.lock"
 _OWNER_NAME = "owner.json"
-_VENDOR_ERROR_RE = re.compile(
-    r"(?m)^\s*(?:ERROR(?:\(|\b)|FATAL\b|Error\s*:)"
-)
+_VENDOR_ERROR_RE = re.compile(r"(?m)^\s*(?:ERROR(?:\(|\b)|FATAL\b|Error\s*:)")
 _VENDOR_DONE_RE = re.compile(r"(?:Info:\s*Program terminating|HQBUDDY_RETURNED)")
 _NOTES_FILE = ".hqbuddy_dl_notes.json"
 
@@ -109,16 +106,16 @@ def _resolve_project(arg):
     if not arg:
         matches = sorted(__import__("glob").glob("*.hqprj"))
         if not matches:
-            raise OptError("当前目录没有 .hqprj 工程", "invalid_args")
+            raise OptError("no .hqprj project in current directory", "invalid_args")
         arg = matches[0]
     if os.path.isdir(arg):
         matches = sorted(__import__("glob").glob(os.path.join(arg, "*.hqprj")))
         if not matches:
-            raise OptError(f"目录中没有 .hqprj 工程: {arg}", "invalid_args")
+            raise OptError(f"no .hqprj project in directory: {arg}", "invalid_args")
         arg = matches[0]
     path = os.path.abspath(arg)
     if not os.path.isfile(path) or not path.lower().endswith(".hqprj"):
-        raise OptError(f"工程不存在或不是 .hqprj: {arg}", "invalid_args")
+        raise OptError(f"project does not exist or is not a .hqprj: {arg}", "invalid_args")
     return path
 
 
@@ -135,8 +132,10 @@ def _project_meta(project):
         "die": prj["die"],
         "family": prj["family"],
         "part": part,
-        "fields": {k: prj["fields"].get(k, "")
-                   for k in ("DIE", "SPEEDS", "PACKAGES", "CONDITION", "TOP_MODULE", "PROJ_NAME")},
+        "fields": {
+            k: prj["fields"].get(k, "")
+            for k in ("DIE", "SPEEDS", "PACKAGES", "CONDITION", "TOP_MODULE", "PROJ_NAME")
+        },
         "tc": prj["tc"],
         "pc": prj["pc"],
         "sources": prj["sources"],
@@ -149,7 +148,7 @@ def _opt_root(project):
     if os.path.exists(root):
         real = os.path.realpath(root)
         if os.path.normcase(real) != os.path.normcase(os.path.abspath(root)):
-            raise OptError("hq_opt 不支持链接或重定向", "unsafe_path")
+            raise OptError("hq_opt does not support links or redirection", "unsafe_path")
     return root
 
 
@@ -179,8 +178,7 @@ def _rel(path, base):
 
 
 def _natural_key(text):
-    return [int(t) if t.isdigit() else t.lower()
-            for t in re.split(r"(\d+)", str(text))]
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(text))]
 
 
 def _load_owner(opt_root):
@@ -193,9 +191,13 @@ def _ensure_owner(opt_root, project):
     owner_path = os.path.join(work, _OWNER_NAME)
     owner = _load_owner(opt_root)
     if owner is not None:
-        if os.path.normcase(os.path.abspath(owner.get("project", ""))) != \
-                os.path.normcase(os.path.abspath(project)):
-            raise OptError("hq_opt 归属与当前工程不符，拒绝操作", "ownership_mismatch")
+        if os.path.normcase(os.path.abspath(owner.get("project", ""))) != os.path.normcase(
+            os.path.abspath(project)
+        ):
+            raise OptError(
+                "hq_opt owner does not match current project; refusing operation",
+                "ownership_mismatch",
+            )
         return owner
     owner = {"schema": 1, "project": os.path.abspath(project), "created": _now()}
     _atomic_bytes(owner_path, _dump_json_bytes(owner))
@@ -213,8 +215,9 @@ class _ProjectLock:
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        payload = json.dumps({"pid": os.getpid(), "op": self.op, "time": time.time()},
-                             ensure_ascii=False).encode("utf-8")
+        payload = json.dumps(
+            {"pid": os.getpid(), "op": self.op, "time": time.time()}, ensure_ascii=False
+        ).encode("utf-8")
         for _ in range(10):
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -229,20 +232,23 @@ class _ProjectLock:
                 holder = _load_json(self.path, {}) or {}
                 try:
                     from .jtag import _pid_alive
+
                     alive = bool(holder.get("pid")) and _pid_alive(int(holder["pid"]))
                 except Exception:
                     alive = True
                 if alive:
                     raise OptError(
-                        f"hq_opt 锁被占用（pid={holder.get('pid')}, op={holder.get('op')}）",
-                        "busy", {"lock": self.path, "holder": holder}) from None
+                        f"hq_opt lock is held (pid={holder.get('pid')}, op={holder.get('op')})",
+                        "busy",
+                        {"lock": self.path, "holder": holder},
+                    ) from None
                 try:
                     os.unlink(self.path)
                 except OSError:
                     pass
             except OSError as exc:
-                raise OptError(f"无法创建 hq_opt 锁: {exc}", "lock_error") from None
-        raise OptError("无法回收失效的 hq_opt 锁", "busy")
+                raise OptError(f"cannot create hq_opt lock: {exc}", "lock_error") from None
+        raise OptError("cannot recover stale hq_opt lock", "busy")
 
     def __exit__(self, *exc):
         if self.acquired:
@@ -266,9 +272,13 @@ def _terminate_tree(proc, grace=3.0):
         return
     if os.name == "nt":
         try:
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         except Exception:
             pass
     try:
@@ -323,7 +333,7 @@ def _split_tcl_words(line):
                 elif line[i] == "}":
                     depth -= 1
                 i += 1
-            words.append(line[start:i - 1])
+            words.append(line[start : i - 1])
         elif ch == '"':
             i += 1
             start = i
@@ -353,8 +363,9 @@ def _tcl_vars(lines):
         if not m:
             continue
         val = m.group(2)
-        if len(val) >= 2 and ((val[0] == "{" and val[-1] == "}") or
-                              (val[0] == '"' and val[-1] == '"')):
+        if len(val) >= 2 and (
+            (val[0] == "{" and val[-1] == "}") or (val[0] == '"' and val[-1] == '"')
+        ):
             val = val[1:-1]
         values[m.group(1)] = val
     return values
@@ -365,8 +376,11 @@ def _expand_vars(text, variables):
     out = text
     while out != prev:
         prev = out
-        out = re.sub(r"\$\{(\w+)\}|\$(\w+)",
-                     lambda m: variables.get(m.group(1) or m.group(2), m.group(0)), out)
+        out = re.sub(
+            r"\$\{(\w+)\}|\$(\w+)",
+            lambda m: variables.get(m.group(1) or m.group(2), m.group(0)),
+            out,
+        )
     return out
 
 
@@ -402,10 +416,15 @@ def _expected_outputs(tcl_text, top, base_dir):
         path = target if os.path.isabs(target) else os.path.join(base_dir, target)
         path = os.path.abspath(path)
         if not _is_within(base_dir, path):
-            raise OptError(f"生成的 TCL 输出路径超出本次任务目录: {target}", "unsafe_output")
+            raise OptError(
+                f"generated TCL output path escapes this task directory: {target}", "unsafe_output"
+            )
         if os.path.basename(path).lower() in ("aft_pack.xpn", "aft_place.xpn"):
-            raise OptError(f"最终产物不能是中间 XPN: {target}", "invalid_artifact")
+            raise OptError(
+                f"final artifact cannot be an intermediate XPN: {target}", "invalid_artifact"
+            )
         return path
+
     return {"xpn": resolve(final_xpn), "bin": resolve(final_bin)}
 
 
@@ -423,10 +442,11 @@ def _count_seed_options(tcl_text):
 def _validate_seed_tcl(tcl_text, seed):
     values = _count_seed_options(tcl_text)
     if len(values) != 1 or values[0] != str(seed):
-        raise OptError(f"seed TCL 必须恰好包含一个有效 -seed {seed}，实际: {values}",
-                       "invalid_tcl")
+        raise OptError(
+            f"seed TCL must contain exactly one valid -seed {seed}, got: {values}", "invalid_tcl"
+        )
     if re.search(r"(?m)^\s*design\.save\b", tcl_text):
-        raise OptError("seed TCL 不应包含综合或共享 UDB 写入", "invalid_tcl")
+        raise OptError("seed TCL must not contain synthesis or shared UDB writes", "invalid_tcl")
 
 
 def _brace(path):
@@ -453,6 +473,7 @@ def _parse_timing(task_dir, top, since=None):
     if chosen is None:
         return None
     from .report import _read, _slack_records
+
     records = _slack_records(_read(chosen))
     if not records:
         return None
@@ -469,12 +490,17 @@ def _parse_timing(task_dir, top, since=None):
     hold = worst.get("Hold")
     if setup is None and hold is None:
         return None
-    return {"setup_ps": setup, "hold_ps": hold, "src": os.path.basename(chosen),
-            "paths": sum(counts.values())}
+    return {
+        "setup_ps": setup,
+        "hold_ps": hold,
+        "src": os.path.basename(chosen),
+        "paths": sum(counts.values()),
+    }
 
 
 def _parse_fmax(task_dir, since=None):
-    from .report import _parse_fmax, _read
+    from .report import _parse_fmax
+
     for name in ("fmax.rpt", "pl_ta.rpt", "hq_temp/_reportClk_after_route_detail.log"):
         path = os.path.join(task_dir, name)
         if not os.path.isfile(path) or os.path.getsize(path) == 0:
@@ -515,8 +541,7 @@ def _parse_vendor_list(path, kind):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        parts = ([p.strip() for p in line.split(",")]
-                 if "," in line else line.split())
+        parts = [p.strip() for p in line.split(",")] if "," in line else line.split()
         parts = [p for p in parts if p != ""]
         if len(parts) < 3 or not re.fullmatch(r"[A-Za-z_]+\d+", parts[0]):
             continue
@@ -535,54 +560,82 @@ def _parse_vendor_list(path, kind):
 
 def _check_bin(path, meta, since=None):
     if not os.path.isfile(path) or os.path.getsize(path) == 0:
-        return False, "位流缺失或为空", None
+        return False, "bitstream missing or empty", None
     if since is not None and os.path.getmtime(path) < since - 1.0:
-        return False, "位流不是本次任务生成的（时间戳早于任务开始）", None
+        return (
+            False,
+            "bitstream was not generated by this task (timestamp older than task start)",
+            None,
+        )
     hdr = read_bitstream_header(path)
     if not hdr or not hdr.get("design"):
-        return False, "位流头无法解析", None
+        return False, "cannot parse bitstream header", None
     if hdr["design"] != meta["top"]:
-        return False, f"位流头设计 {hdr['design']} != 工程顶层 {meta['top']}", hdr
+        return False, f"bitstream header design {hdr['design']} != project top {meta['top']}", hdr
     dev = hdr.get("device", "")
     die = meta["die"]
     if die and die not in dev and dev not in die:
-        return False, f"位流头器件 {dev} 与工程器件 {meta['part']} 不符", hdr
-    if meta.get("part") and dev and not (dev == meta["part"] or meta["part"].startswith(dev)
-                                         or dev.startswith(meta["part"])):
+        return (
+            False,
+            f"bitstream header device {dev} does not match project device {meta['part']}",
+            hdr,
+        )
+    if (
+        meta.get("part")
+        and dev
+        and not (
+            dev == meta["part"] or meta["part"].startswith(dev) or dev.startswith(meta["part"])
+        )
+    ):
         # Older headers may omit the condition suffix; accept when die/speed/package match.
-        core = meta["part"]
         if not (dev in meta["part"] or meta["part"] in dev):
-            return False, f"位流头器件 {dev} 与工程器件 {meta['part']} 不符", hdr
+            return (
+                False,
+                f"bitstream header device {dev} does not match project device {meta['part']}",
+                hdr,
+            )
     return True, "", hdr
 
 
 def _check_xpn(path, meta, since=None):
     if not os.path.isfile(path) or os.path.getsize(path) == 0:
-        return False, "最终布线 XPN 缺失或为空", None
+        return False, "final routed XPN missing or empty", None
     if os.path.getmtime(path) < since - 1.0 if since is not None else False:
-        return False, "XPN 不是本次任务生成的（时间戳早于任务开始）", None
+        return False, "XPN was not generated by this task (timestamp older than task start)", None
     if os.path.basename(path).lower() in ("aft_pack.xpn", "aft_place.xpn"):
-        return False, "不能使用中间 XPN (aft_pack/aft_place)", None
+        return False, "intermediate XPN (aft_pack/aft_place) cannot be used", None
     try:
         idx = Index(open(path, "rb").read())
     except Exception as exc:
-        return False, f"XPN 解析失败: {exc}", None
+        return False, f"XPN parse failed: {exc}", None
     if idx.info.get("design") != meta["top"]:
-        return False, f"XPN 设计 {idx.info.get('design')} != 工程顶层 {meta['top']}", idx
+        return False, f"XPN design {idx.info.get('design')} != project top {meta['top']}", idx
     if meta["die"] and idx.info.get("device") != meta["die"]:
-        return False, f"XPN 器件 {idx.info.get('device')} 与工程器件 {meta['die']} 不符", idx
+        return (
+            False,
+            f"XPN device {idx.info.get('device')} does not match project device {meta['die']}",
+            idx,
+        )
     fields = meta.get("fields", {})
     for key, xkey in (("PACKAGES", "package"), ("SPEEDS", "speed")):
         want = fields.get(key)
         got = str(idx.info.get(xkey, ""))
         if want and got and str(want) != got:
-            return False, f"XPN {xkey}={got} 与工程 {key}={want} 不符", idx
+            return False, f"XPN {xkey}={got} does not match project {key}={want}", idx
     routed = sum(1 for n in idx.nets.values() if n.get("routed"))
     if routed <= 0:
-        return False, "XPN 没有已布线网络（非最终布线结果）", idx
-    return True, "", {"routed_nets": routed, "components": len(idx.cells),
-                      "nets": len(idx.nets), "design": idx.info.get("design"),
-                      "device": idx.info.get("device")}
+        return False, "XPN has no routed nets (not a final routing result)", idx
+    return (
+        True,
+        "",
+        {
+            "routed_nets": routed,
+            "components": len(idx.cells),
+            "nets": len(idx.nets),
+            "design": idx.info.get("design"),
+            "device": idx.info.get("device"),
+        },
+    )
 
 
 def _artifact(path, base, since=None, kind="file"):
@@ -594,17 +647,39 @@ def _artifact(path, base, since=None, kind="file"):
     return entry
 
 
-def _record_candidate(meta, run_id, flow, strategy, candidate_id, task_id, seed,
-                      task_dir, run_dir, since, *, process_rc=None,
-                      log_path=None, outer_error=None, status=None, reason="",
-                      extra_paths=None, elapsed_s=None, precomputed=None):
+def _record_candidate(
+    meta,
+    run_id,
+    flow,
+    strategy,
+    candidate_id,
+    task_id,
+    seed,
+    task_dir,
+    run_dir,
+    since,
+    *,
+    process_rc=None,
+    log_path=None,
+    outer_error=None,
+    status=None,
+    reason="",
+    extra_paths=None,
+    elapsed_s=None,
+    precomputed=None,
+):
     """Evaluate one task directory and build its candidate record."""
     precomputed = precomputed or {}
     paths = {}
     hashes = {}
     artifacts = {}
-    metrics = {"setup_ps": None, "hold_ps": None, "fmax_mhz": None,
-               "timing_src": None, "paths": None}
+    metrics = {
+        "setup_ps": None,
+        "hold_ps": None,
+        "fmax_mhz": None,
+        "timing_src": None,
+        "paths": None,
+    }
     # report location
     task_log = precomputed.get("log_path") or log_path
     if task_log:
@@ -623,8 +698,12 @@ def _record_candidate(meta, run_id, flow, strategy, candidate_id, task_id, seed,
     # timing report (always read when present, for diagnostics / violation ranking)
     timing = _parse_timing(task_dir, meta["top"], since)
     if timing:
-        metrics.update(setup_ps=timing["setup_ps"], hold_ps=timing["hold_ps"],
-                       timing_src=timing["src"], paths=timing["paths"])
+        metrics.update(
+            setup_ps=timing["setup_ps"],
+            hold_ps=timing["hold_ps"],
+            timing_src=timing["src"],
+            paths=timing["paths"],
+        )
         if timing["src"]:
             report_path = os.path.join(task_dir, timing["src"])
             if os.path.isfile(report_path):
@@ -640,18 +719,27 @@ def _record_candidate(meta, run_id, flow, strategy, candidate_id, task_id, seed,
         artifacts["xpn"] = _artifact(xpn_path, run_dir)
 
     if preset_status in ("tool_failed", "incomplete"):
-        status, reason = preset_status, reason or precomputed.get("missing_reason") or "结果不完整"
+        status, reason = (
+            preset_status,
+            reason or precomputed.get("missing_reason") or "incomplete result",
+        )
     else:
         # normal acceptance path: process result first, then artifacts, then timing
         if process_rc is not None and process_rc != 0:
-            status, reason = "tool_failed", f"进程返回码 {process_rc}"
+            status, reason = "tool_failed", f"process exit code {process_rc}"
         elif precomputed.get("vendor_error"):
             status, reason = "tool_failed", precomputed["vendor_error"]
         else:
-            ok_bin, why_bin, _ = (_check_bin(bin_path, meta, since) if bin_path
-                                   else (False, "位流缺失", None))
-            ok_xpn, why_xpn, xinfo = (_check_xpn(xpn_path, meta, since) if xpn_path
-                                       else (False, "最终布线 XPN 缺失", None))
+            ok_bin, why_bin, _ = (
+                _check_bin(bin_path, meta, since)
+                if bin_path
+                else (False, "bitstream missing", None)
+            )
+            ok_xpn, why_xpn, xinfo = (
+                _check_xpn(xpn_path, meta, since)
+                if xpn_path
+                else (False, "final routed XPN missing", None)
+            )
             if not ok_bin:
                 status, reason = "incomplete", why_bin
             elif not ok_xpn:
@@ -663,7 +751,7 @@ def _record_candidate(meta, run_id, flow, strategy, candidate_id, task_id, seed,
                 if timing is None or timing["setup_ps"] is None or timing["hold_ps"] is None:
                     status, reason = "timing_unknown", _missing_timing_reason(timing)
                 elif timing["setup_ps"] < 0 or timing["hold_ps"] < 0:
-                    status, reason = "timing_violation", "setup/hold 时序违例"
+                    status, reason = "timing_violation", "setup/hold timing violation"
                 else:
                     status, reason = "qualified", ""
     if xinfo:
@@ -672,8 +760,7 @@ def _record_candidate(meta, run_id, flow, strategy, candidate_id, task_id, seed,
     for key in ("bin", "xpn", "log", "timing_report", "task_tcl"):
         if key in artifacts and artifacts[key].get("sha256"):
             hashes[key] = artifacts[key]["sha256"]
-    paths = {k: v["path"] for k, v in artifacts.items()
-             if isinstance(v, dict) and "path" in v}
+    paths = {k: v["path"] for k, v in artifacts.items() if isinstance(v, dict) and "path" in v}
     return {
         "candidate_id": candidate_id,
         "task_id": task_id,
@@ -702,21 +789,24 @@ def _record_candidate(meta, run_id, flow, strategy, candidate_id, task_id, seed,
 
 def _missing_timing_reason(timing):
     if timing is None:
-        return "缺少可解析的时序报告"
+        return "no parseable timing report"
     if timing.get("setup_ps") is None and timing.get("hold_ps") is None:
-        return "时序报告不含 setup/hold 路径"
+        return "timing report contains no setup/hold paths"
     if timing.get("setup_ps") is None:
-        return "时序报告缺少 setup"
-    return "时序报告缺少 hold"
+        return "timing report is missing setup"
+    return "timing report is missing hold"
 
 
 def _rank_candidates(candidates):
     qualified = [c for c in candidates if c.get("status") == "qualified"]
-    return sorted(qualified, key=lambda c: (
-        -(c.get("setup_ps") if c.get("setup_ps") is not None else float("-inf")),
-        -(c.get("hold_ps") if c.get("hold_ps") is not None else float("-inf")),
-        _natural_key(c.get("candidate_id", "")),
-    ))
+    return sorted(
+        qualified,
+        key=lambda c: (
+            -(c.get("setup_ps") if c.get("setup_ps") is not None else float("-inf")),
+            -(c.get("hold_ps") if c.get("hold_ps") is not None else float("-inf")),
+            _natural_key(c.get("candidate_id", "")),
+        ),
+    )
 
 
 def _count_statuses(candidates):
@@ -738,7 +828,9 @@ def _run_summary_status(candidates, extra_failure=None, cancelled=False, limit_r
     if limit_reason:
         return "partial_failure", counts
     if bad:
-        return ("failed" if bad == counts["total"] and qualified == 0 else "partial_failure"), counts
+        return (
+            "failed" if bad == counts["total"] and qualified == 0 else "partial_failure"
+        ), counts
     return ("ok" if qualified else "no_qualified"), counts
 
 
@@ -750,8 +842,11 @@ def _gui_state_snapshot(project):
     """Cheap snapshot of GUI-owned state (project file, UI json, hq_run)."""
     proj = os.path.abspath(project)
     root = os.path.dirname(proj)
-    snap = {"project_sha256": _sha256(proj) if os.path.isfile(proj) else None,
-            "ui_sha256": None, "hq_run": []}
+    snap = {
+        "project_sha256": _sha256(proj) if os.path.isfile(proj) else None,
+        "ui_sha256": None,
+        "hq_run": [],
+    }
     ui = os.path.join(root, "hqprjUI.json")
     if os.path.isfile(ui):
         snap["ui_sha256"] = _sha256(ui)
@@ -764,8 +859,9 @@ def _gui_state_snapshot(project):
                 p = os.path.join(base, f)
                 try:
                     st = os.stat(p)
-                    entries.append([os.path.relpath(p, run_dir).replace("\\", "/"),
-                                    st.st_size, st.st_mtime_ns])
+                    entries.append(
+                        [os.path.relpath(p, run_dir).replace("\\", "/"), st.st_size, st.st_mtime_ns]
+                    )
                 except OSError:
                     continue
         entries.sort()
@@ -775,12 +871,12 @@ def _gui_state_snapshot(project):
 
 def _compute_fingerprint(project, version, flow, context_info=None):
     from . import buildman
-    meta = _project_meta(project)
-    prj = parse_hqprj(project)
+
     proj = {"hqprj": project, "work_dir": os.path.dirname(project), "ddf": None}
     inputs = buildman.compute_inputs(proj, version, [], {})
     if flow == "insight":
-        from . import insight, buildman as bm
+        from . import insight
+
         ctx = insight.resolve_insight_project(project, require_hqins=True)
         storage = insight._storage_params(ctx)
         probes = insight._probe_fp_list(ctx)
@@ -789,9 +885,10 @@ def _compute_fingerprint(project, version, flow, context_info=None):
         if context_info:
             inputs = dict(inputs)
             inputs["insight_x"] = context_info.get("fingerprint_payload")
-    payload = {"inputs": inputs, "flow": flow,
-               "context": (context_info or {}).get("summary")}
-    return _sha_bytes(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")), inputs
+    payload = {"inputs": inputs, "flow": flow, "context": (context_info or {}).get("summary")}
+    return _sha_bytes(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ), inputs
 
 
 def _preflight_flow(project, flow):
@@ -811,7 +908,10 @@ def _preflight_flow(project, flow):
             os.path.join(hq_import, f"{meta['top']}_insight.ddf"),
         ]
         if not all(os.path.isfile(p) for p in required):
-            raise OptError("缺少已验收的 HqInsight 构建（hqins_run），请先执行 -insight -run", "invalid_input")
+            raise OptError(
+                "missing accepted HqInsight build (hqins_run); run -insight -run first",
+                "invalid_input",
+            )
         return
     if flow == "insight_x":
         required = [
@@ -819,7 +919,9 @@ def _preflight_flow(project, flow):
             os.path.join(root, "hqins_x", "config.json"),
         ]
         if not all(os.path.isfile(p) for p in required):
-            raise OptError("尚无验收通过的 Insight X 构建，请先 -insight_x build", "invalid_input")
+            raise OptError(
+                "no accepted Insight X build yet; run -insight_x build first", "invalid_input"
+            )
         return
 
 
@@ -833,54 +935,77 @@ def _prepare_context(project, flow, version, run_dir):
     if flow == "main":
         return project, {"flow": "main"}
     if flow == "insight":
-        from . import insight, buildman
+        from . import buildman, insight
+
         try:
             ctx = insight.resolve_insight_project(project, require_hqins=True)
         except SystemExit:
-            raise OptError("HqInsight 工程不存在或缺少 hqins_run/hq_import.hqins", "invalid_input")
+            raise OptError(
+                "HqInsight project does not exist or hqins_run/hq_import.hqins is missing",
+                "invalid_input",
+            )
         manifest = buildman.load(ctx)
         if not manifest or "inputs" not in manifest:
-            raise OptError("缺少已验收的 Insight 构建清单，请先执行 -insight -run", "invalid_input")
-        inputs = buildman.compute_inputs(ctx, version, insight._probe_fp_list(ctx),
-                                         insight._storage_params(ctx))
+            raise OptError(
+                "accepted Insight build manifest missing; run -insight -run first", "invalid_input"
+            )
+        inputs = buildman.compute_inputs(
+            ctx, version, insight._probe_fp_list(ctx), insight._storage_params(ctx)
+        )
         fresh, diffs = buildman.inputs_match(manifest, inputs)
         if not fresh:
-            raise OptError("Insight 插桩输入已过期或探针/约束变化，请先重新 -insight -run：" +
-                           "; ".join(diffs[:4]), "input_mismatch")
+            raise OptError(
+                "Insight instrumentation inputs are stale or probes/constraints changed; re-run -insight -run first: "
+                + "; ".join(diffs[:4]),
+                "input_mismatch",
+            )
         hq_import = os.path.join(ctx["hqins_dir"], "hq_import")
         netlist = os.path.join(hq_import, "hq_import_with_bscan.v")
         insight_ip = os.path.join(hq_import, "insight_ip.v")
         probe_map_path = os.path.join(hq_import, "probe_map.json")
         ddf = ctx["ddf"]
-        for path, name in ((netlist, "插桩网表"), (insight_ip, "insight_ip.v"),
-                           (probe_map_path, "probe_map.json"), (ddf, "DDF")):
+        for path, name in (
+            (netlist, "instrumented netlist"),
+            (insight_ip, "insight_ip.v"),
+            (probe_map_path, "probe_map.json"),
+            (ddf, "DDF"),
+        ):
             if not os.path.isfile(path) or os.path.getsize(path) == 0:
-                raise OptError(f"Insight {name} 缺失: {path}", "invalid_input")
+                raise OptError(f"Insight {name} missing: {path}", "invalid_input")
         pmap = _load_json(probe_map_path, {}) or {}
         if not pmap.get("probes"):
-            raise OptError("probe_map.json 没有探针映射", "invalid_input")
+            raise OptError("probe_map.json has no probe mapping", "invalid_input")
         if pmap.get("top") and pmap.get("top") != ctx["top"]:
-            raise OptError("probe_map.json 顶层与工程不符", "input_mismatch")
-        if pmap.get("build_id") and manifest.get("build_id") and \
-                pmap["build_id"] != manifest.get("build_id"):
-            raise OptError("probe_map.json 与构建清单的 build_id 不一致", "input_mismatch")
+            raise OptError("probe_map.json top does not match project", "input_mismatch")
+        if (
+            pmap.get("build_id")
+            and manifest.get("build_id")
+            and pmap["build_id"] != manifest.get("build_id")
+        ):
+            raise OptError(
+                "probe_map.json build_id does not match build manifest", "input_mismatch"
+            )
         if manifest["inputs"].get("ddf") and _sha256(ddf) != manifest["inputs"]["ddf"]:
-            raise OptError("DDF 内容与已验收构建清单不一致", "input_mismatch")
+            raise OptError("DDF content does not match accepted build manifest", "input_mismatch")
         refresh_fp = _load_json(os.path.join(hq_import, ".refresh_fingerprint.json"), None)
         if refresh_fp and "sources" in refresh_fp:
             for entry in refresh_fp["sources"]:
                 p = entry.get("path", "")
                 if not p or not os.path.isfile(p) or _sha256(p) != entry.get("sha256"):
-                    raise OptError("插桩刷新指纹中的源文件已变化，请先重新 -insight -run", "input_mismatch")
+                    raise OptError(
+                        "source files in instrumentation refresh fingerprint have changed; re-run -insight -run first",
+                        "input_mismatch",
+                    )
         source_root = os.path.join(run_dir, "seed_source")
         os.makedirs(source_root, exist_ok=True)
         derived = os.path.join(source_root, "hqins_impl.hqprj")
         # write a private derived project (read-only reuse of instrumented netlists)
         from . import stageflow
+
         try:
             derived = stageflow.write_derived_project(ctx, source_root, main_mode=False)
         except SystemExit:
-            raise OptError("无法生成私有 Insight 扫描工程", "invalid_input")
+            raise OptError("cannot generate private Insight sweep project", "invalid_input")
         context = {
             "flow": "insight",
             "hqins_dir": ctx["hqins_dir"],
@@ -889,10 +1014,13 @@ def _prepare_context(project, flow, version, run_dir):
             "ddf": {"path": ddf, "sha256": _sha256(ddf)},
             "netlist": {"path": netlist, "sha256": _sha256(netlist)},
             "insight_ip": {"path": insight_ip, "sha256": _sha256(insight_ip)},
-            "build_manifest": {"path": buildman.manifest_path(ctx), "sha256": _sha256(buildman.manifest_path(ctx))},
+            "build_manifest": {
+                "path": buildman.manifest_path(ctx),
+                "sha256": _sha256(buildman.manifest_path(ctx)),
+            },
             "probes": len(pmap.get("probes", [])),
             "handoff": "export_only",
-            "handoff_reason": "候选位流未绑定 Insight 构建清单/探针映射，当前只允许导出，不支持直接 program/capture",
+            "handoff_reason": "candidate bitstream is not bound to an Insight build manifest/probe map; only export is allowed, not direct program/capture",
         }
         context["summary"] = {
             "flow": "insight",
@@ -906,37 +1034,50 @@ def _prepare_context(project, flow, version, run_dir):
         return derived, context
     if flow == "insight_x":
         from pathlib import Path
+
         from . import insight_x, xhardware
+
         root = os.path.join(meta["project_dir"], "hqins_x")
         cfg_path = os.path.join(root, "config.json")
         if not os.path.isfile(os.path.join(root, "current.json")):
-            raise OptError("尚无验收通过的 Insight X 构建，请先 -insight_x build", "invalid_input")
+            raise OptError(
+                "no accepted Insight X build yet; run -insight_x build first", "invalid_input"
+            )
         try:
             folder, m = insight_x.current(Path(root))
             config = insight_x.load(Path(cfg_path))
             if not insight_x.fresh_build(Path(project), version, config, m):
-                raise OptError("Insight X 当前构建已过期（输入/探针/工具变化），请重新 build", "input_mismatch")
+                raise OptError(
+                    "current Insight X build is stale (inputs/probes/tool changed); rebuild first",
+                    "input_mismatch",
+                )
             xhardware.verify(folder, m)
         except OptError:
             raise
         except (ValueError, OSError, KeyError, TypeError) as exc:
-            raise OptError(f"Insight X 构建校验失败: {exc}", "input_mismatch")
+            raise OptError(f"Insight X build verification failed: {exc}", "input_mismatch")
         build_prj = Path(folder) / "hq_run" / "build.hqprj"
         if not build_prj.is_file():
-            raise OptError(f"Insight X 验收构建缺少 build.hqprj: {build_prj}", "invalid_input")
+            raise OptError(
+                f"Insight X accepted build is missing build.hqprj: {build_prj}", "invalid_input"
+            )
         source_root = os.path.join(run_dir, "seed_source")
         os.makedirs(source_root, exist_ok=True)
         copied = os.path.join(source_root, "hqins_x_impl.hqprj")
         shutil.copyfile(build_prj, copied)
         prj_x = parse_hqprj(copied)
-        missing = [p for p in prj_x["sources"] + prj_x["tc"] + prj_x["pc"]
-                   if not os.path.isfile(p)]
+        missing = [p for p in prj_x["sources"] + prj_x["tc"] + prj_x["pc"] if not os.path.isfile(p)]
         if missing:
-            raise OptError(f"Insight X 构建引用的源文件/约束缺失: {missing[:3]}", "input_mismatch")
+            raise OptError(
+                f"source/constraint files referenced by Insight X build are missing: {missing[:3]}",
+                "input_mismatch",
+            )
         if not (m.get("spec", {}).get("probes")):
-            raise OptError("Insight X 构建清单缺少探针计划", "invalid_input")
+            raise OptError("Insight X build manifest is missing the probe plan", "invalid_input")
         if not isinstance(m.get("tag"), int) or not (0 <= m["tag"] < 65536):
-            raise OptError("Insight X 构建清单缺少有效硬件标识 tag", "invalid_input")
+            raise OptError(
+                "Insight X build manifest is missing a valid hardware ID tag", "invalid_input"
+            )
         contract = Path(folder) / "hbix_debug.hqip"
         fp_payload = {
             "build_id": folder.name,
@@ -955,20 +1096,25 @@ def _prepare_context(project, flow, version, run_dir):
             "spec": m.get("spec"),
             "tag": m.get("tag"),
             "contract": {"path": str(contract), "sha256": _sha256(str(contract))},
-            "build_manifest": {"path": str(Path(folder) / "hq_run/.build_manifest.json"),
-                               "sha256": _sha256(str(Path(folder) / "hq_run/.build_manifest.json"))},
+            "build_manifest": {
+                "path": str(Path(folder) / "hq_run/.build_manifest.json"),
+                "sha256": _sha256(str(Path(folder) / "hq_run/.build_manifest.json")),
+            },
             "build_hqprj": {"path": copied, "sha256": _sha256(copied)},
             "bin_sha256": m.get("outputs", {}).get("bin_sha256"),
             "handoff": "export_only",
-            "handoff_reason": "候选位流未与当前验收构建的下载哈希/探针映射绑定，当前只允许导出，不支持直接 program/read/capture/release",
+            "handoff_reason": "candidate bitstream is not bound to the current accepted build's download hash/probe map; only export is allowed, not direct program/read/capture/release",
             "fingerprint_payload": fp_payload,
-            "summary": {"flow": "insight_x", "build_id": folder.name,
-                        "spec_sha256": _sha_bytes(json.dumps(m.get("spec"), sort_keys=True).encode()),
-                        "contract_sha256": m.get("outputs", {}).get("vla", {}).get("contract_sha256"),
-                        "build_hqprj_sha256": _sha256(copied)},
+            "summary": {
+                "flow": "insight_x",
+                "build_id": folder.name,
+                "spec_sha256": _sha_bytes(json.dumps(m.get("spec"), sort_keys=True).encode()),
+                "contract_sha256": m.get("outputs", {}).get("vla", {}).get("contract_sha256"),
+                "build_hqprj_sha256": _sha256(copied),
+            },
         }
         return copied, context
-    raise OptError(f"不支持的后端组合: {flow}", "invalid_args")
+    raise OptError(f"unsupported backend combination: {flow}", "invalid_args")
 
 
 # ---------------------------------------------------------------------------
@@ -983,7 +1129,6 @@ def _candidate_public(c):
 def _make_summary(run_manifest, previous_best_run_id=None, retained_best=None):
     candidates = run_manifest.get("candidates", [])
     counts = _count_statuses(candidates)
-    qualified = [c for c in candidates if c.get("status") == "qualified"]
     ranked = _rank_candidates(candidates)
     best = None
     if ranked:
@@ -1030,15 +1175,17 @@ def _make_summary(run_manifest, previous_best_run_id=None, retained_best=None):
         "best": best,
         "previous_best_run_id": previous_best_run_id,
         "retained_best_run_id": (retained_best or {}).get("run_id") if retained_best else None,
-        "best_selected_from_run_id": previous_best_run_id if best is None else run_manifest.get("run_id"),
+        "best_selected_from_run_id": previous_best_run_id
+        if best is None
+        else run_manifest.get("run_id"),
         "definitions": {
-            "setup_ps": "所有已报告路径中的最差 setup slack，单位 ps；>= 0 为满足；多时钟/多路径统一取最小值",
-            "hold_ps": "所有已报告路径中的最差 hold slack，单位 ps；>= 0 为满足；多时钟/多路径统一取最小值",
-            "fmax_mhz": "参考值，单位 MHz；取自 fmax.rpt 摘要（慢时钟最小周期），缺失为 null",
-            "paths": "候选 artifacts 中的相对路径相对于 hq_opt/.work/runs/<run_id>/",
-            "ranking": "合格候选按 setup_ps 降序、hold_ps 降序、candidate_id 升序",
+            "setup_ps": "worst setup slack across all reported paths, in ps; >= 0 means met; takes the minimum across clocks/paths",
+            "hold_ps": "worst hold slack across all reported paths, in ps; >= 0 means met; takes the minimum across clocks/paths",
+            "fmax_mhz": "reference value in MHz; from fmax.rpt summary (slowest-clock minimum period), null if missing",
+            "paths": "relative paths in candidate artifacts are relative to hq_opt/.work/runs/<run_id>/",
+            "ranking": "qualified candidates sorted by setup_ps descending, hold_ps descending, candidate_id ascending",
             "statuses": "qualified / timing_violation / timing_unknown / incomplete / tool_failed",
-            "affinity": "普通(main)、Insight、Insight X 结果分开存放，不互相覆盖",
+            "affinity": "main, Insight and Insight X results are stored separately and do not overwrite each other",
         },
         "candidates": [_candidate_public(c) for c in candidates],
         "error": run_manifest.get("error"),
@@ -1047,9 +1194,24 @@ def _make_summary(run_manifest, previous_best_run_id=None, retained_best=None):
 
 
 _SUMMARY_CSV_COLUMNS = (
-    "run_id", "candidate_id", "task_id", "seed", "flow", "strategy", "status", "reason",
-    "setup_ps", "hold_ps", "fmax_mhz", "elapsed_s", "timing_src", "bin", "xpn",
-    "bin_sha256", "xpn_sha256", "log",
+    "run_id",
+    "candidate_id",
+    "task_id",
+    "seed",
+    "flow",
+    "strategy",
+    "status",
+    "reason",
+    "setup_ps",
+    "hold_ps",
+    "fmax_mhz",
+    "elapsed_s",
+    "timing_src",
+    "bin",
+    "xpn",
+    "bin_sha256",
+    "xpn_sha256",
+    "log",
 )
 
 
@@ -1081,14 +1243,13 @@ def _stage_publish(opt_root, summary, best_candidate=None, meta=None):
     _atomic_bytes(os.path.join(staging, SUMMARY_CSV), _summary_csv_bytes(summary))
     best_stage = None
     if best_candidate:
-        run_dir = best_candidate["_run_dir"]
         flow = best_candidate.get("flow") or "main"
         best_stage = os.path.join(staging, "best")
         os.makedirs(best_stage, exist_ok=True)
         bin_src = best_candidate.get("_bin_abs")
         xpn_src = best_candidate.get("_xpn_abs")
         if not bin_src or not xpn_src or not os.path.isfile(bin_src) or not os.path.isfile(xpn_src):
-            raise OptError("候选缺少 BIN/XPN，无法发布 best", "invalid_artifact")
+            raise OptError("candidate is missing BIN/XPN; cannot publish best", "invalid_artifact")
         meta = meta or {}
         proj_name = meta.get("proj_name") or "candidate"
         top = meta.get("top") or "top"
@@ -1113,12 +1274,18 @@ def _stage_publish(opt_root, summary, best_candidate=None, meta=None):
             "hold_ps": best_candidate.get("hold_ps"),
             "fmax_mhz": best_candidate.get("fmax_mhz"),
             "ranked": best_candidate.get("status") == "qualified",
-            "bin": {"file": bin_name, "sha256": _sha256(os.path.join(best_stage, bin_name)),
-                    "source": best_candidate.get("bin"),
-                    "source_sha256": (best_candidate.get("hashes") or {}).get("bin")},
-            "xpn": {"file": xpn_name, "sha256": _sha256(os.path.join(best_stage, xpn_name)),
-                    "source": best_candidate.get("xpn"),
-                    "source_sha256": (best_candidate.get("hashes") or {}).get("xpn")},
+            "bin": {
+                "file": bin_name,
+                "sha256": _sha256(os.path.join(best_stage, bin_name)),
+                "source": best_candidate.get("bin"),
+                "source_sha256": (best_candidate.get("hashes") or {}).get("bin"),
+            },
+            "xpn": {
+                "file": xpn_name,
+                "sha256": _sha256(os.path.join(best_stage, xpn_name)),
+                "source": best_candidate.get("xpn"),
+                "source_sha256": (best_candidate.get("hashes") or {}).get("xpn"),
+            },
             "selected_at": _now(),
             "handoff": meta.get("handoff", "native_candidate"),
             "handoff_reason": meta.get("handoff_reason"),
@@ -1146,10 +1313,13 @@ def _publish_staged(opt_root, staging, best_stage, flow, best_dir=None):
                 raise
         summary_json = open(os.path.join(staging, SUMMARY_JSON), "rb").read()
         summary_csv = open(os.path.join(staging, SUMMARY_CSV), "rb").read()
-        _commit_summary(opt_root, {
-            os.path.join(opt_root, SUMMARY_JSON): summary_json,
-            os.path.join(opt_root, SUMMARY_CSV): summary_csv,
-        })
+        _commit_summary(
+            opt_root,
+            {
+                os.path.join(opt_root, SUMMARY_JSON): summary_json,
+                os.path.join(opt_root, SUMMARY_CSV): summary_csv,
+            },
+        )
     except BaseException:
         if best_swapped:
             try:
@@ -1168,7 +1338,7 @@ def _commit_summary(opt_root, changes):
     old = {}
     try:
         for path, data in changes.items():
-            require(not os.path.islink(path), f"拒绝写入链接 {path}")
+            require(not os.path.islink(path), f"refusing to write to link {path}")
             previous = open(path, "rb").read() if os.path.exists(path) else None
             _atomic_bytes(path, data)
             old[path] = previous
@@ -1191,8 +1361,9 @@ def _publish_run(opt_root, run_manifest, meta, previous_best_run_id=None):
     best_manifest_path = os.path.join(_best_dir(opt_root, flow), "manifest.json")
     prev_best = _load_json(best_manifest_path, None) if os.path.isfile(best_manifest_path) else None
     previous_best_run_id = (prev_best or {}).get("run_id") or previous_best_run_id
-    summary = _make_summary(run_manifest, previous_best_run_id=previous_best_run_id,
-                            retained_best=prev_best)
+    summary = _make_summary(
+        run_manifest, previous_best_run_id=previous_best_run_id, retained_best=prev_best
+    )
     ranked = _rank_candidates(run_manifest.get("candidates", []))
     best_candidate = None
     if ranked:
@@ -1209,12 +1380,19 @@ def _publish_run(opt_root, run_manifest, meta, previous_best_run_id=None):
     publish_meta["fingerprint"] = run_manifest.get("fingerprint")
     staging, best_stage, _token = _stage_publish(opt_root, summary, best_candidate, publish_meta)
     try:
-        _publish_staged(opt_root, staging, best_stage, flow,
-                        best_dir=_best_dir(opt_root, flow) if best_stage else None)
+        _publish_staged(
+            opt_root,
+            staging,
+            best_stage,
+            flow,
+            best_dir=_best_dir(opt_root, flow) if best_stage else None,
+        )
     except BaseException as exc:
         # leave old best/summary untouched; clean staging best-effort
         shutil.rmtree(staging, ignore_errors=True)
-        raise OptError(f"发布结果失败，已保留上次结果: {exc}", "publish_failed") from None
+        raise OptError(
+            f"failed to publish results; previous results retained: {exc}", "publish_failed"
+        ) from None
     shutil.rmtree(staging, ignore_errors=True)
     # prune after successful publish (errors there must not lose published result)
     try:
@@ -1260,8 +1438,13 @@ def prune_history(opt_root, keep=DEFAULT_KEEP_RUNS, dry_run=True, project=None):
     interrupted runs (unless old? running protected), and user notes files are
     never touched."""
     runs_root = _runs_root(opt_root)
-    result = {"keep": int(keep), "dry_run": bool(dry_run), "runs": [], "deleted": [],
-              "protected": []}
+    result = {
+        "keep": int(keep),
+        "dry_run": bool(dry_run),
+        "runs": [],
+        "deleted": [],
+        "protected": [],
+    }
     if not os.path.isdir(runs_root):
         return result
     owner = _load_owner(opt_root) or {}
@@ -1274,25 +1457,41 @@ def prune_history(opt_root, keep=DEFAULT_KEEP_RUNS, dry_run=True, project=None):
             continue
         manifest = _read_run_manifest(path)
         if manifest is None:
-            result["runs"].append({"run_id": name, "action": "skip",
-                                   "reason": "缺少可读 manifest.json，归属未确认"})
+            result["runs"].append(
+                {
+                    "run_id": name,
+                    "action": "skip",
+                    "reason": "no readable manifest.json; ownership unconfirmed",
+                }
+            )
             continue
         rid = manifest.get("run_id")
         proj = manifest.get("project")
         if rid != name:
-            result["runs"].append({"run_id": name, "action": "skip",
-                                   "reason": "manifest run_id 与目录不一致"})
+            result["runs"].append(
+                {
+                    "run_id": name,
+                    "action": "skip",
+                    "reason": "manifest run_id does not match directory",
+                }
+            )
             continue
-        if expected_project and proj and os.path.normcase(os.path.abspath(proj)) != \
-                os.path.normcase(os.path.abspath(expected_project)):
-            result["runs"].append({"run_id": name, "action": "skip",
-                                   "reason": "归属工程不一致"})
+        if (
+            expected_project
+            and proj
+            and os.path.normcase(os.path.abspath(proj))
+            != os.path.normcase(os.path.abspath(expected_project))
+        ):
+            result["runs"].append(
+                {"run_id": name, "action": "skip", "reason": "owner project mismatch"}
+            )
             continue
         if os.path.exists(os.path.join(path, _NOTES_FILE)):
             protected_ids.add(rid)
         if manifest.get("status") in ("running",):
             protected_ids.add(rid)
         entries.append((os.path.getmtime(path), name, manifest))
+
     def _order(item):
         mtime, name, manifest = item
         return (manifest.get("started_ts") or mtime, name)
@@ -1301,13 +1500,18 @@ def prune_history(opt_root, keep=DEFAULT_KEEP_RUNS, dry_run=True, project=None):
     for idx, (mtime, name, manifest) in enumerate(entries):
         reason = None
         if name in protected_ids or manifest.get("status") in ("running",):
-            reason = "选中结果或活动任务受保护"
+            reason = "selected result or active task is protected"
         elif idx < keep:
-            reason = "保留最近批次"
+            reason = "keeping most recent batches"
         action = "keep" if reason else ("delete" if dry_run else "deleted")
-        info = {"run_id": name, "status": manifest.get("status"),
-                "flow": manifest.get("flow"), "mtime": mtime,
-                "action": action, "reason": reason or "超出保留数量"}
+        info = {
+            "run_id": name,
+            "status": manifest.get("status"),
+            "flow": manifest.get("flow"),
+            "mtime": mtime,
+            "action": action,
+            "reason": reason or "exceeds retention count",
+        }
         result["runs"].append(info)
         if reason:
             if name in protected_ids:
@@ -1316,8 +1520,9 @@ def prune_history(opt_root, keep=DEFAULT_KEEP_RUNS, dry_run=True, project=None):
             continue
         else:
             # safety: only delete an owned run dir with confirmed manifest
-            if not _is_within(runs_root, os.path.abspath(path_of_run := os.path.join(runs_root, name))) \
-                    or os.path.dirname(os.path.abspath(path_of_run)) != os.path.abspath(runs_root):
+            if not _is_within(
+                runs_root, os.path.abspath(path_of_run := os.path.join(runs_root, name))
+            ) or os.path.dirname(os.path.abspath(path_of_run)) != os.path.abspath(runs_root):
                 continue
             shutil.rmtree(path_of_run)
             result["deleted"].append(name)
@@ -1332,10 +1537,10 @@ def _resolve_hqfpga():
     try:
         version = launcher.require_hqfpga_version()
     except SystemExit:
-        raise OptError("未找到 HqFPGA 版本，请先配置 -cfg", "tool_missing")
+        raise OptError("HqFPGA version not found; configure -cfg first", "tool_missing")
     exe = version.get("hqfpga_path")
     if not exe or not os.path.isfile(exe):
-        raise OptError(f"hqfpga.exe 不可用: {exe}", "tool_missing")
+        raise OptError(f"hqfpga.exe unavailable: {exe}", "tool_missing")
     return version, exe
 
 
@@ -1346,8 +1551,7 @@ def _run_process(cmd, cwd, log_path, timeout=None, interrupt_check=None):
     timed_out = False
     with open(log_path, "wb") as logfh:
         try:
-            proc = subprocess.Popen(cmd, cwd=cwd, stdout=logfh,
-                                    stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(cmd, cwd=cwd, stdout=logfh, stderr=subprocess.STDOUT)
         except OSError as exc:
             return None, time.time() - started, False, str(exc)
         try:
@@ -1381,36 +1585,40 @@ def _generate_flow_tcl(version, exe, hqprj, out_dir, script_name="base.tcl"):
         f.write(f"hqprj2tcl {{{hqprj_tcl}}} {{{script_name}}}\n")
     log_path = os.path.join(out_dir, "_gen.log")
     try:
-        rc, _elapsed, _to, err = _run_process([exe, "-cmd", os.path.basename(temp_tcl)],
-                                              out_dir, log_path)
+        rc, _elapsed, _to, err = _run_process(
+            [exe, "-cmd", os.path.basename(temp_tcl)], out_dir, log_path
+        )
     finally:
         try:
             os.remove(temp_tcl)
         except OSError:
             pass
     if err:
-        raise OptError(f"无法启动 hqfpga: {err}", "tool_missing")
+        raise OptError(f"cannot start hqfpga: {err}", "tool_missing")
     if rc != 0 or not os.path.isfile(out_tcl):
-        raise OptError(f"hqprj2tcl 未能生成流程 TCL（exit {rc}）", "conversion_failed")
+        raise OptError(f"hqprj2tcl did not generate flow TCL (exit {rc})", "conversion_failed")
     from .flow import _inject_synopt_if_present
+
     try:
         with open(out_tcl, "r", encoding="gbk", errors="replace") as f:
             head = f.read(4096)
         if not head.startswith("#[hqprj2tcl]"):
-            raise OptError("hqprj2tcl 输出缺少标记", "conversion_failed")
+            raise OptError("hqprj2tcl output is missing its marker", "conversion_failed")
         # Keep hqprj2tcl's double-braced path values intact: they are Tcl list
         # quoting so `foreach f $SDC_FILE` yields a single path with spaces.
         _inject_synopt_if_present(out_tcl, hqprj)
     except OptError:
         raise
     except Exception as exc:
-        raise OptError(f"处理流程 TCL 失败: {exc}", "conversion_failed")
+        raise OptError(f"failed to process flow TCL: {exc}", "conversion_failed")
     return out_tcl
 
 
-def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manifest,
-                          no_dl=False, json_mode=False):
-    from .flow import _extract_sweep_parts, _build_synth_tcl, _build_seed_tcl
+def _run_seed_sweep_inner(
+    project, n, j, flow, version, exe, run_dir, run_manifest, no_dl=False, json_mode=False
+):
+    from .flow import _build_seed_tcl, _build_synth_tcl, _extract_sweep_parts
+
     meta = run_manifest["meta"]
     seed_root = os.path.join(run_dir, "seed")
     logs_root = os.path.join(run_dir, "logs")
@@ -1447,7 +1655,7 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
         with open(base_tcl, "r", encoding="gbk", errors="replace") as f:
             lines = f.readlines()
         if any("_sweep_base.udb" in ln for ln in lines):
-            raise OptError("生成的 TCL 是旧扫描文件", "stale_tcl")
+            raise OptError("generated TCL is a stale sweep file", "stale_tcl")
         parts = _extract_sweep_parts(lines)
         parts["place_cmd"] = re.sub(r"\s+-seed\s+\S+", "", parts["place_cmd"])
         # validate outputs / write seed TCLs
@@ -1463,45 +1671,63 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
                 _validate_seed_tcl(seed_tcl_text, seed)
                 expected = _expected_outputs(seed_tcl_text, meta["top"], seed_dir)
             except OptError as exc:
-                raise OptError(f"seed{seed} TCL 校验失败: {exc.message}", exc.code)
+                raise OptError(f"seed{seed} TCL validation failed: {exc.message}", exc.code)
             if not expected["xpn"] or not expected["bin"]:
-                raise OptError(f"seed{seed} TCL 缺少最终 XPN/BIN 输出", "invalid_tcl")
+                raise OptError(f"seed{seed} TCL is missing final XPN/BIN outputs", "invalid_tcl")
             seed_expected[seed] = expected
-            with open(os.path.join(seed_dir, "run_hqprj.tcl"), "w",
-                      encoding="gbk", errors="replace", newline="") as f:
+            with open(
+                os.path.join(seed_dir, "run_hqprj.tcl"),
+                "w",
+                encoding="gbk",
+                errors="replace",
+                newline="",
+            ) as f:
                 f.write(seed_tcl_text)
 
         # 2. synthesis once
         synth_cmd = [exe, "-cmd", "run_synth.tcl"]
-        run_manifest["command"] = {"exe": exe, "cwd": seed_root,
-                                   "synth": synth_cmd,
-                                   "seeds": [f"seed{k}/run_hqprj.tcl" for k in range(1, n + 1)]}
+        run_manifest["command"] = {
+            "exe": exe,
+            "cwd": seed_root,
+            "synth": synth_cmd,
+            "seeds": [f"seed{k}/run_hqprj.tcl" for k in range(1, n + 1)],
+        }
         run_manifest["parameters"] = {"n": n, "j": j, "attempts": n}
         _write_run_manifest(run_dir, run_manifest)
         synth_log = os.path.join(logs_root, "synth.log")
         rc, elapsed, timed_out, err = _run_process(synth_cmd, seed_root, synth_log)
         if err:
-            raise OptError(f"无法启动综合进程: {err}", "tool_missing")
+            raise OptError(f"cannot start synthesis process: {err}", "tool_missing")
         synth_text = _read_tool_log(synth_log)
         synth_err = ""
         if rc != 0:
-            synth_err = f"综合进程返回码 {rc}"
+            synth_err = f"synthesis process exit code {rc}"
         elif _log_has_error(synth_text):
-            synth_err = "综合日志含厂商错误"
+            synth_err = "synthesis log contains vendor error"
         elif not _log_has_done(synth_text):
-            synth_err = "综合日志缺少完成标记"
+            synth_err = "synthesis log is missing completion marker"
         elif not os.path.isfile(udb_path) or os.path.getsize(udb_path) == 0:
-            synth_err = "综合未生成共享 UDB"
+            synth_err = "synthesis did not generate shared UDB"
         if synth_err:
             for seed in range(1, n + 1):
                 seed_dir = os.path.join(seed_root, f"seed{seed}")
                 c = _record_candidate(
-                    meta, run_manifest["run_id"], flow, "seed_sweep",
-                    f"seed{seed}", f"seed{seed}", seed, seed_dir, run_dir, started,
+                    meta,
+                    run_manifest["run_id"],
+                    flow,
+                    "seed_sweep",
+                    f"seed{seed}",
+                    f"seed{seed}",
+                    seed,
+                    seed_dir,
+                    run_dir,
+                    started,
                     process_rc=rc if rc not in (None, 0) else None,
-                    log_path=synth_log, outer_error=synth_err,
+                    log_path=synth_log,
+                    outer_error=synth_err,
                     extra_paths={"task_tcl": os.path.join(seed_dir, "run_hqprj.tcl")},
-                    elapsed_s=round(elapsed, 2))
+                    elapsed_s=round(elapsed, 2),
+                )
                 candidates.append(c)
             run_manifest["candidates"] = candidates
             run_manifest["status"] = "failed"
@@ -1527,8 +1753,11 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
                     log_path = os.path.join(logs_root, f"seed{seed}.log")
                     logfh = open(log_path, "wb")
                     proc = subprocess.Popen(
-                        [exe, "-cmd", "run_hqprj.tcl"], cwd=seed_dir,
-                        stdout=logfh, stderr=subprocess.STDOUT)
+                        [exe, "-cmd", "run_hqprj.tcl"],
+                        cwd=seed_dir,
+                        stdout=logfh,
+                        stderr=subprocess.STDOUT,
+                    )
                     running.append([seed, proc, logfh, time.time(), log_path])
                 if not running:
                     break
@@ -1552,13 +1781,25 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
                     logfh.close()
                 except OSError:
                     pass
-                perf[seed] = {"rc": proc.returncode, "elapsed": time.time() - t0,
-                              "log": log_path, "interrupted": True}
+                perf[seed] = {
+                    "rc": proc.returncode,
+                    "elapsed": time.time() - t0,
+                    "log": log_path,
+                    "interrupted": True,
+                }
             running.clear()
             for seed in queue:
                 # record unfinished attempts as interrupted incomplete later
-                perf.setdefault(seed, {"rc": None, "elapsed": None, "log": None,
-                                       "interrupted": True, "not_started": True})
+                perf.setdefault(
+                    seed,
+                    {
+                        "rc": None,
+                        "elapsed": None,
+                        "log": None,
+                        "interrupted": True,
+                        "not_started": True,
+                    },
+                )
             raise
 
         # 4. accept per seed
@@ -1568,25 +1809,38 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
             log_path = info.get("log") or os.path.join(logs_root, f"seed{seed}.log")
             log_text = _read_tool_log(log_path) if info.get("log") else ""
             expected = seed_expected[seed]
-            pre = {"xpn_path": expected["xpn"], "bin_path": expected["bin"],
-                   "log_path": log_path if os.path.isfile(log_path) else None}
+            pre = {
+                "xpn_path": expected["xpn"],
+                "bin_path": expected["bin"],
+                "log_path": log_path if os.path.isfile(log_path) else None,
+            }
             if info.get("rc") is None:
-                pre["missing_reason"] = "任务被中断或未启动"
+                pre["missing_reason"] = "task interrupted or not started"
             elif info.get("rc") != 0:
                 pre["vendor_error"] = None
             if info.get("rc") == 0:
                 if _log_has_error(log_text):
-                    pre["vendor_error"] = "seed 日志含厂商错误"
+                    pre["vendor_error"] = "seed log contains vendor error"
                 elif not _log_has_done(log_text):
-                    pre["missing_reason"] = "seed 日志缺少完成标记"
+                    pre["missing_reason"] = "seed log is missing completion marker"
             task_tcl = os.path.join(seed_dir, "run_hqprj.tcl")
             c = _record_candidate(
-                meta, run_manifest["run_id"], flow, "seed_sweep",
-                f"seed{seed}", f"seed{seed}", seed, seed_dir, run_dir, started,
-                process_rc=info.get("rc"), log_path=log_path if os.path.isfile(log_path) else None,
+                meta,
+                run_manifest["run_id"],
+                flow,
+                "seed_sweep",
+                f"seed{seed}",
+                f"seed{seed}",
+                seed,
+                seed_dir,
+                run_dir,
+                started,
+                process_rc=info.get("rc"),
+                log_path=log_path if os.path.isfile(log_path) else None,
                 elapsed_s=round(info["elapsed"], 2) if info.get("elapsed") is not None else None,
                 precomputed=pre,
-                extra_paths={"task_tcl": task_tcl if os.path.isfile(task_tcl) else None})
+                extra_paths={"task_tcl": task_tcl if os.path.isfile(task_tcl) else None},
+            )
             candidates.append(c)
         if interrupted:
             raise KeyboardInterrupt
@@ -1605,7 +1859,9 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
     fp_now, _ = _compute_fingerprint(project, version, flow, run_manifest.get("context"))
     if fp_now != run_manifest.get("fingerprint"):
         run_manifest["status"] = "failed"
-        run_manifest["error"] = "运行期间工程输入发生变化，本轮结果不发布"
+        run_manifest["error"] = (
+            "project inputs changed during run; results from this round were not published"
+        )
         _write_run_manifest(run_dir, run_manifest)
         raise OptError(run_manifest["error"], "input_mismatch")
     status, counts = _run_summary_status(candidates)
@@ -1615,24 +1871,34 @@ def _run_seed_sweep_inner(project, n, j, flow, version, exe, run_dir, run_manife
     return candidates
 
 
-def run_seed_sweep(project, n=DEFAULT_SEED_COUNT, j=DEFAULT_JOBS, flow="main",
-                   no_dl=False, json_mode=False, argv=None, version=None):
+def run_seed_sweep(
+    project,
+    n=DEFAULT_SEED_COUNT,
+    j=DEFAULT_JOBS,
+    flow="main",
+    no_dl=False,
+    json_mode=False,
+    argv=None,
+    version=None,
+):
     """Run a seed sweep into hq_opt/.work/runs/<run_id>/seed/."""
     if flow not in FLOWS:
-        raise OptError(f"不支持的来源流: {flow}", "invalid_args")
+        raise OptError(f"unsupported source flow: {flow}", "invalid_args")
     if n < 1 or j < 1:
-        raise OptError("-n 和 -j 必须 >= 1", "invalid_args")
+        raise OptError("-n and -j must be >= 1", "invalid_args")
     if flow not in ("main", "insight", "insight_x"):
-        raise OptError(f"不支持的后端组合: seed_sweep + {flow}", "invalid_args")
+        raise OptError(f"unsupported backend combination: seed_sweep + {flow}", "invalid_args")
     project = os.path.abspath(project)
     meta = _project_meta(project)
     if not meta["tc"]:
-        raise OptError(".hqprj 未配置 FILE_TC（时序约束），无法运行 seed_sweep", "invalid_input")
+        raise OptError(
+            ".hqprj has no FILE_TC (timing constraints); cannot run seed_sweep", "invalid_input"
+        )
     missing_c = [p for p in meta["tc"] + meta["pc"] if not os.path.isfile(p)]
     if missing_c:
-        raise OptError(f"约束文件缺失: {missing_c[0]}", "invalid_input")
+        raise OptError(f"constraint file missing: {missing_c[0]}", "invalid_input")
     if meta["missing"]:
-        raise OptError(f"源文件缺失: {meta['missing'][0]}", "invalid_input")
+        raise OptError(f"source file missing: {meta['missing'][0]}", "invalid_input")
     _preflight_flow(project, flow)
     version_obj, exe = version if version else _resolve_hqfpga()
     opt_root = _opt_root(project)
@@ -1645,36 +1911,61 @@ def run_seed_sweep(project, n=DEFAULT_SEED_COUNT, j=DEFAULT_JOBS, flow="main",
         os.makedirs(os.path.join(run_dir, "logs"), exist_ok=True)
         meta_with_fp = dict(meta)
         run_manifest = {
-            "schema": 1, "run_id": run_id, "source": "seed_sweep", "strategy": "seed_sweep",
-            "flow": flow, "project": project, "project_dir": meta["project_dir"],
-            "top": meta["top"], "die": meta["die"], "part": meta["part"],
-            "device": meta["part"], "meta": meta_with_fp,
+            "schema": 1,
+            "run_id": run_id,
+            "source": "seed_sweep",
+            "strategy": "seed_sweep",
+            "flow": flow,
+            "project": project,
+            "project_dir": meta["project_dir"],
+            "top": meta["top"],
+            "die": meta["die"],
+            "part": meta["part"],
+            "device": meta["part"],
+            "meta": meta_with_fp,
             "synthesis": "hqprj2tcl",
             "native_checkpoint": False,
-            "note": "本扫描使用 hqprj2tcl 综合段；结果不是 -native 的 GUI 断点，不写 hq_run/hqprjUI",
+            "note": "This sweep uses the hqprj2tcl synthesis section; results are not -native GUI checkpoints and do not write hq_run/hqprjUI",
             "argv": argv or [],
-            "tool": {"name": version_obj.get("name"), "semver": version_obj.get("semver"),
-                     "build": version_obj.get("build"), "hqfpga": exe},
-            "parameters": {"n": n, "j": j, "n_meaning": "尝试的 seed 数量",
-                           "seed_range": [1, n]},
-            "created": _now(), "status": "running", "candidates": [],
+            "tool": {
+                "name": version_obj.get("name"),
+                "semver": version_obj.get("semver"),
+                "build": version_obj.get("build"),
+                "hqfpga": exe,
+            },
+            "parameters": {
+                "n": n,
+                "j": j,
+                "n_meaning": "number of seeds to try",
+                "seed_range": [1, n],
+            },
+            "created": _now(),
+            "status": "running",
+            "candidates": [],
         }
         gui_before = _gui_state_snapshot(project)
         run_manifest["gui_state"] = {"before": gui_before, "after": None, "unchanged": None}
         try:
-            _run_seed_sweep_inner(project, n, j, flow, version_obj, exe,
-                                  run_dir, run_manifest, no_dl, json_mode)
+            _run_seed_sweep_inner(
+                project, n, j, flow, version_obj, exe, run_dir, run_manifest, no_dl, json_mode
+            )
         except KeyboardInterrupt:
             run_manifest["status"] = "cancelled"
             run_manifest["finished"] = _now()
-            run_manifest["duration_s"] = round(time.time() - run_manifest.get("started_ts", time.time()), 1)
-            run_manifest["error"] = "用户中断，已终止本次子进程并保留现场"
+            run_manifest["duration_s"] = round(
+                time.time() - run_manifest.get("started_ts", time.time()), 1
+            )
+            run_manifest["error"] = (
+                "interrupted by user; terminated child processes and preserved state"
+            )
             run_manifest.setdefault("candidates", [])
             _write_run_manifest(run_dir, run_manifest)
-            raise OptError("运行已取消", "cancelled", _manifest_public(run_manifest, opt_root))
+            raise OptError("run cancelled", "cancelled", _manifest_public(run_manifest, opt_root))
         except OptError as exc:
             run_manifest["finished"] = run_manifest.get("finished") or _now()
-            run_manifest["duration_s"] = round(time.time() - run_manifest.get("started_ts", time.time()), 1)
+            run_manifest["duration_s"] = round(
+                time.time() - run_manifest.get("started_ts", time.time()), 1
+            )
             if run_manifest.get("status") == "running":
                 run_manifest["status"] = "failed"
             run_manifest["error"] = run_manifest.get("error") or exc.message
@@ -1685,12 +1976,15 @@ def run_seed_sweep(project, n=DEFAULT_SEED_COUNT, j=DEFAULT_JOBS, flow="main",
         else:
             error_code = None
         if run_manifest.get("status") == "failed" and not run_manifest.get("error"):
-            run_manifest["error"] = "运行失败"
+            run_manifest["error"] = "run failed"
         if error_code is None and run_manifest.get("status") == "failed":
             error_code = run_manifest.get("error_code")
         gui_after = _gui_state_snapshot(project)
-        run_manifest["gui_state"] = {"before": gui_before, "after": gui_after,
-                                     "unchanged": gui_before == gui_after}
+        run_manifest["gui_state"] = {
+            "before": gui_before,
+            "after": gui_after,
+            "unchanged": gui_before == gui_after,
+        }
         _write_run_manifest(run_dir, run_manifest)
         try:
             summary = _publish_run(opt_root, run_manifest, meta_with_fp)
@@ -1701,9 +1995,14 @@ def run_seed_sweep(project, n=DEFAULT_SEED_COUNT, j=DEFAULT_JOBS, flow="main",
             raise
         status = summary["status"]
         run_log = os.path.join(run_dir, "logs", "opt.log")
-        result = {"run_id": run_id, "summary": summary, "run_dir": run_dir,
-                  "manifest": os.path.join(run_dir, "manifest.json"),
-                  "opt_root": opt_root, "log": run_log}
+        result = {
+            "run_id": run_id,
+            "summary": summary,
+            "run_dir": run_dir,
+            "manifest": os.path.join(run_dir, "manifest.json"),
+            "opt_root": opt_root,
+            "log": run_log,
+        }
         if flow != "main":
             result["handoff"] = run_manifest.get("context", {}).get("handoff", "export_only")
             result["handoff_reason"] = run_manifest.get("context", {}).get("handoff_reason")
@@ -1725,8 +2024,9 @@ def run_seed_sweep(project, n=DEFAULT_SEED_COUNT, j=DEFAULT_JOBS, flow="main",
             code = "failed"
         else:
             code = "partial_failure"
-        result.update({"ok": ok, "code": code,
-                       "error": run_manifest.get("error") if not ok else None})
+        result.update(
+            {"ok": ok, "code": code, "error": run_manifest.get("error") if not ok else None}
+        )
         return result
 
 
@@ -1739,8 +2039,18 @@ def _manifest_public(manifest, opt_root):
 # looptdo backend
 
 
-def _looptdo_parse_results(rundir, meta, run_id, flow, strategy, run_dir, since,
-                           outer_error=None, killed_reason=None, elapsed_outer=None):
+def _looptdo_parse_results(
+    rundir,
+    meta,
+    run_id,
+    flow,
+    strategy,
+    run_dir,
+    since,
+    outer_error=None,
+    killed_reason=None,
+    elapsed_outer=None,
+):
     qor = _parse_vendor_list(os.path.join(rundir, "_qor.csv"), "qor")
     ok = _parse_vendor_list(os.path.join(rundir, "_ok.list"), "ok")
     task_ids = set(qor) | set(ok)
@@ -1776,9 +2086,11 @@ def _looptdo_parse_results(rundir, meta, run_id, flow, strategy, run_dir, since,
                 elapsed = float(done[0] - info[-1])
         except (OSError, ValueError, IndexError):
             pass
-        pre = {"default_xpn": os.path.join(task_dir, f"{tid}.xpn"),
-               "default_bin": os.path.join(task_dir, f"{tid}.bin"),
-               "vendor_qor": qor.get(tid) or ok.get(tid)}
+        pre = {
+            "default_xpn": os.path.join(task_dir, f"{tid}.xpn"),
+            "default_bin": os.path.join(task_dir, f"{tid}.bin"),
+            "vendor_qor": qor.get(tid) or ok.get(tid),
+        }
         status = None
         reason = ""
         outer_for_task = outer_error
@@ -1786,29 +2098,42 @@ def _looptdo_parse_results(rundir, meta, run_id, flow, strategy, run_dir, since,
             status = "tool_failed"
             reason = outer_for_task
         if tid in crashed:
-            status, reason = "tool_failed", "厂商标记任务崩溃/中止 (CRASH)"
+            status, reason = "tool_failed", "vendor marked task crashed/aborted (CRASH)"
             outer_for_task = None
         if status is None and tid not in rundir_names and tid not in crashed:
-            pre["missing_reason"] = "任务目录缺失"
-            status, reason = "incomplete", "任务目录缺失"
+            pre["missing_reason"] = "task directory missing"
+            status, reason = "incomplete", "task directory missing"
         if status is None:
             job_end = os.path.isfile(os.path.join(task_dir, "job.end"))
             job_done = os.path.isfile(os.path.join(task_dir, "job.done"))
             task_log = _read_tool_log(log_path)
             if not job_end or not job_done:
-                status, reason = "incomplete", "任务未完成（缺少 job.done/job.end）"
+                status, reason = "incomplete", "task incomplete (missing job.done/job.end)"
                 pre["missing_reason"] = reason
             elif _log_has_error(task_log):
-                status, reason = "tool_failed", "任务日志含厂商错误"
+                status, reason = "tool_failed", "task log contains vendor error"
             elif not _log_has_done(task_log):
-                status, reason = "incomplete", "任务日志缺少完成标记"
+                status, reason = "incomplete", "task log is missing completion marker"
                 pre["missing_reason"] = reason
         c = _record_candidate(
-            meta, run_id, flow, strategy, tid, tid, None, task_dir, run_dir, since,
-            process_rc=None, log_path=log_path if os.path.isfile(log_path) else None,
-            status=status, reason=reason,
+            meta,
+            run_id,
+            flow,
+            strategy,
+            tid,
+            tid,
+            None,
+            task_dir,
+            run_dir,
+            since,
+            process_rc=None,
+            log_path=log_path if os.path.isfile(log_path) else None,
+            status=status,
+            reason=reason,
             extra_paths={"task_tcl": job_tcl if os.path.isfile(job_tcl) else None},
-            elapsed_s=elapsed, precomputed=pre)
+            elapsed_s=elapsed,
+            precomputed=pre,
+        )
         # attach vendor list metrics when report absent already done; record qor source
         if tid in qor or tid in ok:
             c["vendor_qor"] = qor.get(tid) or ok.get(tid)
@@ -1840,8 +2165,9 @@ def _stage_looptdo_constraints(files, dest_dir, prefix="c"):
     return result
 
 
-def _make_looptdo_script(version, exe, source_hqprj, run_dir, logs_root, params,
-                         script_name="run.tcl"):
+def _make_looptdo_script(
+    version, exe, source_hqprj, run_dir, logs_root, params, script_name="run.tcl"
+):
     meta = _project_meta(source_hqprj)
     looptdo_dir = os.path.join(run_dir, "looptdo")
     os.makedirs(looptdo_dir, exist_ok=True)
@@ -1858,16 +2184,22 @@ def _make_looptdo_script(version, exe, source_hqprj, run_dir, logs_root, params,
             found = True
             break
     if not found:
-        raise OptError("无法定位综合段结束（design.flatten），不能生成 looptdo 流程", "conversion_failed")
+        raise OptError(
+            "cannot locate end of synthesis section (design.flatten); cannot generate looptdo flow",
+            "conversion_failed",
+        )
     staged = _stage_looptdo_constraints(
         {"SDC_FILE": meta["tc"], "UPC_FILE": meta["pc"]},
         os.path.join(looptdo_dir, "constraints"),
-        prefix="ltd")
+        prefix="ltd",
+    )
     rundir_arg = "."
-    cmd = (f"design.looptdo -sdc $SDC_FILE -upc $UPC_FILE "
-           f"-slack {params['slack']:g} -hold_slack {params['hold_slack']:g} "
-           f"-j {params['j']} -n {params['n']} -timeout {params['timeout']} "
-           f"-rundir {{{rundir_arg}}}")
+    cmd = (
+        f"design.looptdo -sdc $SDC_FILE -upc $UPC_FILE "
+        f"-slack {params['slack']:g} -hold_slack {params['hold_slack']:g} "
+        f"-j {params['j']} -n {params['n']} -timeout {params['timeout']} "
+        f"-rundir {{{rundir_arg}}}"
+    )
     kept.append("\n# Staged ASCII-safe constraint copies for the vendor search\n")
     for key, value in staged.items():
         kept.append(f"set {key} {value}\n")
@@ -1878,28 +2210,42 @@ def _make_looptdo_script(version, exe, source_hqprj, run_dir, logs_root, params,
     return base_tcl, looptdo_dir, cmd
 
 
-def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
-                max_time=DEFAULT_LOOPTDO_MAX_TIME, max_attempts=None,
-                slack=0.0, hold_slack=0.0, flow="main", no_dl=False,
-                json_mode=False, argv=None, version=None, script_name="run.tcl"):
+def run_looptdo(
+    project,
+    n=1,
+    j=DEFAULT_JOBS,
+    timeout=DEFAULT_LOOPTDO_TIMEOUT,
+    max_time=DEFAULT_LOOPTDO_MAX_TIME,
+    max_attempts=None,
+    slack=0.0,
+    hold_slack=0.0,
+    flow="main",
+    no_dl=False,
+    json_mode=False,
+    argv=None,
+    version=None,
+    script_name="run.tcl",
+):
     """Run vendor design.looptdo in hq_opt/.work/runs/<run_id>/looptdo/."""
     if n < 1 or j < 1:
-        raise OptError("-n 和 -j 必须 >= 1", "invalid_args")
+        raise OptError("-n and -j must be >= 1", "invalid_args")
     if timeout < 1 or max_time < 1:
-        raise OptError("-timeout 和 -max_time 必须为正整数", "invalid_args")
+        raise OptError("-timeout and -max_time must be positive integers", "invalid_args")
     if max_attempts is not None and max_attempts < 1:
-        raise OptError("-max_attempts 必须 >= 1", "invalid_args")
+        raise OptError("-max_attempts must be >= 1", "invalid_args")
     if flow not in ("main", "insight", "insight_x"):
-        raise OptError(f"不支持的后端组合: looptdo + {flow}", "invalid_args")
+        raise OptError(f"unsupported backend combination: looptdo + {flow}", "invalid_args")
     project = os.path.abspath(project)
     meta = _project_meta(project)
     if not meta["tc"]:
-        raise OptError(".hqprj 未配置 FILE_TC（时序约束），无法运行 looptdo", "invalid_input")
+        raise OptError(
+            ".hqprj has no FILE_TC (timing constraints); cannot run looptdo", "invalid_input"
+        )
     missing_c = [p for p in meta["tc"] + meta["pc"] if not os.path.isfile(p)]
     if missing_c:
-        raise OptError(f"约束文件缺失: {missing_c[0]}", "invalid_output")
+        raise OptError(f"constraint file missing: {missing_c[0]}", "invalid_output")
     if meta["missing"]:
-        raise OptError(f"源文件缺失: {meta['missing'][0]}", "invalid_input")
+        raise OptError(f"source file missing: {meta['missing'][0]}", "invalid_input")
     _preflight_flow(project, flow)
     version_obj, exe = version if version else _resolve_hqfpga()
     opt_root = _opt_root(project)
@@ -1912,21 +2258,44 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
         logs_root = os.path.join(run_dir, "logs")
         os.makedirs(logs_root, exist_ok=True)
         meta_with_fp = dict(meta)
-        params = {"n": n, "j": j, "timeout": timeout, "max_time": max_time,
-                  "max_attempts": max_attempts, "slack": slack, "hold_slack": hold_slack,
-                  "n_meaning": "期望收集的合格结果数", "global_limit": max_time}
+        params = {
+            "n": n,
+            "j": j,
+            "timeout": timeout,
+            "max_time": max_time,
+            "max_attempts": max_attempts,
+            "slack": slack,
+            "hold_slack": hold_slack,
+            "n_meaning": "number of qualified results to collect",
+            "global_limit": max_time,
+        }
         run_manifest = {
-            "schema": 1, "run_id": run_id, "source": "looptdo", "strategy": "looptdo",
-            "flow": flow, "project": project, "project_dir": meta["project_dir"],
-            "top": meta["top"], "die": meta["die"], "part": meta["part"],
-            "device": meta["part"], "meta": meta_with_fp,
+            "schema": 1,
+            "run_id": run_id,
+            "source": "looptdo",
+            "strategy": "looptdo",
+            "flow": flow,
+            "project": project,
+            "project_dir": meta["project_dir"],
+            "top": meta["top"],
+            "die": meta["die"],
+            "part": meta["part"],
+            "device": meta["part"],
+            "meta": meta_with_fp,
             "synthesis": "hqprj2tcl",
             "native_checkpoint": False,
-            "note": "本搜索使用 hqprj2tcl 综合段；结果不是 -native 的 GUI 断点，不写 hq_run/hqprjUI",
+            "note": "This search uses the hqprj2tcl synthesis section; results are not -native GUI checkpoints and do not write hq_run/hqprjUI",
             "argv": argv or [],
-            "tool": {"name": version_obj.get("name"), "semver": version_obj.get("semver"),
-                     "build": version_obj.get("build"), "hqfpga": exe},
-            "parameters": params, "created": _now(), "status": "running", "candidates": [],
+            "tool": {
+                "name": version_obj.get("name"),
+                "semver": version_obj.get("semver"),
+                "build": version_obj.get("build"),
+                "hqfpga": exe,
+            },
+            "parameters": params,
+            "created": _now(),
+            "status": "running",
+            "candidates": [],
         }
         gui_before = _gui_state_snapshot(project)
         run_manifest["gui_state"] = {"before": gui_before, "after": None, "unchanged": None}
@@ -1951,40 +2320,49 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
             run_manifest["fingerprint"] = fp
             run_manifest["inputs"] = inputs
             script, looptdo_dir, looptdo_cmd = _make_looptdo_script(
-                version_obj, exe, source_hqprj, run_dir, logs_root, params,
-                script_name=script_name)
-            run_manifest["command"] = {"exe": exe, "cwd": looptdo_dir,
-                                       "script": os.path.basename(script),
-                                       "looptdo": looptdo_cmd}
+                version_obj, exe, source_hqprj, run_dir, logs_root, params, script_name=script_name
+            )
+            run_manifest["command"] = {
+                "exe": exe,
+                "cwd": looptdo_dir,
+                "script": os.path.basename(script),
+                "looptdo": looptdo_cmd,
+            }
             _write_run_manifest(run_dir, run_manifest)
             # run vendor with wall/attempt cap
             logfh = open(outer_log, "wb")
             try:
                 try:
-                    proc = subprocess.Popen([exe, "-cmd", os.path.basename(script)],
-                                            cwd=looptdo_dir, stdout=logfh,
-                                            stderr=subprocess.STDOUT)
+                    proc = subprocess.Popen(
+                        [exe, "-cmd", os.path.basename(script)],
+                        cwd=looptdo_dir,
+                        stdout=logfh,
+                        stderr=subprocess.STDOUT,
+                    )
                 except OSError as exc:
-                    raise OptError(f"无法启动 hqfpga: {exc}", "tool_missing")
+                    raise OptError(f"cannot start hqfpga: {exc}", "tool_missing")
                 try:
                     while proc.poll() is None:
                         now = time.time()
                         if now - started > max_time:
-                            killed_reason = f"超过全局运行时间上限 {max_time}s"
+                            killed_reason = f"exceeded global runtime limit {max_time}s"
                             _terminate_tree(proc)
                             break
                         if max_attempts is not None:
-                            attempts = sum(1 for x in os.listdir(looptdo_dir)
-                                           if os.path.isdir(os.path.join(looptdo_dir, x))
-                                           and re.fullmatch(r"(?:CRASH\.)?[A-Za-z_]+\d+", x))
+                            attempts = sum(
+                                1
+                                for x in os.listdir(looptdo_dir)
+                                if os.path.isdir(os.path.join(looptdo_dir, x))
+                                and re.fullmatch(r"(?:CRASH\.)?[A-Za-z_]+\d+", x)
+                            )
                             if attempts >= max_attempts:
-                                killed_reason = f"达到尝试上限 {max_attempts}"
+                                killed_reason = f"reached attempt limit {max_attempts}"
                                 _terminate_tree(proc)
                                 break
                         time.sleep(0.25)
                 except KeyboardInterrupt:
                     _terminate_tree(proc)
-                    killed_reason = "用户中断"
+                    killed_reason = "interrupted by user"
                     raise
                 outer_rc = proc.returncode
             finally:
@@ -1993,17 +2371,25 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
                 except OSError:
                     pass
             outer_text = _read_tool_log(outer_log)
-            if killed_reason and killed_reason != "用户中断":
+            if killed_reason and killed_reason != "interrupted by user":
                 pass  # not a vendor failure; classified via limit_reason
             elif outer_rc != 0:
-                outer_error = f"looptdo 进程返回码 {outer_rc}"
+                outer_error = f"looptdo process exit code {outer_rc}"
             elif _log_has_error(outer_text):
-                outer_error = "looptdo 日志含厂商错误"
+                outer_error = "looptdo log contains vendor error"
             elif not _log_has_done(outer_text):
-                outer_error = "looptdo 日志缺少完成标记"
+                outer_error = "looptdo log is missing completion marker"
             candidates = _looptdo_parse_results(
-                looptdo_dir, meta, run_id, flow, "looptdo", run_dir, started,
-                outer_error=outer_error, killed_reason=killed_reason)
+                looptdo_dir,
+                meta,
+                run_id,
+                flow,
+                "looptdo",
+                run_dir,
+                started,
+                outer_error=outer_error,
+                killed_reason=killed_reason,
+            )
             run_manifest["candidates"] = candidates
             run_manifest["finished"] = _now()
             run_manifest["duration_s"] = round(time.time() - started, 1)
@@ -2017,7 +2403,9 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
                 fp_now, _ = _compute_fingerprint(project, version_obj, flow, context)
                 if fp_now != fp:
                     run_manifest["status"] = "failed"
-                    run_manifest["error"] = "运行期间工程输入发生变化，本轮结果不发布"
+                    run_manifest["error"] = (
+                        "project inputs changed during run; results from this round were not published"
+                    )
                     error_code = "input_mismatch"
                     skip_publish = True
                 else:
@@ -2028,17 +2416,27 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
                         error_code = "partial_failure"
                     elif len(qualified) < n:
                         run_manifest["status"] = "partial_failure"
-                        run_manifest["error"] = (f"厂商零退出但未完成：期望收集 {n} 个合格结果，"
-                                                 f"实际 {len(qualified)} 个")
+                        run_manifest["error"] = (
+                            f"Vendor exited zero but did not complete: expected {n} qualified results, "
+                            f"got {len(qualified)}"
+                        )
                         error_code = "incomplete"
                     else:
                         counts = _count_statuses(candidates)
                         bad = sum(counts.get(s, 0) for s in _FAIL_STATUSES)
                         total = counts.get("total", 0)
                         if bad:
-                            run_manifest["status"] = ("failed" if bad == total else "partial_failure")
-                            run_manifest["error"] = "部分任务失败或结果不完整" if run_manifest["status"] == "partial_failure" else "全部任务失败或结果不完整"
-                            error_code = "partial_failure" if run_manifest["status"] == "partial_failure" else "tool_failed"
+                            run_manifest["status"] = "failed" if bad == total else "partial_failure"
+                            run_manifest["error"] = (
+                                "some tasks failed or results are incomplete"
+                                if run_manifest["status"] == "partial_failure"
+                                else "all tasks failed or results are incomplete"
+                            )
+                            error_code = (
+                                "partial_failure"
+                                if run_manifest["status"] == "partial_failure"
+                                else "tool_failed"
+                            )
                         elif qualified:
                             run_manifest["status"] = "ok"
                         else:
@@ -2048,10 +2446,12 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
             run_manifest["status"] = "cancelled"
             run_manifest["finished"] = _now()
             run_manifest["duration_s"] = round(time.time() - started, 1)
-            run_manifest["error"] = "用户中断，已终止本次子进程并保留现场"
+            run_manifest["error"] = (
+                "interrupted by user; terminated child processes and preserved state"
+            )
             run_manifest.setdefault("candidates", [])
             _write_run_manifest(run_dir, run_manifest)
-            raise OptError("运行已取消", "cancelled", _manifest_public(run_manifest, opt_root))
+            raise OptError("run cancelled", "cancelled", _manifest_public(run_manifest, opt_root))
         except OptError as exc:
             run_manifest["finished"] = run_manifest.get("finished") or _now()
             run_manifest["duration_s"] = round(time.time() - started, 1)
@@ -2063,12 +2463,18 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
                 skip_publish = True
             _write_run_manifest(run_dir, run_manifest)
         gui_after = _gui_state_snapshot(project)
-        run_manifest["gui_state"] = {"before": gui_before, "after": gui_after,
-                                     "unchanged": gui_before == gui_after}
+        run_manifest["gui_state"] = {
+            "before": gui_before,
+            "after": gui_after,
+            "unchanged": gui_before == gui_after,
+        }
         _write_run_manifest(run_dir, run_manifest)
         if skip_publish:
-            raise OptError(run_manifest.get("error") or "运行失败", error_code or "input_mismatch",
-                           _manifest_public(run_manifest, opt_root))
+            raise OptError(
+                run_manifest.get("error") or "run failed",
+                error_code or "input_mismatch",
+                _manifest_public(run_manifest, opt_root),
+            )
         try:
             summary = _publish_run(opt_root, run_manifest, meta_with_fp)
         except OptError as exc:
@@ -2076,10 +2482,15 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
             run_manifest["error"] = exc.message
             _write_run_manifest(run_dir, run_manifest)
             raise
-        result = {"run_id": run_id, "summary": summary, "run_dir": run_dir,
-                  "manifest": os.path.join(run_dir, "manifest.json"),
-                  "opt_root": opt_root, "log": outer_log,
-                  "limit_reason": killed_reason}
+        result = {
+            "run_id": run_id,
+            "summary": summary,
+            "run_dir": run_dir,
+            "manifest": os.path.join(run_dir, "manifest.json"),
+            "opt_root": opt_root,
+            "log": outer_log,
+            "limit_reason": killed_reason,
+        }
         if flow != "main":
             result["handoff"] = context.get("handoff", "export_only")
             result["handoff_reason"] = context.get("handoff_reason")
@@ -2093,8 +2504,9 @@ def run_looptdo(project, n=1, j=DEFAULT_JOBS, timeout=DEFAULT_LOOPTDO_TIMEOUT,
             code = "no_qualified"
         else:
             code = "partial_failure"
-        result.update({"ok": ok, "code": code,
-                       "error": run_manifest.get("error") if not ok else None})
+        result.update(
+            {"ok": ok, "code": code, "error": run_manifest.get("error") if not ok else None}
+        )
         return result
 
 
@@ -2108,17 +2520,17 @@ def _load_run_manifest(opt_root, run_id=None):
         path = os.path.join(runs_root, run_id, "manifest.json")
         data = _load_json(path, None)
         if not isinstance(data, dict):
-            raise OptError(f"找不到运行记录: {run_id}", "not_found")
+            raise OptError(f"run record not found: {run_id}", "not_found")
         return data
     if not os.path.isdir(runs_root):
-        raise OptError("尚无运行记录", "not_found")
+        raise OptError("no run records yet", "not_found")
     dirs = []
     for name in os.listdir(runs_root):
         p = os.path.join(runs_root, name, "manifest.json")
         if os.path.isfile(p):
             dirs.append((os.path.getmtime(p), name, p))
     if not dirs:
-        raise OptError("尚无运行记录", "not_found")
+        raise OptError("no run records yet", "not_found")
     dirs.sort(reverse=True)
     return _load_json(dirs[0][2], {})
 
@@ -2138,6 +2550,7 @@ def _lock_info(opt_root):
         return None
     try:
         from .jtag import _pid_alive
+
         alive = bool(data.get("pid")) and _pid_alive(int(data["pid"]))
     except Exception:
         alive = True
@@ -2146,12 +2559,17 @@ def _lock_info(opt_root):
 
 def status_info(project, run_id=None):
     project = _resolve_project(project)
-    meta = _project_meta(project)
     opt_root = _opt_root(project)
-    out = {"project": project, "opt_root": opt_root, "initialized": os.path.isdir(opt_root),
-           "summary": _load_summary(opt_root), "best": {},
-           "lock": _lock_info(opt_root) if os.path.isdir(opt_root) else None,
-           "run": None, "stale": None}
+    out = {
+        "project": project,
+        "opt_root": opt_root,
+        "initialized": os.path.isdir(opt_root),
+        "summary": _load_summary(opt_root),
+        "best": {},
+        "lock": _lock_info(opt_root) if os.path.isdir(opt_root) else None,
+        "run": None,
+        "stale": None,
+    }
     for flow in FLOWS:
         bm = _read_best_manifest(opt_root, flow)
         if bm:
@@ -2165,7 +2583,6 @@ def status_info(project, run_id=None):
         if fp:
             try:
                 version, _ = _resolve_hqfpga()
-                context = None
                 flow = out["summary"].get("flow") or "main"
                 # only recompute cheap main fingerprint; insight uses stored context
                 if flow == "main":
@@ -2180,31 +2597,41 @@ def list_info(project, run_id=None):
     project = _resolve_project(project)
     opt_root = _opt_root(project)
     manifest = _load_run_manifest(opt_root, run_id)
-    if os.path.normcase(os.path.abspath(manifest.get("project", ""))) != \
-            os.path.normcase(os.path.abspath(project)):
-        raise OptError("运行记录属于其他工程", "ownership_mismatch")
+    if os.path.normcase(os.path.abspath(manifest.get("project", ""))) != os.path.normcase(
+        os.path.abspath(project)
+    ):
+        raise OptError("run record belongs to another project", "ownership_mismatch")
     return {
-        "project": project, "run_id": manifest.get("run_id"),
-        "flow": manifest.get("flow"), "strategy": manifest.get("strategy") or manifest.get("source"),
-        "status": manifest.get("status"), "started": manifest.get("started"),
-        "finished": manifest.get("finished"), "duration_s": manifest.get("duration_s"),
+        "project": project,
+        "run_id": manifest.get("run_id"),
+        "flow": manifest.get("flow"),
+        "strategy": manifest.get("strategy") or manifest.get("source"),
+        "status": manifest.get("status"),
+        "started": manifest.get("started"),
+        "finished": manifest.get("finished"),
+        "duration_s": manifest.get("duration_s"),
         "parameters": manifest.get("parameters"),
         "counts": _count_statuses(manifest.get("candidates", [])),
         "candidates": manifest.get("candidates", []),
         "best": _rank_candidates(manifest.get("candidates", []))[:1] or [],
-        "error": manifest.get("error"), "run_dir": os.path.join(_runs_root(opt_root), manifest.get("run_id", "")),
+        "error": manifest.get("error"),
+        "run_dir": os.path.join(_runs_root(opt_root), manifest.get("run_id", "")),
     }
 
 
 def _find_candidate(manifest, candidate):
     cands = manifest.get("candidates", [])
-    matches = [c for c in cands if c.get("candidate_id") == candidate or c.get("task_id") == candidate]
+    matches = [
+        c for c in cands if c.get("candidate_id") == candidate or c.get("task_id") == candidate
+    ]
     if not matches:
         # numeric seed shorthand?
         if re.fullmatch(r"\d+", candidate):
             matches = [c for c in cands if str(c.get("seed")) == candidate]
     if len(matches) != 1:
-        raise OptError(f"找不到唯一候选 {candidate}（匹配 {len(matches)} 项）", "not_found")
+        raise OptError(
+            f"no unique candidate found for {candidate} ({len(matches)} matches)", "not_found"
+        )
     return matches[0]
 
 
@@ -2212,21 +2639,29 @@ def _verify_candidate(project, opt_root, run_dir, manifest, candidate):
     meta = _project_meta(project)
     run_project = manifest.get("project", "")
     if os.path.normcase(os.path.abspath(run_project)) != os.path.normcase(os.path.abspath(project)):
-        raise OptError("候选所属工程与当前工程不一致", "input_mismatch")
+        raise OptError(
+            "candidate belongs to a different project than the current one", "input_mismatch"
+        )
     if candidate.get("status") != "qualified":
-        raise OptError(f"候选 {candidate.get('candidate_id')} 状态为 {candidate.get('status')}，不能选为 best",
-                       "not_qualified")
+        raise OptError(
+            f"candidate {candidate.get('candidate_id')} has status {candidate.get('status')}; cannot select as best",
+            "not_qualified",
+        )
     # re-verify artifact hashes (bitstream/xpn/log/report)
     for key in ("bin", "xpn"):
         rel = candidate.get(key)
         if not rel:
-            raise OptError(f"候选缺少 {key} 路径", "invalid_artifact")
+            raise OptError(f"candidate is missing {key} path", "invalid_artifact")
         path = os.path.join(run_dir, rel)
         if not _is_within(run_dir, path) or not os.path.isfile(path):
-            raise OptError(f"候选 {key} 不存在或越界: {rel}", "invalid_artifact")
+            raise OptError(
+                f"candidate {key} does not exist or escapes directory: {rel}", "invalid_artifact"
+            )
         want = (candidate.get("hashes") or {}).get(key)
         if want and _sha256(path) != want:
-            raise OptError(f"候选 {key} 哈希不匹配（文件已被外部修改）", "hash_mismatch")
+            raise OptError(
+                f"candidate {key} hash mismatch (file modified externally)", "hash_mismatch"
+            )
     # re-verify other recorded hashes if present
     for key, want in (candidate.get("hashes") or {}).items():
         if key in ("bin", "xpn"):
@@ -2236,23 +2671,32 @@ def _verify_candidate(project, opt_root, run_dir, manifest, candidate):
             continue
         path = os.path.join(run_dir, rel)
         if not _is_within(run_dir, path) or not os.path.isfile(path):
-            raise OptError(f"候选 {key} 文件缺失: {rel}", "invalid_artifact")
+            raise OptError(f"candidate {key} file missing: {rel}", "invalid_artifact")
         if _sha256(path) != want:
-            raise OptError(f"候选 {key} 哈希不匹配（文件已被外部修改）", "hash_mismatch")
+            raise OptError(
+                f"candidate {key} hash mismatch (file modified externally)", "hash_mismatch"
+            )
     ok_bin, why, _ = _check_bin(os.path.join(run_dir, candidate["bin"]), meta)
     if not ok_bin:
-        raise OptError(f"位流重验失败: {why}", "input_mismatch")
+        raise OptError(f"bitstream re-verification failed: {why}", "input_mismatch")
     ok_xpn, why, _ = _check_xpn(os.path.join(run_dir, candidate["xpn"]), meta)
     if not ok_xpn:
-        raise OptError(f"XPN 重验失败: {why}", "input_mismatch")
+        raise OptError(f"XPN re-verification failed: {why}", "input_mismatch")
     # source/constraint fingerprint must still match (if current check possible)
     if manifest.get("fingerprint"):
         try:
             version, _ = _resolve_hqfpga()
-            fp_now, _ = _compute_fingerprint(project, version, manifest.get("flow") or "main",
-                                             manifest.get("context") if manifest.get("flow") != "main" else None)
+            fp_now, _ = _compute_fingerprint(
+                project,
+                version,
+                manifest.get("flow") or "main",
+                manifest.get("context") if manifest.get("flow") != "main" else None,
+            )
             if fp_now != manifest["fingerprint"]:
-                raise OptError("工程源文件或约束已变化，不能选择旧扫描候选", "input_mismatch")
+                raise OptError(
+                    "project source or constraint files changed; cannot select an old sweep candidate",
+                    "input_mismatch",
+                )
         except OptError:
             raise
         except Exception:
@@ -2264,7 +2708,7 @@ def select_candidate(project, candidate, run_id=None):
     project = _resolve_project(project)
     opt_root = _opt_root(project)
     if not os.path.isdir(opt_root):
-        raise OptError("尚无 hq_opt 工作目录", "not_found")
+        raise OptError("no hq_opt work directory yet", "not_found")
     _ensure_owner(opt_root, project)
     with _ProjectLock(opt_root, "select"):
         # allow run_id:candidate syntax
@@ -2274,20 +2718,37 @@ def select_candidate(project, candidate, run_id=None):
                 run_id, candidate = maybe_run, maybe_cand
         manifest = _load_run_manifest(opt_root, run_id)
         cand = _find_candidate(manifest, candidate)
-        meta = _verify_candidate(project, opt_root, os.path.join(_runs_root(opt_root),
-                                                                 manifest["run_id"]), manifest, cand)
-        summary = _make_summary(manifest,
-                                previous_best_run_id=((_read_best_manifest(opt_root, manifest.get("flow") or "main")) or {}).get("run_id"),
-                                retained_best=_read_best_manifest(opt_root, manifest.get("flow") or "main"))
+        meta = _verify_candidate(
+            project,
+            opt_root,
+            os.path.join(_runs_root(opt_root), manifest["run_id"]),
+            manifest,
+            cand,
+        )
+        summary = _make_summary(
+            manifest,
+            previous_best_run_id=(
+                (_read_best_manifest(opt_root, manifest.get("flow") or "main")) or {}
+            ).get("run_id"),
+            retained_best=_read_best_manifest(opt_root, manifest.get("flow") or "main"),
+        )
         # rebuild summary with selected candidate as best (ranked best not forced)
         summary["best"] = {
-            "run_id": manifest["run_id"], "candidate_id": cand.get("candidate_id"),
-            "task_id": cand.get("task_id"), "seed": cand.get("seed"),
-            "flow": cand.get("flow"), "strategy": cand.get("strategy"),
-            "setup_ps": cand.get("setup_ps"), "hold_ps": cand.get("hold_ps"),
-            "fmax_mhz": cand.get("fmax_mhz"), "status": cand.get("status"),
-            "reason": cand.get("reason"), "bin": cand.get("bin"), "xpn": cand.get("xpn"),
-            "hashes": cand.get("hashes"), "selected": True,
+            "run_id": manifest["run_id"],
+            "candidate_id": cand.get("candidate_id"),
+            "task_id": cand.get("task_id"),
+            "seed": cand.get("seed"),
+            "flow": cand.get("flow"),
+            "strategy": cand.get("strategy"),
+            "setup_ps": cand.get("setup_ps"),
+            "hold_ps": cand.get("hold_ps"),
+            "fmax_mhz": cand.get("fmax_mhz"),
+            "status": cand.get("status"),
+            "reason": cand.get("reason"),
+            "bin": cand.get("bin"),
+            "xpn": cand.get("xpn"),
+            "hashes": cand.get("hashes"),
+            "selected": True,
         }
         summary["best_selected_from_run_id"] = manifest["run_id"]
         run_dir = os.path.join(_runs_root(opt_root), manifest["run_id"])
@@ -2303,11 +2764,18 @@ def select_candidate(project, candidate, run_id=None):
             target = _publish_staged(opt_root, staging, best_stage, manifest.get("flow") or "main")
         except BaseException as exc:
             shutil.rmtree(staging, ignore_errors=True)
-            raise OptError(f"选择发布失败，保留上次 best: {exc}", "publish_failed")
+            raise OptError(
+                f"failed to publish selection; previous best retained: {exc}", "publish_failed"
+            )
         shutil.rmtree(staging, ignore_errors=True)
-        return {"run_id": manifest["run_id"], "candidate_id": cand.get("candidate_id"),
-                "best_dir": target, "best": summary["best"], "summary": summary,
-                "manifest": os.path.join(target, "manifest.json")}
+        return {
+            "run_id": manifest["run_id"],
+            "candidate_id": cand.get("candidate_id"),
+            "best_dir": target,
+            "best": summary["best"],
+            "summary": summary,
+            "manifest": os.path.join(target, "manifest.json"),
+        }
 
 
 def clean_history(project, keep=DEFAULT_KEEP_RUNS, dry_run=False):
@@ -2326,7 +2794,7 @@ def resolve_selected_xpn(project, run_id=None, candidate=None, flow=None):
     project = _resolve_project(project)
     opt_root = _opt_root(project)
     if not os.path.isdir(opt_root):
-        raise OptError("尚无 hq_opt 工作目录", "not_found")
+        raise OptError("no hq_opt work directory yet", "not_found")
     if run_id or candidate:
         manifest = _load_run_manifest(opt_root, run_id)
         if candidate:
@@ -2334,17 +2802,27 @@ def resolve_selected_xpn(project, run_id=None, candidate=None, flow=None):
         else:
             ranked = _rank_candidates(manifest.get("candidates", []))
             if not ranked:
-                raise OptError("该运行没有合格候选", "no_qualified")
+                raise OptError("this run has no qualified candidates", "no_qualified")
             cand = ranked[0]
-        _verify_candidate(project, opt_root, os.path.join(_runs_root(opt_root), manifest["run_id"]),
-                          manifest, cand)
+        _verify_candidate(
+            project,
+            opt_root,
+            os.path.join(_runs_root(opt_root), manifest["run_id"]),
+            manifest,
+            cand,
+        )
         xpn_rel = cand.get("xpn")
         run_dir = os.path.join(_runs_root(opt_root), manifest["run_id"])
         source = os.path.join(run_dir, xpn_rel)
-        origin = {"run_id": manifest["run_id"], "task_id": cand.get("task_id"),
-                  "candidate_id": cand.get("candidate_id"), "flow": cand.get("flow"),
-                  "strategy": cand.get("strategy"), "xpn_sha256": _sha256(source),
-                  "bin_sha256": (cand.get("hashes") or {}).get("bin")}
+        origin = {
+            "run_id": manifest["run_id"],
+            "task_id": cand.get("task_id"),
+            "candidate_id": cand.get("candidate_id"),
+            "flow": cand.get("flow"),
+            "strategy": cand.get("strategy"),
+            "xpn_sha256": _sha256(source),
+            "bin_sha256": (cand.get("hashes") or {}).get("bin"),
+        }
         return {"path": source, "origin": origin, "candidate": cand, "manifest": manifest}
     # use selected best (prefer main; flow explicit optional)
     flows = [flow] if flow else list(FLOWS)
@@ -2356,26 +2834,35 @@ def resolve_selected_xpn(project, run_id=None, candidate=None, flow=None):
         xpn_path = os.path.join(_best_dir(opt_root, fl), bm["xpn"]["file"])
         # verify copied best hashes and header/device against current project
         if _sha256(bin_path) != bm["bin"].get("sha256"):
-            raise OptError("best 位流哈希不匹配（文件被外部修改）", "hash_mismatch")
+            raise OptError(
+                "best bitstream hash mismatch (file modified externally)", "hash_mismatch"
+            )
         if _sha256(xpn_path) != bm["xpn"].get("sha256"):
-            raise OptError("best XPN 哈希不匹配（文件被外部修改）", "hash_mismatch")
+            raise OptError("best XPN hash mismatch (file modified externally)", "hash_mismatch")
         meta = _project_meta(project)
         ok_b, why_b, _ = _check_bin(bin_path, meta)
         ok_x, why_x, _ = _check_xpn(xpn_path, meta)
         if not ok_b:
-            raise OptError(f"best 位流重验失败: {why_b}", "input_mismatch")
+            raise OptError(f"best bitstream re-verification failed: {why_b}", "input_mismatch")
         if not ok_x:
-            raise OptError(f"best XPN 重验失败: {why_x}", "input_mismatch")
-        if bm.get("project") and os.path.normcase(os.path.abspath(bm["project"])) != \
-                os.path.normcase(os.path.abspath(project)):
-            raise OptError("best 所属工程与当前工程不一致", "input_mismatch")
-        origin = {"run_id": bm.get("run_id"), "task_id": bm.get("task_id"),
-                  "candidate_id": bm.get("candidate_id"), "flow": fl,
-                  "strategy": bm.get("strategy"), "xpn_sha256": _sha256(xpn_path),
-                  "bin_sha256": _sha256(bin_path)}
-        return {"path": xpn_path, "origin": origin, "best": bm,
-                "best_dir": _best_dir(opt_root, fl)}
-    raise OptError("尚无验收通过并选定的 best 候选", "not_found")
+            raise OptError(f"best XPN re-verification failed: {why_x}", "input_mismatch")
+        if bm.get("project") and os.path.normcase(
+            os.path.abspath(bm["project"])
+        ) != os.path.normcase(os.path.abspath(project)):
+            raise OptError(
+                "best belongs to a different project than the current one", "input_mismatch"
+            )
+        origin = {
+            "run_id": bm.get("run_id"),
+            "task_id": bm.get("task_id"),
+            "candidate_id": bm.get("candidate_id"),
+            "flow": fl,
+            "strategy": bm.get("strategy"),
+            "xpn_sha256": _sha256(xpn_path),
+            "bin_sha256": _sha256(bin_path),
+        }
+        return {"path": xpn_path, "origin": origin, "best": bm, "best_dir": _best_dir(opt_root, fl)}
+    raise OptError("no accepted and selected best candidate yet", "not_found")
 
 
 # ---------------------------------------------------------------------------
@@ -2383,61 +2870,83 @@ def resolve_selected_xpn(project, run_id=None, candidate=None, flow=None):
 
 
 def _human_status(info):
-    print(f"[OK] 工程：{info['project']}")
+    print(f"[OK] Project: {info['project']}")
     if not info["initialized"]:
-        print("[i] 尚无 hq_opt 工作目录")
+        print("[i] no hq_opt work directory yet")
         return
     summary = info.get("summary")
     if summary:
         counts = summary.get("counts", {})
-        print(f"[i] 最近完成批次：{summary.get('run_id')}  flow={summary.get('flow')} "
-              f"strategy={summary.get('strategy')} status={summary.get('status')}")
-        print(f"    候选 {counts.get('total', 0)}：合格 {counts.get('qualified', 0)}，"
-              f"时序违例 {counts.get('timing_violation', 0)}，时序未知 {counts.get('timing_unknown', 0)}，"
-              f"不完整 {counts.get('incomplete', 0)}，工具失败 {counts.get('tool_failed', 0)}")
+        print(
+            f"[i] latest completed run: {summary.get('run_id')}  flow={summary.get('flow')} "
+            f"strategy={summary.get('strategy')} status={summary.get('status')}"
+        )
+        print(
+            f"    Candidates {counts.get('total', 0)}: qualified {counts.get('qualified', 0)}, "
+            f"timing violation {counts.get('timing_violation', 0)}, timing unknown {counts.get('timing_unknown', 0)}, "
+            f"incomplete {counts.get('incomplete', 0)}, tool failed {counts.get('tool_failed', 0)}"
+        )
         best = summary.get("best")
         if best:
-            print(f"[best] {best.get('run_id')}:{best.get('candidate_id')} "
-                  f"setup={best.get('setup_ps')} ps hold={best.get('hold_ps')} ps "
-                  f"fmax={best.get('fmax_mhz') if best.get('fmax_mhz') is not None else 'null'} MHz")
+            print(
+                f"[best] {best.get('run_id')}:{best.get('candidate_id')} "
+                f"setup={best.get('setup_ps')} ps hold={best.get('hold_ps')} ps "
+                f"fmax={best.get('fmax_mhz') if best.get('fmax_mhz') is not None else 'null'} MHz"
+            )
         else:
             prev = summary.get("previous_best_run_id")
-            print("[i] 本轮无合格候选，best=null" +
-                  (f"；保留上一轮 best（run_id={prev}）" if prev else ""))
+            print(
+                "[i] no qualified candidates in this run, best=null"
+                + (f"; retained previous best (run_id={prev})" if prev else "")
+            )
         if info.get("stale"):
-            print("[WARN] 工程输入已变化，最近批次候选需重新扫描或选择时会拒绝")
+            print(
+                "[WARN] project inputs changed; recent-run candidates require rescan, and selection will refuse stale results"
+            )
     else:
-        print("[i] 尚无已发布摘要")
+        print("[i] no published summary yet")
     for flow, bm in (info.get("best") or {}).items():
-        print(f"[best:{flow}] run={bm.get('run_id')} candidate={bm.get('candidate_id')} "
-              f"setup={bm.get('setup_ps')} ps hold={bm.get('hold_ps')} ps")
+        print(
+            f"[best:{flow}] run={bm.get('run_id')} candidate={bm.get('candidate_id')} "
+            f"setup={bm.get('setup_ps')} ps hold={bm.get('hold_ps')} ps"
+        )
     if info.get("lock") and info["lock"].get("alive"):
-        print(f"[WARN] hq_opt 锁被占用：{info['lock']['holder']}")
-    print("[i] 口径：setup/hold 单位 ps（对所有已报告路径/时钟取最差）；Fmax 单位 MHz 仅供参考，缺失为 null。")
+        print(f"[WARN] hq_opt lock is held: {info['lock']['holder']}")
+    print(
+        "[i] Definitions: setup/hold in ps (worst across all reported paths/clocks); Fmax in MHz for reference only, null if missing."
+    )
 
 
 def _human_list(info):
-    print(f"[OK] {info['run_id']}  flow={info['flow']} strategy={info['strategy']} "
-          f"status={info['status']}")
+    print(
+        f"[OK] {info['run_id']}  flow={info['flow']} strategy={info['strategy']} "
+        f"status={info['status']}"
+    )
     for c in info.get("candidates", []):
         setup = "?" if c.get("setup_ps") is None else c.get("setup_ps")
         hold = "?" if c.get("hold_ps") is None else c.get("hold_ps")
         fmax = "null" if c.get("fmax_mhz") is None else f"{c['fmax_mhz']:.2f}"
-        print(f"  {c.get('candidate_id'):>8}  {c.get('status'):<17} setup={setup} ps "
-              f"hold={hold} ps fmax={fmax} MHz  {c.get('reason') or ''}")
-    print("[i] 口径：setup/hold 单位 ps（最差路径/多时钟取最小）；Fmax 单位 MHz 仅参考，缺失为 null。")
+        print(
+            f"  {c.get('candidate_id'):>8}  {c.get('status'):<17} setup={setup} ps "
+            f"hold={hold} ps fmax={fmax} MHz  {c.get('reason') or ''}"
+        )
+    print(
+        "[i] Definitions: setup/hold in ps (minimum across paths/multiple clocks); Fmax in MHz for reference only, null if missing."
+    )
 
 
 def _human_select(res):
     b = res["best"]
-    print(f"[OK] 已选定 {res['run_id']}:{res['candidate_id']} -> {res['best_dir']}")
-    print(f"[best] setup={b.get('setup_ps')} ps hold={b.get('hold_ps')} ps "
-          f"fmax={b.get('fmax_mhz') if b.get('fmax_mhz') is not None else 'null'} MHz")
+    print(f"[OK] Selected {res['run_id']}:{res['candidate_id']} -> {res['best_dir']}")
+    print(
+        f"[best] setup={b.get('setup_ps')} ps hold={b.get('hold_ps')} ps "
+        f"fmax={b.get('fmax_mhz') if b.get('fmax_mhz') is not None else 'null'} MHz"
+    )
 
 
 def _human_clean(res):
-    verb = "预览清理" if res["dry_run"] else "清理"
-    print(f"[OK] {verb}：保留最近 {res['keep']} 个批次")
+    verb = "preview clean" if res["dry_run"] else "clean"
+    print(f"[OK] {verb}: keeping the most recent {res['keep']} batches")
     for r in res.get("runs", []):
         action = r.get("action")
         print(f"  [{action}] {r.get('run_id')} status={r.get('status')} {r.get('reason')}")
@@ -2502,11 +3011,11 @@ def command_seed_sweep(args):
             a = clean_args[i]
             if a in ("-n", "-j"):
                 if i + 1 >= len(clean_args):
-                    raise OptError(f"{a} 需要参数", "invalid_args")
+                    raise OptError(f"{a} requires an argument", "invalid_args")
                 try:
                     val = int(clean_args[i + 1])
                 except ValueError:
-                    raise OptError(f"{a} 需要整数: {clean_args[i + 1]}", "invalid_args")
+                    raise OptError(f"{a} requires an integer: {clean_args[i + 1]}", "invalid_args")
                 if a == "-n":
                     n = val
                 else:
@@ -2514,12 +3023,12 @@ def command_seed_sweep(args):
                 i += 2
             elif a == "-ins":
                 if flow != "main":
-                    raise OptError("-ins 与 -ins_x 不能同时使用", "invalid_args")
+                    raise OptError("-ins and -ins_x cannot be used together", "invalid_args")
                 flow = "insight"
                 i += 1
             elif a == "-ins_x":
                 if flow != "main":
-                    raise OptError("-ins 与 -ins_x 不能同时使用", "invalid_args")
+                    raise OptError("-ins and -ins_x cannot be used together", "invalid_args")
                 flow = "insight_x"
                 i += 1
             elif a == "-no_dl":
@@ -2529,28 +3038,31 @@ def command_seed_sweep(args):
                 dl = True
                 i += 1
             elif a.startswith("-"):
-                raise OptError(f"未知 -seed_sweep 选项: {a}", "invalid_args")
+                raise OptError(f"unknown -seed_sweep option: {a}", "invalid_args")
             elif project is None:
                 project = a
                 i += 1
             else:
-                raise OptError(f"多余的参数: {a}", "invalid_args")
+                raise OptError(f"unexpected argument: {a}", "invalid_args")
         if n < 1 or j < 1:
-            raise OptError("-n 和 -j 必须 >= 1", "invalid_args")
+            raise OptError("-n and -j must be >= 1", "invalid_args")
         project = _resolve_project(project)
         opt_root = _opt_root(project)
         log_path = _invocation_log(opt_root, "seed_sweep")
         capture = io.StringIO() if json_mode else None
         if json_mode:
             with contextlib.redirect_stdout(capture):
-                result = run_seed_sweep(project, n=n, j=j, flow=flow, no_dl=no_dl,
-                                        json_mode=json_mode, argv=args)
+                result = run_seed_sweep(
+                    project, n=n, j=j, flow=flow, no_dl=no_dl, json_mode=json_mode, argv=args
+                )
         else:
-            result = run_seed_sweep(project, n=n, j=j, flow=flow, no_dl=no_dl,
-                                    json_mode=json_mode, argv=args)
+            result = run_seed_sweep(
+                project, n=n, j=j, flow=flow, no_dl=no_dl, json_mode=json_mode, argv=args
+            )
         _write_log_lines(log_path, capture.getvalue().splitlines() if capture else [])
         if dl and not no_dl:
             from .downloader import spawn_gui_detached
+
             spawn_gui_detached(cwd=os.path.dirname(project))
         ok = bool(result.get("ok"))
         code = result.get("code") or ("ok" if ok else "partial_failure")
@@ -2562,7 +3074,15 @@ def command_seed_sweep(args):
         return 0 if ok else 1
     except OptError as exc:
         if json_mode:
-            _emit_machine(_machine_response(False, exc.code, exc.result, log_path if 'log_path' in locals() else None, exc.message))
+            _emit_machine(
+                _machine_response(
+                    False,
+                    exc.code,
+                    exc.result,
+                    log_path if "log_path" in locals() else None,
+                    exc.message,
+                )
+            )
         else:
             print(f"Error: {exc.message}")
         return 1
@@ -2571,65 +3091,103 @@ def command_seed_sweep(args):
 def _human_run(result):
     summary = result["summary"]
     counts = summary.get("counts", {})
-    print(f"[OK] 批次 {summary.get('run_id')}  flow={summary.get('flow')} "
-          f"strategy={summary.get('strategy')} status={summary.get('status')}")
-    print(f"     候选 {counts.get('total', 0)}：合格 {counts.get('qualified', 0)}，"
-          f"时序违例 {counts.get('timing_violation', 0)}，时序未知 {counts.get('timing_unknown', 0)}，"
-          f"不完整 {counts.get('incomplete', 0)}，工具失败 {counts.get('tool_failed', 0)}")
+    print(
+        f"[OK] Batch {summary.get('run_id')}  flow={summary.get('flow')} "
+        f"strategy={summary.get('strategy')} status={summary.get('status')}"
+    )
+    print(
+        f"     Candidates {counts.get('total', 0)}: qualified {counts.get('qualified', 0)}, "
+        f"timing violation {counts.get('timing_violation', 0)}, timing unknown {counts.get('timing_unknown', 0)}, "
+        f"incomplete {counts.get('incomplete', 0)}, tool failed {counts.get('tool_failed', 0)}"
+    )
     best = summary.get("best")
     if best:
-        print(f"[best] {best.get('candidate_id')} setup={best.get('setup_ps')} ps "
-              f"hold={best.get('hold_ps')} ps "
-              f"fmax={best.get('fmax_mhz') if best.get('fmax_mhz') is not None else 'null'} MHz")
+        print(
+            f"[best] {best.get('candidate_id')} setup={best.get('setup_ps')} ps "
+            f"hold={best.get('hold_ps')} ps "
+            f"fmax={best.get('fmax_mhz') if best.get('fmax_mhz') is not None else 'null'} MHz"
+        )
     else:
         prev = summary.get("previous_best_run_id")
-        print("[i] 本轮无合格候选，best=null" +
-              (f"；保留上一轮 best（run_id={prev}）" if prev else ""))
+        print(
+            "[i] no qualified candidates in this run, best=null"
+            + (f"; retained previous best (run_id={prev})" if prev else "")
+        )
     if summary.get("error"):
         print(f"[FAIL] {summary.get('error')}")
     for c in summary.get("candidates", []):
         setup = "?" if c.get("setup_ps") is None else c.get("setup_ps")
         hold = "?" if c.get("hold_ps") is None else c.get("hold_ps")
         fmax = "null" if c.get("fmax_mhz") is None else f"{c['fmax_mhz']:.2f}"
-        print(f"  {c.get('candidate_id'):>8} {c.get('status'):<17} setup={setup} ps "
-              f"hold={hold} ps fmax={fmax} MHz  {c.get('reason') or ''}")
-    print(f"[i] 摘要：{os.path.join(result.get('opt_root', ''), SUMMARY_JSON)} / {SUMMARY_CSV}")
-    print(f"[i] 日志：{result.get('log')}")
+        print(
+            f"  {c.get('candidate_id'):>8} {c.get('status'):<17} setup={setup} ps "
+            f"hold={hold} ps fmax={fmax} MHz  {c.get('reason') or ''}"
+        )
+    print(f"[i] Summary: {os.path.join(result.get('opt_root', ''), SUMMARY_JSON)} / {SUMMARY_CSV}")
+    print(f"[i] Log: {result.get('log')}")
     if result.get("handoff") == "export_only":
-        print(f"[i] 限制：{result.get('handoff_reason')}")
-    print("[i] 口径：setup/hold 单位 ps（最差路径/多时钟取最小）；Fmax 单位 MHz 仅参考，缺失为 null。")
+        print(f"[i] Limitation: {result.get('handoff_reason')}")
+    print(
+        "[i] Definitions: setup/hold in ps (minimum across paths/multiple clocks); Fmax in MHz for reference only, null if missing."
+    )
 
 
 def _scan_looptdo_opts(args):
-    opts = {"project": None, "n": DEFAULT_LOOPTDO_COUNT, "j": DEFAULT_JOBS,
-            "timeout": DEFAULT_LOOPTDO_TIMEOUT, "max_time": DEFAULT_LOOPTDO_MAX_TIME,
-            "max_attempts": None, "slack": 0.0, "hold_slack": 0.0,
-            "flow": "main", "no_dl": False, "dl": False, "json": False,
-            "output": None, "looptdo": False}
+    opts = {
+        "project": None,
+        "n": DEFAULT_LOOPTDO_COUNT,
+        "j": DEFAULT_JOBS,
+        "timeout": DEFAULT_LOOPTDO_TIMEOUT,
+        "max_time": DEFAULT_LOOPTDO_MAX_TIME,
+        "max_attempts": None,
+        "slack": 0.0,
+        "hold_slack": 0.0,
+        "flow": "main",
+        "no_dl": False,
+        "dl": False,
+        "json": False,
+        "output": None,
+        "looptdo": False,
+    }
     i = 0
     while i < len(args):
         a = args[i]
         if a == "--json":
-            opts["json"] = True; i += 1
+            opts["json"] = True
+            i += 1
         elif a == "-looptdo":
-            opts["looptdo"] = True; i += 1
+            opts["looptdo"] = True
+            i += 1
         elif a == "-bin_only":
-            raise OptError("-looptdo 和 -bin_only 不能同时使用", "invalid_args")
+            raise OptError("-looptdo and -bin_only cannot be used together", "invalid_args")
         elif a == "-ins":
             if opts["flow"] != "main":
-                raise OptError("-ins 与 -ins_x 不能同时使用", "invalid_args")
-            opts["flow"] = "insight"; i += 1
+                raise OptError("-ins and -ins_x cannot be used together", "invalid_args")
+            opts["flow"] = "insight"
+            i += 1
         elif a == "-ins_x":
             if opts["flow"] != "main":
-                raise OptError("-ins 与 -ins_x 不能同时使用", "invalid_args")
-            opts["flow"] = "insight_x"; i += 1
+                raise OptError("-ins and -ins_x cannot be used together", "invalid_args")
+            opts["flow"] = "insight_x"
+            i += 1
         elif a == "-no_dl":
-            opts["no_dl"] = True; i += 1
+            opts["no_dl"] = True
+            i += 1
         elif a == "-dl":
-            opts["dl"] = True; i += 1
-        elif a in ("-n", "-j", "-timeout", "-max_time", "-max_attempts", "-slack", "-hold_slack", "-o"):
+            opts["dl"] = True
+            i += 1
+        elif a in (
+            "-n",
+            "-j",
+            "-timeout",
+            "-max_time",
+            "-max_attempts",
+            "-slack",
+            "-hold_slack",
+            "-o",
+        ):
             if i + 1 >= len(args):
-                raise OptError(f"{a} 需要参数", "invalid_args")
+                raise OptError(f"{a} requires an argument", "invalid_args")
             val = args[i + 1]
             if a == "-o":
                 opts["output"] = val
@@ -2637,12 +3195,12 @@ def _scan_looptdo_opts(args):
                 try:
                     opts[a[1:]] = float(val)
                 except ValueError:
-                    raise OptError(f"{a} 需要数值: {val}", "invalid_args")
+                    raise OptError(f"{a} requires a number: {val}", "invalid_args")
             else:
                 try:
                     iv = int(val)
                 except ValueError:
-                    raise OptError(f"{a} 需要整数: {val}", "invalid_args")
+                    raise OptError(f"{a} requires an integer: {val}", "invalid_args")
                 if a == "-max_attempts":
                     opts["max_attempts"] = iv
                 else:
@@ -2651,18 +3209,19 @@ def _scan_looptdo_opts(args):
         elif a == "--hook" or a == "--hook-file":
             # accepted for compatibility but no dedicated hook support in looptdo backend
             if i + 1 >= len(args):
-                raise OptError(f"{a} 需要参数", "invalid_args")
+                raise OptError(f"{a} requires an argument", "invalid_args")
             i += 2
         elif a.startswith("-"):
-            raise OptError(f"未知 looptdo 选项: {a}", "invalid_args")
+            raise OptError(f"unknown looptdo option: {a}", "invalid_args")
         elif opts["project"] is None:
-            opts["project"] = a; i += 1
+            opts["project"] = a
+            i += 1
         else:
-            raise OptError(f"多余的参数: {a}", "invalid_args")
+            raise OptError(f"unexpected argument: {a}", "invalid_args")
     if opts["n"] < 1 or opts["j"] < 1:
-        raise OptError("-n 和 -j 必须 >= 1", "invalid_args")
+        raise OptError("-n and -j must be >= 1", "invalid_args")
     if opts["timeout"] < 1 or opts["max_time"] < 1:
-        raise OptError("-timeout 和 -max_time 必须为正整数", "invalid_args")
+        raise OptError("-timeout and -max_time must be positive integers", "invalid_args")
     return opts
 
 
@@ -2677,20 +3236,41 @@ def command_looptdo_build(args):
         capture = io.StringIO() if json_mode else None
         if json_mode:
             with contextlib.redirect_stdout(capture):
-                result = run_looptdo(project, n=opts["n"], j=opts["j"], timeout=opts["timeout"],
-                                     max_time=opts["max_time"], max_attempts=opts["max_attempts"],
-                                     slack=opts["slack"], hold_slack=opts["hold_slack"],
-                                     flow=opts["flow"], no_dl=opts["no_dl"], json_mode=json_mode,
-                             argv=args, script_name=os.path.basename(opts["output"] or "run.tcl"))
+                result = run_looptdo(
+                    project,
+                    n=opts["n"],
+                    j=opts["j"],
+                    timeout=opts["timeout"],
+                    max_time=opts["max_time"],
+                    max_attempts=opts["max_attempts"],
+                    slack=opts["slack"],
+                    hold_slack=opts["hold_slack"],
+                    flow=opts["flow"],
+                    no_dl=opts["no_dl"],
+                    json_mode=json_mode,
+                    argv=args,
+                    script_name=os.path.basename(opts["output"] or "run.tcl"),
+                )
         else:
-            result = run_looptdo(project, n=opts["n"], j=opts["j"], timeout=opts["timeout"],
-                                 max_time=opts["max_time"], max_attempts=opts["max_attempts"],
-                                 slack=opts["slack"], hold_slack=opts["hold_slack"],
-                                 flow=opts["flow"], no_dl=opts["no_dl"], json_mode=json_mode,
-                                 argv=args, script_name=os.path.basename(opts["output"] or "run.tcl"))
+            result = run_looptdo(
+                project,
+                n=opts["n"],
+                j=opts["j"],
+                timeout=opts["timeout"],
+                max_time=opts["max_time"],
+                max_attempts=opts["max_attempts"],
+                slack=opts["slack"],
+                hold_slack=opts["hold_slack"],
+                flow=opts["flow"],
+                no_dl=opts["no_dl"],
+                json_mode=json_mode,
+                argv=args,
+                script_name=os.path.basename(opts["output"] or "run.tcl"),
+            )
         _write_log_lines(log_path, capture.getvalue().splitlines() if capture else [])
         if opts["dl"] and not opts["no_dl"]:
             from .downloader import spawn_gui_detached
+
             spawn_gui_detached(cwd=os.path.dirname(project))
         ok = bool(result.get("ok"))
         code = result.get("code") or ("ok" if ok else "partial_failure")
@@ -2711,14 +3291,16 @@ def command_looptdo_build(args):
 def command_opt(args):
     """CLI handler for -opt status|list|select|clean."""
     if not args or args[0] in ("-h", "--help"):
-        print("Usage: hqbuddy -opt <status|list|select <candidate>|clean> [<工程.hqprj>] "
-              "[--run <run_id>] [--json] [--keep N] [--dry-run]")
+        print(
+            "Usage: hqbuddy -opt <status|list|select <candidate>|clean> [<project.hqprj>] "
+            "[--run <run_id>] [--json] [--keep N] [--dry-run]"
+        )
         return 0
     json_mode = "--json" in args
     clean_args = [a for a in args if a != "--json"]
     command = clean_args.pop(0)
     if command not in ("status", "list", "select", "clean"):
-        msg = f"未知 -opt 子命令: {command}"
+        msg = f"unknown -opt subcommand: {command}"
         if json_mode:
             _emit_machine(_machine_response(False, "invalid_args", None, None, msg))
         else:
@@ -2729,7 +3311,6 @@ def command_opt(args):
     dry_run = False
     project_arg = None
     candidate = None
-    known = []
     try:
         i = 0
         rest = list(clean_args)
@@ -2737,34 +3318,39 @@ def command_opt(args):
             a = rest[i]
             if a == "--run":
                 if i + 1 >= len(rest):
-                    raise OptError("--run 需要 run_id", "invalid_args")
-                run_id = rest[i + 1]; i += 2
+                    raise OptError("--run requires run_id", "invalid_args")
+                run_id = rest[i + 1]
+                i += 2
             elif a == "--keep":
                 if i + 1 >= len(rest):
-                    raise OptError("--keep 需要整数", "invalid_args")
+                    raise OptError("--keep requires an integer", "invalid_args")
                 try:
                     keep = int(rest[i + 1])
                 except ValueError:
-                    raise OptError("--keep 需要整数", "invalid_args")
+                    raise OptError("--keep requires an integer", "invalid_args")
                 if keep < 0:
-                    raise OptError("--keep 不能为负", "invalid_args")
+                    raise OptError("--keep cannot be negative", "invalid_args")
                 i += 2
             elif a == "--dry-run":
-                dry_run = True; i += 1
+                dry_run = True
+                i += 1
             elif a == "--project":
                 if i + 1 >= len(rest):
-                    raise OptError("--project 需要路径", "invalid_args")
-                project_arg = rest[i + 1]; i += 2
+                    raise OptError("--project requires a path", "invalid_args")
+                project_arg = rest[i + 1]
+                i += 2
             elif a.startswith("-"):
-                raise OptError(f"未知 -opt 选项: {a}", "invalid_args")
+                raise OptError(f"unknown -opt option: {a}", "invalid_args")
             elif command == "select" and candidate is None:
-                candidate = a; i += 1
+                candidate = a
+                i += 1
             elif project_arg is None:
-                project_arg = a; i += 1
+                project_arg = a
+                i += 1
             else:
-                raise OptError(f"多余的参数: {a}", "invalid_args")
+                raise OptError(f"unexpected argument: {a}", "invalid_args")
         if command == "select" and not candidate:
-            raise OptError("需要候选编号: -opt select <candidate>", "invalid_args")
+            raise OptError("candidate ID required: -opt select <candidate>", "invalid_args")
         project = _resolve_project(project_arg)
         opt_root = _opt_root(project)
         log_path = _invocation_log(opt_root, f"opt_{command}") if os.path.isdir(opt_root) else None

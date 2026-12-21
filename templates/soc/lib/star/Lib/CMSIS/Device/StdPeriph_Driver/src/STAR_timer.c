@@ -3,9 +3,9 @@
 
 /**
   *
-  * @brief: 将定时器配置初始化为默认配置。
+  * @brief: Initialize the timer configuration to defaults.
   *
-  * @param: TIMERx,使用哪个定时器，STAR_TIMER0或STAR_TIMER1。
+  * @param: TIMERx, timer to use; STAR_TIMER0 or STAR_TIMER1.
   * 
   * @retVal: void
   */
@@ -27,10 +27,10 @@ void TIM_DeInit(TIMER_TypeDef* TIMERx)
 
 /**
   *
-  * @brief: 定时器初始化设置。
+  * @brief: Configure the timer initialization settings.
   *
-  * @param: TIMERx,使用哪个定时器，STAR_TIMER0或STAR_TIMER1。
-  * @param: TIM_InitStruct,定时器设置参数结构体。
+  * @param: TIMERx, timer to use; STAR_TIMER0 or STAR_TIMER1.
+  * @param: TIM_InitStruct, timer configuration structure.
   * @retVal: void
   */
 void TIM_Init(TIMER_TypeDef* TIMERx, TIM_InitTypeDef* TIM_InitStruct)
@@ -53,10 +53,10 @@ void TIM_Init(TIMER_TypeDef* TIMERx, TIM_InitTypeDef* TIM_InitStruct)
 
 /**
   *
-  * @brief: 定时器控制寄存器设置。
+  * @brief: Configure the timer control register.
   *
-  * @param: TIMERx,使用哪个定时器，STAR_TIMER0或STAR_TIMER1。
-  * @param: NewState,是否使能定时器；ENABLE - 使能；DISABLE - 不使能。
+  * @param: TIMERx, timer to use; STAR_TIMER0 or STAR_TIMER1.
+  * @param: NewState, whether to enable the timer; ENABLE - enable; DISABLE - disable.
   * @retVal: void
   */
 void TIM_Enable(TIMER_TypeDef* TIMERx, FunctionalState NewState) 
@@ -75,11 +75,11 @@ void TIM_Enable(TIMER_TypeDef* TIMERx, FunctionalState NewState)
 
 /**
   *
-  * @brief: 获取定时器中断状态。
+  * @brief: Get the timer interrupt status.
   *
-  * @param: TIMERx,使用哪个定时器，STAR_TIMER0或STAR_TIMER1。
+  * @param: TIMERx, timer to use; STAR_TIMER0 or STAR_TIMER1.
   * 
-  * @retVal: bitstatus,定时器中断状态，SET-定时器产生了中断；RESET-定时器未产生中断。
+  * @retVal: bitstatus, timer interrupt status; SET - timer generated an interrupt; RESET - timer did not generate an interrupt.
   */
 ITStatus TIM_InterruptStatus_Get(TIMER_TypeDef* TIMERx)
 {
@@ -100,9 +100,9 @@ ITStatus TIM_InterruptStatus_Get(TIMER_TypeDef* TIMERx)
 
 /**
   *
-  * @brief: 清除定时器中断。
+  * @brief: Clear the timer interrupt.
   *
-  * @param: TIMERx,使用哪个定时器，STAR_TIMER0或STAR_TIMER1。
+  * @param: TIMERx, timer to use; STAR_TIMER0 or STAR_TIMER1.
   * 
   * @retVal: void
   */

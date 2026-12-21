@@ -25,14 +25,14 @@ def enable_vt_processing() -> bool:
         return False
     try:
         import ctypes
+
         kernel32 = ctypes.windll.kernel32
         handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
         mode = ctypes.c_uint32()
         if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
             return False
         ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
-        if not kernel32.SetConsoleMode(
-                handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING):
+        if not kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING):
             return False
         _VT_ENABLED = True
         return True
@@ -53,7 +53,7 @@ def clear_lines(n: int) -> None:
     if not ansi_ok():
         return
     for _ in range(n):
-        sys.stdout.write('\033[F\033[K')
+        sys.stdout.write("\033[F\033[K")
     sys.stdout.flush()
 
 
@@ -99,42 +99,40 @@ def interactive_pick(items: list, row_fn, match_fn, start_idx: int = 0) -> "int 
     n = draw(filtered, idx, search)
     while True:
         key = msvcrt.getch()
-        if key == b'\xe0':  # arrow keys
+        if key == b"\xe0":  # arrow keys
             key = msvcrt.getch()
-            if key == b'H':  # Up
+            if key == b"H":  # Up
                 idx = max(0, idx - 1)
-            elif key == b'P':  # Down
+            elif key == b"P":  # Down
                 idx = clamp_idx(filtered, idx + 1)
             clear_lines(n)
             n = draw(filtered, idx, search)
-        elif key == b'\r':  # Enter
+        elif key == b"\r":  # Enter
             clear_lines(n)
             if 0 <= idx < len(filtered):
                 return filtered[idx]
             n = draw(filtered, idx, search)
-        elif key == b'\x08':  # Backspace
+        elif key == b"\x08":  # Backspace
             if search:
                 search = search[:-1]
                 needle = search.upper()
-                filtered = [j for j in range(len(items))
-                            if match_fn(items[j], needle)]
+                filtered = [j for j in range(len(items)) if match_fn(items[j], needle)]
                 idx = clamp_idx(filtered, idx)
             clear_lines(n)
             n = draw(filtered, idx, search)
-        elif key == b'\x1b':  # Esc
+        elif key == b"\x1b":  # Esc
             clear_lines(n)
             return None
-        elif key == b'\x03':  # Ctrl+C
+        elif key == b"\x03":  # Ctrl+C
             print("")
             return None
         else:
             try:
-                ch = key.decode('utf-8')
+                ch = key.decode("utf-8")
                 if ch.isprintable():
                     search += ch
                     needle = search.upper()
-                    filtered = [j for j in range(len(items))
-                                if match_fn(items[j], needle)]
+                    filtered = [j for j in range(len(items)) if match_fn(items[j], needle)]
                     idx = clamp_idx(filtered, idx)
                 clear_lines(n)
                 n = draw(filtered, idx, search)

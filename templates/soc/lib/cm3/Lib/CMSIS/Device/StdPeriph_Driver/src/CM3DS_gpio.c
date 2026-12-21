@@ -3,9 +3,9 @@
 
 /**
   *
-  * @brief: 将GPIO外设寄存器初始化为默认值。
+  * @brief: Initialize the GPIO peripheral registers to their default values.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
   * 
   * @retVal: void
   */
@@ -47,13 +47,13 @@ void GPIO_DeInit( GPIO_TypeDef *CM3DS_MPS2_GPIOx)
 
 /**
   *
-  * @brief: 设置GPIO的模式。
+  * @brief: Set the GPIO mode.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
-  * @param: GPIO_Mode, GPIO模式类型；
-  *					取值范围：GPIO_Mode_Output - 输出模式；GPIO_Mode_Input - 输入模式；
-  *							  GPIO_Mode_AF - 复用模式。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
+  * @param: GPIO_Mode, GPIO mode type;
+  *					Valid values: GPIO_Mode_Output - output mode; GPIO_Mode_Input - input mode;
+  *							  GPIO_Mode_AF - alternate function mode.
   * 
   * @retVal: void
   */
@@ -85,12 +85,12 @@ void GPIO_Mode_Set(GPIO_TypeDef *CM3DS_MPS2_GPIOx, uint16_t GPIO_Pin_x, GPIO_Mod
 
 /**
   *
-  * @brief: 读取GPIO的输入电平。
+  * @brief: Read the GPIO input level.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
   * 
-  * @retVal: bitStatus，读取到的GPIO电平值;取值范围: 低电平-Bit_RESET(0)或高电平-Bit_SET(1)。
+  * @retVal: bitStatus, GPIO level read; values: low level - Bit_RESET(0) or high level - Bit_SET(1).
   */
 uint8_t GPIO_ReadInputBit( GPIO_TypeDef *CM3DS_MPS2_GPIOx, uint16_t GPIO_Pin_x)
 {
@@ -113,10 +113,10 @@ uint8_t GPIO_ReadInputBit( GPIO_TypeDef *CM3DS_MPS2_GPIOx, uint16_t GPIO_Pin_x)
 
 /**
   *
-  * @brief: 设置GPIO高电平输出。
+  * @brief: Set the GPIO output high.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
   * 
   * @retVal: void
   */
@@ -152,10 +152,10 @@ void GPIO_SetBit( GPIO_TypeDef * CM3DS_MPS2_GPIOx,  uint16_t GPIO_Pin_x)
 
 /**
   *
-  * @brief: 设置GPIO低电平输出。
+  * @brief: Set the GPIO output low.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
   * 
   * @retVal: void
   */
@@ -191,10 +191,10 @@ void GPIO_ResetBit( GPIO_TypeDef * CM3DS_MPS2_GPIOx,  uint16_t GPIO_Pin_x)
 
 /**
   *
-  * @brief: 设置GPIO输出电平取反。
+  * @brief: Toggle the GPIO output level.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
   * 
   * @retVal: void
   */
@@ -230,11 +230,11 @@ void GPIO_TogglePin( GPIO_TypeDef * CM3DS_MPS2_GPIOx,  uint16_t GPIO_Pin_x)
 
 /**
   *
-  * @brief: 设置GPIO输出高电平或低电平。
+  * @brief: Set the GPIO output high or low.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
-  * @param: BitVal，高电平(Bit_SET)或低电平(Bit_RESET)。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
+  * @param: BitVal, high level (Bit_SET) or low level (Bit_RESET).
   * 
   * @retVal: void
   */
@@ -256,11 +256,11 @@ void GPIO_WriteBit(GPIO_TypeDef * CM3DS_MPS2_GPIOx, uint16_t GPIO_Pin_x, BitActi
 
 /**
   *
-  * @brief: 设置GPIO的复用功能，如UART、ADC、Timer、I2C、SPI等。
+  * @brief: Configure the GPIO alternate function, such as UART, ADC, Timer, I2C, SPI, etc.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_AF，选择的GPIO复用功能，取值参考GPIO_AF_define。
-  * @param: NewState，是否使能复用，ENABLE：使能复用，DISABLE:不使能复用。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_AF, selected GPIO alternate function; refer to GPIO_AF_define for allowed values.
+  * @param: NewState, whether to enable the alternate function; ENABLE: enable alternate function, DISABLE: disable alternate function.
   * 
   * @retVal: void
   */
@@ -282,14 +282,14 @@ void GPIO_AF_Config( GPIO_TypeDef *CM3DS_MPS2_GPIOx, uint32_t  GPIO_AF, Function
 
 /**
   *
-  * @brief: 设置GPIO的中断触发方式。
+  * @brief: Set the GPIO interrupt trigger mode.
   *
-  * @param: CM3DS_MPS2_GPIOx，使用哪组GPIO;由于CM3只提供1组GPIO，只能设为CM3DS_MPS2_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
-  * @param: TriggerType，中断触发方式;
-  *					取值范围：Bit_LOWLEVEL - 低电平触发；Bit_HIGHLEVEL - 高电平触发；
-  *							  Bit_FALLINGEDGE - 下降沿触发；Bit_RISINGEDGE - 上升沿触发。
-  * @param: NewState，是否使能中断，Interrupt_ENABLE：使能，Interrupt_DISABLE:不使能。
+  * @param: CM3DS_MPS2_GPIOx, GPIO port to use; CM3 provides only one GPIO port, so this must be CM3DS_MPS2_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
+  * @param: TriggerType, interrupt trigger mode;
+  *					Valid values: Bit_LOWLEVEL - low-level trigger; Bit_HIGHLEVEL - high-level trigger;
+  *							  Bit_FALLINGEDGE - falling-edge trigger; Bit_RISINGEDGE - rising-edge trigger.
+  * @param: NewState, whether to enable the interrupt; Interrupt_ENABLE: enable, Interrupt_DISABLE: disable.
   * 
   * @retVal: void
   */
@@ -331,10 +331,10 @@ void GPIO_Interrupt_Config(GPIO_TypeDef *CM3DS_MPS2_GPIOx, uint16_t GPIO_Pin_x, 
 
 /**
   *
-  * @brief: 清除GPIO的中断标志。
+  * @brief: Clear the GPIO interrupt flag.
   *
-  * @param: GPIOx，使用哪组GPIO;由于STAR只提供1组GPIO，只能设为STAR_GPIO0。
-  * @param: GPIO_Pin_x，使用哪个GPIO;取值范围：GPIO_Pin_0~GPIO_Pin_31。
+  * @param: GPIOx, GPIO port to use; STAR provides only one GPIO port, so this must be STAR_GPIO0.
+  * @param: GPIO_Pin_x, GPIO pin to use; range: GPIO_Pin_0 to GPIO_Pin_31.
   * 
   * @retVal: void
   */

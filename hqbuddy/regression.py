@@ -9,11 +9,12 @@ Two modes:
                               the IST158/SA50K board for the LA capture check.
 Exit 1 on any FAIL.
 """
+
 import glob
 import os
 import shutil
-import sys
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -29,11 +30,13 @@ def _run(cmd, cwd=None, timeout=300):
         cmd = [sys.executable, "-m", "hqbuddy"] + cmd[1:]
     env = dict(os.environ)
     # child processes may run with a different cwd — keep the repo importable
-    env["PYTHONPATH"] = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) \
-        + os.pathsep + env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        + os.pathsep
+        + env.get("PYTHONPATH", "")
+    )
     try:
-        r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=cwd,
-                           env=env)
+        r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
         return -1, f"TIMEOUT after {timeout}s: {' '.join(cmd)}"
     out = (r.stdout or b"").decode("utf-8", errors="replace")
@@ -51,8 +54,7 @@ def _check(name, ok, detail=""):
 def _make_mini_project(root: str, device: str = "SA5Z-30-D0-8U324C") -> str:
     """Throwaway project with one counter source file, for offline checks."""
     os.makedirs(root, exist_ok=True)
-    rc, out = _run(["hqbuddy", "-new_prj", "regmini", "-device", device],
-                   cwd=root)
+    rc, out = _run(["hqbuddy", "-new_prj", "regmini", "-device", device], cwd=root)
     hqprj = os.path.join(root, "regmini.hqprj")
     if rc != 0 or not os.path.isfile(hqprj):
         raise SystemExit(f"Error: -new_prj failed: {out[-300:]}")
@@ -88,8 +90,7 @@ endmodule
 
 def run_offline() -> None:
     """Self-contained offline suite: %TEMP% mini project, no board/baseline."""
-    root = os.path.join(tempfile.gettempdir(), "hqbuddy_regression",
-                        time.strftime("%Y%m%d_%H%M%S"))
+    root = os.path.join(tempfile.gettempdir(), "hqbuddy_regression", time.strftime("%Y%m%d_%H%M%S"))
     print(f"hqbuddy offline regression suite (root: {root})")
     print()
     results = []
@@ -109,29 +110,41 @@ def run_offline() -> None:
 
     # 3. flow TCL generation + hook injection
     flow_tcl = os.path.join(work, "reg_flow.tcl")
-    rc, out = _run(["hqbuddy", "-flow", hqprj, "--hook",
-                    "AfterRoute=ta.report -o> mid_ta.rpt",
-                    "-o", "reg_flow.tcl"], cwd=work, timeout=600)
+    rc, out = _run(
+        [
+            "hqbuddy",
+            "-flow",
+            hqprj,
+            "--hook",
+            "AfterRoute=ta.report -o> mid_ta.rpt",
+            "-o",
+            "reg_flow.tcl",
+        ],
+        cwd=work,
+        timeout=600,
+    )
     hook_in = False
     if os.path.isfile(flow_tcl):
         head = open(flow_tcl, encoding="gbk", errors="replace").read(4000)
         hook_in = "HQ.DEBUG.STEP.AfterRoute" in head
     ok = rc == 0 and os.path.isfile(flow_tcl) and hook_in
-    results.append(_check("flow TCL + --hook injected", ok,
-                          "AfterRoute hook found" if hook_in else out[-120:]))
+    results.append(
+        _check("flow TCL + --hook injected", ok, "AfterRoute hook found" if hook_in else out[-120:])
+    )
 
     # 4. synopt injection into flow TCL
     rc, out = _run(["hqbuddy", "-synopt", hqprj, "-set", "fsm_encoding=onehot"])
     flow_tcl2 = os.path.join(work, "reg_flow2.tcl")
-    rc, out = _run(["hqbuddy", "-flow", hqprj, "-o", "reg_flow2.tcl"],
-                   cwd=work, timeout=600)
+    rc, out = _run(["hqbuddy", "-flow", hqprj, "-o", "reg_flow2.tcl"], cwd=work, timeout=600)
     fsm_in = False
     if os.path.isfile(flow_tcl2):
-        fsm_in = "fsm.set -encoding onehot" in \
-            open(flow_tcl2, encoding="gbk", errors="replace").read()
+        fsm_in = (
+            "fsm.set -encoding onehot" in open(flow_tcl2, encoding="gbk", errors="replace").read()
+        )
     ok = rc == 0 and fsm_in
-    results.append(_check("synopt injected (fsm_encoding)", ok,
-                          "fsm.set found" if fsm_in else out[-120:]))
+    results.append(
+        _check("synopt injected (fsm_encoding)", ok, "fsm.set found" if fsm_in else out[-120:])
+    )
     _run(["hqbuddy", "-synopt", hqprj, "-clear"])
 
     # 5. -bitinfo on a real bit? (no bit in offline mode) — parse-error path instead
@@ -143,12 +156,12 @@ def run_offline() -> None:
     rc, out = _run(["hqbuddy", "-analyze", hqprj], cwd=work, timeout=1800)
     ana_dir = os.path.join(work, "analysis")
     ok = rc == 0 and os.path.isfile(os.path.join(ana_dir, "clocks.rpt"))
-    results.append(_check("-analyze six reports", ok,
-                          "clocks.rpt produced" if ok else out[-150:]))
+    results.append(_check("-analyze six reports", ok, "clocks.rpt produced" if ok else out[-150:]))
 
     # 7. -autosdc is known-broken on FT110126 — verify the honest failure
-    rc, out = _run(["hqbuddy", "-autosdc", hqprj, "-o",
-                    os.path.join(work, "auto.sdc")], cwd=work, timeout=900)
+    rc, out = _run(
+        ["hqbuddy", "-autosdc", hqprj, "-o", os.path.join(work, "auto.sdc")], cwd=work, timeout=900
+    )
     ok = rc != 0 and ("tc.autogen" in out)
     results.append(_check("autosdc honest failure (FT110126)", ok, out.strip()[:70]))
 
@@ -165,8 +178,9 @@ def run_offline() -> None:
     # 10. -soc bin: Tiny_SoC firmware 4-lane split (bin_regen equivalent)
     fw = os.path.join(work, "fw_test.bin")
     open(fw, "wb").write(bytes((i * 7 + 3) & 0xFF for i in range(1000)))
-    rc, out = _run(["hqbuddy", "-soc", "bin", fw, "-o",
-                    os.path.join(work, "rom"), "--ram-size", "4096"])
+    rc, out = _run(
+        ["hqbuddy", "-soc", "bin", fw, "-o", os.path.join(work, "rom"), "--ram-size", "4096"]
+    )
     lanes = [os.path.join(work, "rom", f"fw{k}.bin") for k in range(4)]
     ok = rc == 0 and all(os.path.isfile(p) for p in lanes)
     if ok:
@@ -174,12 +188,12 @@ def run_offline() -> None:
         fw_data += b"\x00" * (4096 - len(fw_data))
         for k in range(4):
             bits = open(lanes[k]).read().split()
-            if len(bits) != 1024 or any(
-                    int(bits[w], 2) != fw_data[4 * w + k] for w in range(1024)):
+            if len(bits) != 1024 or any(int(bits[w], 2) != fw_data[4 * w + k] for w in range(1024)):
                 ok = False
                 break
-    results.append(_check("tinysoc bin 4-lane split", ok,
-                          "byte-lane mapping verified" if ok else out[-120:]))
+    results.append(
+        _check("tinysoc bin 4-lane split", ok, "byte-lane mapping verified" if ok else out[-120:])
+    )
 
     # cleanup
     shutil.rmtree(root, ignore_errors=True)
@@ -201,18 +215,29 @@ def run_board(base: str, hqprj: str) -> None:
     print("1. Baseline capture (board)")
     print("  setting trigger...")
     _run(["hqbuddy", "-insight", hqprj, "-trig", "cnt EQ 200 AND lfsr NE 0"])
-    rc, out = _run(["hqbuddy", "-insight", hqprj, "-capture", "-timeout", "60"],
-                   timeout=120)
+    rc, out = _run(["hqbuddy", "-insight", hqprj, "-capture", "-timeout", "60"], timeout=120)
     ok = "Trigger at" in out and "0xc8" in out
-    results.append(_check("capture trigger", ok,
-                          "fired" if ok else out[-200:]))
+    results.append(_check("capture trigger", ok, "fired" if ok else out[-200:]))
 
     rc, out = _run(["hqbuddy", "-insight", hqprj, "-trig", "cnt EQ 5 AND cnt EQ 9"])
     ok = rc != 0 and len(out) > 10
     results.append(_check("contradictory rejected", ok, out.strip()[:80]))
 
-    _run(["hqbuddy", "-insight", hqprj, "-add", "dbg_out", "-module", "r21a_top",
-          "-type", "sample", "-clk", "clk"])
+    _run(
+        [
+            "hqbuddy",
+            "-insight",
+            hqprj,
+            "-add",
+            "dbg_out",
+            "-module",
+            "r21a_top",
+            "-type",
+            "sample",
+            "-clk",
+            "clk",
+        ]
+    )
     rc, out = _run(["hqbuddy", "-insight", hqprj, "-trig", "dbg_out RISE"])
     ok = rc != 0
     results.append(_check("sample-only trigger rejected", ok, out.strip()[:80]))
@@ -235,25 +260,28 @@ def run_board(base: str, hqprj: str) -> None:
 
     n_pass = sum(1 for r in results if r)
     n_fail = len(results) - n_pass
-    print(f"\nRegression: {n_pass}/{len(results)} PASS, {n_fail} FAIL"
-          + (f", {len(skipped)} SKIP" if skipped else ""))
+    print(
+        f"\nRegression: {n_pass}/{len(results)} PASS, {n_fail} FAIL"
+        + (f", {len(skipped)} SKIP" if skipped else "")
+    )
     if n_fail:
         sys.exit(1)
 
 
 def run_regression(args):
     """Entry for 'hqbuddy -regression [--offline] [base_dir]'."""
-    offline = '--offline' in args
-    args = [a for a in args if a != '--offline']
+    offline = "--offline" in args
+    args = [a for a in args if a != "--offline"]
     if offline:
         run_offline()
         return
     if args:
         base = os.path.abspath(args[0])
         cands = sorted(glob.glob(os.path.join(base, "*.hqprj")))
-        hqprj = next((p for p in cands
-                      if os.path.basename(p) == "r21a.hqprj"),
-                     cands[0] if len(cands) == 1 else None)
+        hqprj = next(
+            (p for p in cands if os.path.basename(p) == "r21a.hqprj"),
+            cands[0] if len(cands) == 1 else None,
+        )
         if hqprj is None:
             print(f"Error: pass the r21a baseline dir (found {len(cands)} .hqprj in {base})")
             sys.exit(1)
@@ -263,6 +291,8 @@ def run_regression(args):
     if not os.path.isfile(hqprj):
         print(f"Error: baseline project not found: {hqprj}")
         print("       Usage: hqbuddy -regression [--offline] <base_dir>")
-        print("       或用 --offline 跑自包含离线套件（无需基线/板卡）。")
+        print(
+            "       Or use --offline to run the self-contained offline suite (no baseline/board needed)."
+        )
         sys.exit(1)
     run_board(base, hqprj)

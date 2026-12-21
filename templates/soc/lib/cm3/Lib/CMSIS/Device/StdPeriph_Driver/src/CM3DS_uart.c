@@ -4,9 +4,9 @@
 
 /**
   *
-  * @brief: 将UART初始化为默认配置。
+  * @brief: Initialize the UART to its default configuration.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
   * 
   * @retVal: void
   */
@@ -28,10 +28,10 @@ void UART_DeInit(UART_TypeDef *UARTx)
 	
 /**
   *
-  * @brief: UART初始化设置。
+  * @brief: Configure the UART initialization settings.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
-  * @param: UART_InitStruct,UART设置参数结构体变量，该结构体的成员变量包括串口波特率、串口工作方式。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
+  * @param: UART_InitStruct, UART configuration structure; its members include the serial baud rate and serial operating mode.
   *
   * @retVal: void
   */
@@ -59,15 +59,15 @@ void UART_Init(UART_TypeDef *UARTx, UART_InitTypeDef *UART_InitStruct )
 
 /**
   *
-  * @brief: UART中断设置。
+  * @brief: Configure UART interrupts.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
-  * @param: UART_Interrupt,UART中断类型；可设置的值包括:
-  *							UART_TxInterrupt(0x04) - UART发送中断；
-  *							UART_RxInterrupt(0x08) - UART接收中断；
-  *							UART_TxInterruptOverrun(0x10) - UART发送buffer溢出中断；
-  *							UART_RxInterruptOverrun(0x20) - UART接收buffer溢出中断。
-  * @param: NewState,是否使能UART中断: ENABLE - 使能中断；DISABLE - 不使能中断。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
+  * @param: UART_Interrupt, UART interrupt type; valid values:
+  *							UART_TxInterrupt(0x04) - UART transmit interrupt;
+  *							UART_RxInterrupt(0x08) - UART receive interrupt;
+  *							UART_TxInterruptOverrun(0x10) - UART transmit buffer overrun interrupt;
+  *							UART_RxInterruptOverrun(0x20) - UART receive buffer overrun interrupt.
+  * @param: NewState, whether to enable the UART interrupt: ENABLE - enable interrupt; DISABLE - disable interrupt.
   * @retVal: void
   */
 void UART_Interrupt_Config(UART_TypeDef *UARTx, uint16_t UART_Interrupt, FunctionalState NewState)
@@ -88,14 +88,14 @@ void UART_Interrupt_Config(UART_TypeDef *UARTx, uint16_t UART_Interrupt, Functio
 
 /**
   *
-  * @brief: 清除UART中断。
+  * @brief: Clear the UART interrupt.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
-  * @param: UART_Interrupt,UART中断类型；可设置的值包括:
-  *							UART_TxInterrupt(0x04) - UART发送中断；
-  *							UART_RxInterrupt(0x08) - UART接收中断；
-  *							UART_TxInterruptOverrun(0x10) - UART发送buffer溢出中断；
-  *							UART_RxInterruptOverrun(0x20) - UART接收buffer溢出中断。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
+  * @param: UART_Interrupt, UART interrupt type; valid values:
+  *							UART_TxInterrupt(0x04) - UART transmit interrupt;
+  *							UART_RxInterrupt(0x08) - UART receive interrupt;
+  *							UART_TxInterruptOverrun(0x10) - UART transmit buffer overrun interrupt;
+  *							UART_RxInterruptOverrun(0x20) - UART receive buffer overrun interrupt.
   *
   * @retVal: void
   */
@@ -109,17 +109,17 @@ void UART_Interrupt_Clear(UART_TypeDef *UARTx, uint16_t UART_Interrupt)
 
 /**
   *
-  * @brief: 获取UART中断状态。
+  * @brief: Get the UART interrupt status.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
-  * @param: UART_Interrupt,要获取中断状态的中断类型；可设置的值包括:
-  *							UART_TxInterrupt(0x04) - UART发送中断；
-  *							UART_RxInterrupt(0x08) - UART接收中断；
-  *							UART_TxInterruptOverrun(0x10) - UART发送buffer溢出中断；
-  *							UART_RxInterruptOverrun(0x20) - UART接收buffer溢出中断。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
+  * @param: UART_Interrupt, interrupt type whose status to get; valid values:
+  *							UART_TxInterrupt(0x04) - UART transmit interrupt;
+  *							UART_RxInterrupt(0x08) - UART receive interrupt;
+  *							UART_TxInterruptOverrun(0x10) - UART transmit buffer overrun interrupt;
+  *							UART_RxInterruptOverrun(0x20) - UART receive buffer overrun interrupt.
   *
-  * @retVal: bitstatus,获取到的中断状态；
-  *						SET - 产生了UART_Interrupt指定中断类型的中断；RESET - 未产生UART_Interrupt指定中断类型的中断。
+  * @retVal: bitstatus, interrupt status read;
+  *						SET - the interrupt type specified by UART_Interrupt occurred; RESET - the interrupt type specified by UART_Interrupt did not occur.
   */
 FlagStatus UART_Get_Interrupt_Status(UART_TypeDef* UARTx, uint16_t UART_Interrupt)
 {
@@ -141,17 +141,17 @@ FlagStatus UART_Get_Interrupt_Status(UART_TypeDef* UARTx, uint16_t UART_Interrup
 
 /**
   *
-  * @brief: 获取UART接收buffer和发送buffer状态。
+  * @brief: Get the UART receive buffer and transmit buffer status.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
-  * @param: UART_Flag,要获取buffer的状态类型；可设置的值包括:
-  *							UART_TxBufferFull_FLAG(0x01) - UART发送buffer已满状态；
-  *							UART_RxBufferFull_FLAG(0x02) - UART接收buffer已满状态；
-  *							UART_TxBufferOverrun_FLAG(0x04) - UART发送buffer溢出状态；
-  *							UART_RxBufferOverrun_FLAG(0x08) - UART接收buffer溢出状态。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
+  * @param: UART_Flag, buffer status type to get; valid values:
+  *							UART_TxBufferFull_FLAG(0x01) - UART transmit buffer full status;
+  *							UART_RxBufferFull_FLAG(0x02) - UART receive buffer full status;
+  *							UART_TxBufferOverrun_FLAG(0x04) - UART transmit buffer overrun status;
+  *							UART_RxBufferOverrun_FLAG(0x08) - UART receive buffer overrun status.
   *
-  * @retVal: bitstatus,获取到的buffer状态是否是查询的状态；如UART_Flag为UART_TxBufferFull_FLAG；返回值为SET，
-  *						则表明UART发送buffer已满；如果返回值为RESET，则表明UART发送buffer未满。
+  * @retVal: bitstatus, whether the buffer status matches the queried status; for example, if UART_Flag is UART_TxBufferFull_FLAG and the return value is SET,
+  *						the UART transmit buffer is full; if the return value is RESET, the UART transmit buffer is not full.
   */
 FlagStatus UART_Get_StatusFlag(UART_TypeDef* UARTx, uint16_t UART_Flag)
 {
@@ -174,10 +174,10 @@ FlagStatus UART_Get_StatusFlag(UART_TypeDef* UARTx, uint16_t UART_Flag)
 
 /**
   *
-  * @brief: UART发送数据。
+  * @brief: Transmit data over UART.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
-  * @param: Data,需要发送的数据。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
+  * @param: Data, data to transmit.
   *
   * @retVal: void
   */
@@ -193,11 +193,11 @@ void UART_SendData(UART_TypeDef *UARTx, uint8_t Data)
 
 /**
   *
-  * @brief: UART接收数据。
+  * @brief: Receive data over UART.
   *
-  * @param: UARTx,使用哪组UART;CM3有2组UART:CM3DS_MPS2_UART0和CM3DS_MPS2_UART1。
+  * @param: UARTx, UART instance to use; CM3 has two UART instances: CM3DS_MPS2_UART0 and CM3DS_MPS2_UART1.
   *
-  * @retVal: read_value,UART接收到的数据。
+  * @retVal: read_value, data received over UART.
   */
 uint8_t  UART_ReceiveData(UART_TypeDef *UARTx)
 {

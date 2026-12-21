@@ -12,11 +12,11 @@
 #define LED3_PORT	CM3DS_MPS2_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED开启
+// Turn LED on
 #define LED2_ON		GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
-//LED关闭
+// Turn LED off
 #define LED2_OFF	GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_SetBit(LED3_PORT,LED3_PIN)
 
@@ -31,9 +31,9 @@ void delay_ms(unsigned int ms)
 
 int main(void)
 {	
-	/*管脚初始化*/
+	/* Pin initialization */
 	GPIO_DeInit(CM3DS_MPS2_GPIO0);
-	/*LED GPIO模式设置*/
+	/* LED GPIO mode configuration */
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	

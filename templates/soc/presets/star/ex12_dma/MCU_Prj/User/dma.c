@@ -20,7 +20,7 @@ static void Delay_ms(unsigned int ms)
 	}
 }
 
-/*等待SPI发送完成*/
+/*Wait for SPI transmission to complete*/
 static void SPI_WaitSendFinish(SPI_TypeDef* spix)
 {
 	while(SPI_StatusFlag_Get(spix,SPI_STATUS_TX_BSY)); 
@@ -28,16 +28,16 @@ static void SPI_WaitSendFinish(SPI_TypeDef* spix)
 
 void DMA_interrupt_init(void)
 {
-	/*使能DMA 终端计数中断 用于DMA的发送完成中断*/
+	/*Enable DMA terminal count interrupt as the DMA transmit-complete interrupt*/
 	NVIC_ClearPendingIRQ(DMACINTTC_IRQn);
 	NVIC_EnableIRQ(DMACINTTC_IRQn);
 	
-	/*使能DMA中断(包含DMA计数中断和DMA错误中断)*/
+	/*Enable DMA interrupts (including DMA count interrupt and DMA error interrupt)*/
 	//NVIC_ClearPendingIRQ(DMACINTR_IRQn);
 	//NVIC_EnableIRQ(DMACINTR_IRQn);
 }
 
-/*SPI管脚初始化*/
+/*SPI pin initialization*/
 void SPI_PinInit(SPI_TypeDef* spix)
 {
 	if(spix ==STAR_SPI0)
@@ -60,7 +60,7 @@ void SPI_PinInit(SPI_TypeDef* spix)
 	}
 }
 
-/*DMA内存空间到内存空间测试*/
+/*DMA memory-to-memory test*/
 void DMA_Test_MtoM(void)
 {
 	int i; 
@@ -89,10 +89,10 @@ void DMA_Test_MtoM(void)
 	DMA_InitStr.DMA_DestinationDataWidth = DMA_DataWidth_Byte;
 	DMA_InitStr.DMA_SourceBurstSize = DMA_BurstSize_1;
 	DMA_InitStr.DMA_DestinationBurstSize = DMA_BurstSize_1;
-	DMA_InitStr.DMA_Transfertype = MtoM_DMA;						//DMA传输类型 内存到内存
+	DMA_InitStr.DMA_Transfertype = MtoM_DMA;						//DMA transfer type: memory to memory
 	DMA_InitStr.DMA_DestinationPeripheral = DMA_Peripheral_Unused;
 	DMA_InitStr.DMA_SourcePeripheral = DMA_Peripheral_Unused;
-	DMA_InitStr.DMA_TCInterruptEnable = DMA_TC_INT_Enable;			//使能DMA传输完成中断
+	DMA_InitStr.DMA_TCInterruptEnable = DMA_TC_INT_Enable;			//Enable DMA transfer-complete interrupt
 	
 
 	DMA_Init(STAR_DMA,DMA_Channel_0,&DMA_InitStr);
@@ -105,7 +105,7 @@ void DMA_Test_MtoM(void)
 	
 	printf("Destination_Data: ");
 	
-	/*读取收到的数据*/
+	/*Read the received data*/
 	for(i=0;i<sendNum;i++)
 	{
 		printf ("0x%x ", testDataBuf2[i]);
@@ -116,7 +116,7 @@ void DMA_Test_MtoM(void)
 	DMA_Channel_Enable(STAR_DMA,DMA_Channel_0,DISABLE);
 }
 
-/*SPI初始化并发送测试数据*/
+/*SPI initialization and test data transmission*/
 static void SPI_Init_And_Send(void)
 {		
 	uint8_t i;
@@ -130,24 +130,24 @@ static void SPI_Init_And_Send(void)
 	
 	SPI_DeInit(SPIx);
 	
-	/*SPI初始化配置*/
-	SPI_InitStructure.SPI_ClkPreDiv = SPI_CLK_12Prescale;				//时钟预分频
-	SPI_InitStructure.SPI_SCR = 0;										//时钟速率因子
-	SPI_InitStructure.SPI_Mode = SPI_Mode_Master;						//主从模式
-	SPI_InitStructure.SPI_DataSize = SPI_Data_Size_8bit;				//数据位数
-	SPI_InitStructure.SPI_LoopBackMode = SPI_LoopBackMode_Enable;		//自环模式
-	SPI_InitStructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;	//工作模式
-	SPI_InitStructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_Simultaneous;	//收发方式
-	SPI_InitStructure.SPI_DataWidth = SPI_DataWidth_Standard;			//数据宽度
+	/*SPI initialization configuration*/
+	SPI_InitStructure.SPI_ClkPreDiv = SPI_CLK_12Prescale;				//Clock prescaler
+	SPI_InitStructure.SPI_SCR = 0;										//Clock rate factor
+	SPI_InitStructure.SPI_Mode = SPI_Mode_Master;						//Master/slave mode
+	SPI_InitStructure.SPI_DataSize = SPI_Data_Size_8bit;				//Data bit count
+	SPI_InitStructure.SPI_LoopBackMode = SPI_LoopBackMode_Enable;		//Loopback mode
+	SPI_InitStructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;	//Operating mode
+	SPI_InitStructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_Simultaneous;	//TX/RX mode
+	SPI_InitStructure.SPI_DataWidth = SPI_DataWidth_Standard;			//Data width
 	SPI_Init(SPIx,&SPI_InitStructure);
 	
-	/*使能SPI 接收DMA*/
+	/*Enable SPI receive DMA*/
 	SPI_DMA_Cmd(SPIx,SPI_DMA_RX_ENABLE,ENABLE);
 	
-	/*SPI发送数据*/
+	/*SPI data transmission*/
 	printf("SPI send data:");
 	
-	SPI_SendData(SPIx, dat);	//先往SPI发送FIFO写第一个数据 然后再开启SPI进行发送
+	SPI_SendData(SPIx, dat);	//Write the first data word to the SPI TX FIFO, then start SPI transmission
 	SPI_Cmd(SPIx, ENABLE);
 	printf("0x%x ",dat);
 	
@@ -164,9 +164,9 @@ static void SPI_Init_And_Send(void)
 
 
 /*
-DMA外设到内存空间测试
-SPI0 接收端通过DMA接收数据并保存到内存
-SPI0 工作在自环模式下，发送的数据在接收端可以收到
+DMA peripheral-to-memory test
+The SPI0 receiver receives data via DMA and stores it in memory
+SPI0 operates in loopback mode; transmitted data is received at the receiver
 */
 void DMA_SPI_Test_PtoM(void)
 {
@@ -186,10 +186,10 @@ void DMA_SPI_Test_PtoM(void)
 	DMA_InitStr.DMA_DestinationDataWidth = DMA_DataWidth_Byte;
 	DMA_InitStr.DMA_SourceBurstSize = DMA_BurstSize_1;
 	DMA_InitStr.DMA_DestinationBurstSize = DMA_BurstSize_1;
-	DMA_InitStr.DMA_Transfertype = PtoM_DMA;					//DMA传输类型 外设到内存
+	DMA_InitStr.DMA_Transfertype = PtoM_DMA;					//DMA transfer type: peripheral to memory
 	DMA_InitStr.DMA_DestinationPeripheral = DMA_Peripheral_Unused; 
 	DMA_InitStr.DMA_SourcePeripheral = DMA_Peripheral_SPI0RX;
-	DMA_InitStr.DMA_TCInterruptEnable = DMA_TC_INT_Enable;		//使能DMA传输完成中断
+	DMA_InitStr.DMA_TCInterruptEnable = DMA_TC_INT_Enable;		//Enable DMA transfer-complete interrupt
 	
 	DMA_Init(STAR_DMA,DMA_Channel_0,&DMA_InitStr);
 	DMA_TransferSize_Config(STAR_DMA,DMA_Channel_0,sendNum);
@@ -198,11 +198,11 @@ void DMA_SPI_Test_PtoM(void)
 	
 	printf("Start DMA transfer...\r\n");
 	
-	/*SPI初始化并发送数据*/
+	/*SPI initialization and data transmission*/
 	SPI_Init_And_Send();
 	
 	printf("Destination_Data: ");
-	/*读取SPI发送的数据*/
+	/*Read the data sent by SPI*/
 	for(i=0;i<sendNum;i++)
 	{
 		printf ("0x%x ", testDataBuf[i]);
@@ -214,7 +214,7 @@ void DMA_SPI_Test_PtoM(void)
 
 
 
-/*DMA内存空间到外设设置*/
+/*DMA memory-to-peripheral configuration*/
 static void DMA_MemoryToPeripheral(uint8_t num)
 {
 	int i; 
@@ -240,10 +240,10 @@ static void DMA_MemoryToPeripheral(uint8_t num)
 	DMA_InitStr.DMA_DestinationDataWidth = DMA_DataWidth_Byte;
 	DMA_InitStr.DMA_SourceBurstSize = DMA_BurstSize_1;
 	DMA_InitStr.DMA_DestinationBurstSize = DMA_BurstSize_1;
-	DMA_InitStr.DMA_Transfertype = MtoP_DMA;						//DMA传输类型 内存到外设
+	DMA_InitStr.DMA_Transfertype = MtoP_DMA;						//DMA transfer type: memory to peripheral
 	DMA_InitStr.DMA_DestinationPeripheral = DMA_Peripheral_SPI0TX;
 	DMA_InitStr.DMA_SourcePeripheral = DMA_Peripheral_Unused;
-	DMA_InitStr.DMA_TCInterruptEnable = DMA_TC_INT_Enable;			//使能DMA传输完成中断
+	DMA_InitStr.DMA_TCInterruptEnable = DMA_TC_INT_Enable;			//Enable DMA transfer-complete interrupt
 	
 	DMA_Init(STAR_DMA,DMA_Channel_0,&DMA_InitStr);
 	
@@ -256,9 +256,9 @@ static void DMA_MemoryToPeripheral(uint8_t num)
 }
 
 /*
-DMA 内存空间到外设测试
-SPI 发送端通过DMA发送数据,发送的数据在内存区域
-SPI工作在自环模式下，发送的数据在接收端可以收到
+DMA memory-to-peripheral test
+The SPI transmitter sends data via DMA; the data to send is in the memory area
+SPI operates in loopback mode; transmitted data is received at the receiver
 */
 void DMA_SPI_Test_MtoP(void)
 {
@@ -270,27 +270,27 @@ void DMA_SPI_Test_MtoP(void)
 	
 	printf("Start DMA transfer...\r\n");
 	
-	/*SPI Pin设置*/
+	/*SPI pin configuration*/
 	SPI_PinInit(SPIx);	
 	
 	SPI_DeInit(SPIx);
 	
 	SPI_Initstructure.SPI_ClkPreDiv = SPI_CLK_2Prescale;
-	SPI_Initstructure.SPI_SCR	= 0;						//时钟速率因子
+	SPI_Initstructure.SPI_SCR	= 0;						//Clock rate factor
 	SPI_Initstructure.SPI_DataSize = SPI_Data_Size_8bit;
 	SPI_Initstructure.SPI_ClkPolarityPhase = SPI_CLK_PL_Low_PH_1Edge;
 	SPI_Initstructure.SPI_Mode = SPI_Mode_Master;
-	SPI_Initstructure.SPI_LoopBackMode = SPI_LoopBackMode_Enable;     		//收发环回模式
+	SPI_Initstructure.SPI_LoopBackMode = SPI_LoopBackMode_Enable;     		//TX/RX loopback mode
 	SPI_Initstructure.SPI_DataWidth = SPI_DataWidth_Standard;   																														 
-	SPI_Initstructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_Simultaneous;	//收发同步
+	SPI_Initstructure.SPI_TxRxTransmitMode = SPI_TxRxTransmit_Simultaneous;	//Synchronous TX/RX
 	
 	SPI_Init(SPIx,&SPI_Initstructure);
 	
-	/*使能SPI发送DMA*/
+	/*Enable SPI transmit DMA*/
 	SPI_DMA_Cmd(SPIx,SPI_DMA_TX_ENABLE,ENABLE);
 	SPI_Cmd( SPIx, ENABLE);
 	
-	/*DMA设置*/
+	/*DMA configuration*/
 	DMA_MemoryToPeripheral(sendNum);
 	
 	printf("SPI Recv Data:");
@@ -308,13 +308,13 @@ void DMA_SPI_Test_MtoP(void)
 
 void DMA_test(void)
 {
-	DMA_interrupt_init(); //DMA中断配置
+	DMA_interrupt_init(); //DMA interrupt configuration
 	DMA_Test_MtoM();
 	DMA_SPI_Test_PtoM();
 	DMA_SPI_Test_MtoP();
 }
 
-/*DMA计数中断服务函数*/
+/*DMA count interrupt service routine*/
 void DMACINTTC_Handler(void)
 {
 	ITStatus state;
@@ -334,7 +334,7 @@ void DMACINTTC_Handler(void)
 	printf("DMA transfer complete!\r\n");
 }
 
-/*DMA中断(包含DMA错误中断和DMA计数中断)服务函数*/
+/*DMA interrupt service routine (including DMA error interrupt and DMA count interrupt)*/
 void DMACINTR_Handler(void)
 {
 	ITStatus state;
@@ -344,13 +344,13 @@ void DMACINTR_Handler(void)
 	if(state==SET) //channel0
 	{
 		printf("channel-0 DMACINTR.\n");
-		/*是否是DMA计数中断---DMA发送完成中断*/
+		/*Check whether this is the DMA count interrupt---DMA transmit-complete interrupt*/
 		if(DMA_Get_TCInterruptStatus(STAR_DMA,DMA_Channel_0)==SET) //channel0
 		{
 			printf("channel-0 DMACINTTC,DMA transfer complete!\n");
 			DMA_Interrupt_Clear(STAR_DMA,DMA_Channel_0,DMA_INT_TC);
 		}
-		/*是否是DMA错误中断*/
+		/*Check whether this is a DMA error interrupt*/
 		if(DMA_Get_ErrInterruptStatus(STAR_DMA,DMA_Channel_0)==SET)
 		{
 			printf("channel-0 DMACINTERR,DMA error interrupt!\n");
@@ -363,13 +363,13 @@ void DMACINTR_Handler(void)
 	if(state==SET) 
 	{
 		printf("channel-1 DMACINTR.\n");
-		/*是否是DMA计数中断---DMA发送完成中断*/
+		/*Check whether this is the DMA count interrupt---DMA transmit-complete interrupt*/
 		if(DMA_Get_TCInterruptStatus(STAR_DMA,DMA_Channel_1)==SET) 
 		{
 			printf("channel-1 DMACINTTC,DMA transfer complete!\n");
 			DMA_Interrupt_Clear(STAR_DMA,DMA_Channel_1,DMA_INT_TC);
 		}
-		/*是否是DMA错误中断*/
+		/*Check whether this is a DMA error interrupt*/
 		if(DMA_Get_ErrInterruptStatus(STAR_DMA,DMA_Channel_1)==SET)
 		{
 			printf("channel-1 DMACINTERR,DMA error interrupt!\n");

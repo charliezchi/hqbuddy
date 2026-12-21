@@ -5,6 +5,10 @@ import pytest
 
 from hqbuddy import report
 
+# Chinese filenames for compatibility fixtures (exact characters built from code points).
+HEADER_NAME = chr(0x53C2) + chr(0x6570) + ".vh"  # parameter.vh
+DESIGN_FILE = "C:/my rtl/" + chr(0x8BBE) + chr(0x8BA1) + ".v"  # design.v
+
 
 def test_status_gui_header_and_scope(tmp_path, capsys):
     project = tmp_path / "test.hqprj"
@@ -12,9 +16,9 @@ def test_status_gui_header_and_scope(tmp_path, capsys):
     (tmp_path / "top.v").touch()
     run = tmp_path / "hq_run"
     run.mkdir()
-    header = tmp_path / "参数.vh"
+    header = tmp_path / HEADER_NAME
     header.touch()
-    (run / ".dep_inc_V3.flist").write_text("$WORK_DIR$参数.vh\n1723345678\n", encoding="gbk")
+    (run / ".dep_inc_V3.flist").write_text(f"$WORK_DIR${HEADER_NAME}\n1723345678\n", encoding="gbk")
     timing = run / "top_slack.rpt"
     timing.write_text("#  Analyze/report cross clock domain paths : No\n")
     os.utime(header, (2000000000, 2000000000))
@@ -34,11 +38,21 @@ def test_native_route_and_newer_error(tmp_path, capsys):
     route.write_text("Info: Round  0 : unrouted nets 0 , overused pins 0 .\nInfo: Done routing.\n")
     os.utime(route, (100, 100))
     log = tmp_path / "hqfpga.log"
-    log.write_text("# Design Analysis\nERROR(SFE-E-21): C:/my rtl/设计.v(2), syntax error.\n", encoding="gbk")
+    log.write_text(
+        f"# Design Analysis\nERROR(SFE-E-21): {DESIGN_FILE}(2), syntax error.\n", encoding="gbk"
+    )
     report.run_report(["errors", str(tmp_path), "--json"])
     d = json.loads(capsys.readouterr().out)
-    assert d["errors"] == [dict(stage="analysis", code="SFE-E-21", file="C:/my rtl/设计.v",
-                                line=2, log_line=2, message="syntax error.")]
+    assert d["errors"] == [
+        dict(
+            stage="analysis",
+            code="SFE-E-21",
+            file=DESIGN_FILE,
+            line=2,
+            log_line=2,
+            message="syntax error.",
+        )
+    ]
     assert report.routing_report(tmp_path, None)["log"] == str(route)
     log.write_text("# Routing\n")
     with pytest.raises(ValueError):

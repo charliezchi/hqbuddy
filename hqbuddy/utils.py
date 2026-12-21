@@ -2,7 +2,7 @@
 
 import re
 import subprocess
-from typing import Tuple, Optional
+from typing import Optional, Tuple
 
 
 def wait_process(proc: subprocess.Popen, grace: int = 5) -> None:
@@ -29,7 +29,7 @@ def parse_version_info(dir_name: str) -> Optional[Tuple[int, str, str]]:
     Returns:
         Tuple of (main_version, semver, build) or None if not matched.
     """
-    pattern = r'^hqv(\d+)_xist_([\d.]+)_(.+)_win64$'
+    pattern = r"^hqv(\d+)_xist_([\d.]+)_(.+)_win64$"
     m = re.match(pattern, dir_name)
     if m:
         return int(m.group(1)), m.group(2), m.group(3)
@@ -38,7 +38,7 @@ def parse_version_info(dir_name: str) -> Optional[Tuple[int, str, str]]:
 
 def semver_to_tuple(semver: str) -> Tuple[int, ...]:
     """Convert semver string '3.1.1' to tuple (3, 1, 1)."""
-    parts = semver.split('.')
+    parts = semver.split(".")
     return tuple(int(p) for p in parts)
 
 
@@ -48,11 +48,11 @@ def version_sort_key(v: dict) -> tuple:
     Sorts descending by: main_ver, semver tuple, build date.
     Build ID format: FTmmddyy -> sorted as yyyymmdd.
     """
-    s = semver_to_tuple(v['semver'])
+    s = semver_to_tuple(v["semver"])
     padded = s + (0,) * (4 - len(s)) if len(s) < 4 else s[:4]
 
-    build = v['build']
-    if build.startswith('FT') and len(build) == 8:
+    build = v["build"]
+    if build.startswith("FT") and len(build) == 8:
         mm = build[2:4]
         dd = build[4:6]
         yy = build[6:8]
@@ -60,4 +60,4 @@ def version_sort_key(v: dict) -> tuple:
     else:
         build_sort = build
 
-    return (v['main_ver'], padded, build_sort)
+    return (v["main_ver"], padded, build_sort)

@@ -5,9 +5,9 @@
 
 /**
   *
-  * @brief: 将I2C初始化为默认配置。
+  * @brief: Initialize the I2C to its default configuration.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
   * @retVal: void
   */
@@ -25,11 +25,11 @@ void I2C_DeInit(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: I2C软件复位设置。
+  * @brief: Configure the I2C software reset.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @param: NewState,是否使能复位；ENABLE - 使能复位；DISABLE - 释放复位。
+  * @param: NewState, whether to enable reset; ENABLE - enable reset; DISABLE - release reset.
   * 
   * @retVal: void
   */
@@ -49,15 +49,15 @@ void I2C_SoftwareResetCmd(I2C_TypeDef *I2Cx, FunctionalState NewState)
 
 /**
   *
-  * @brief: I2C时钟配置。
+  * @brief: Configure the I2C clock.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: ClkSpeed, I2C时钟频率，单位Hz，时钟频率应不大于400KHz。
-  * @param: SdaDlySel, SDA 总延迟计数选择，可设置的值包括：SDA_DEL_CNT_X_4 -  	SDA总延迟计数为 SDA延迟计数* 4
-  * 													   SDA_DEL_CNT_X_2 -	SDA总延迟计数为 SDA延迟计数* 2
-  * 													   SDA_DEL_CNT_X_1 -	SDA总延迟计数为 SDA延迟计数* 1
-  * 													   DLY_CNT_0 -			SDA总延迟计数为 0
-  * @param: SdaDlyCnt, SDA延迟计数，设置范围0-15。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: ClkSpeed, I2C clock frequency in Hz; must not exceed 400 kHz.
+  * @param: SdaDlySel, SDA total delay count selection; valid values: SDA_DEL_CNT_X_4 -  	SDA total delay count is SDA delay count * 4
+  * 													   SDA_DEL_CNT_X_2 -	SDA total delay count is SDA delay count * 2
+  * 													   SDA_DEL_CNT_X_1 -	SDA total delay count is SDA delay count * 1
+  * 													   DLY_CNT_0 -			SDA total delay count is 0
+  * @param: SdaDlyCnt, SDA delay count, range 0-15.
   * @retVal: void
   */
 void I2C_ClkFreq_Config(I2C_TypeDef *I2Cx, uint32_t ClkSpeed,I2C_SDA_DLY_CNT_SEL_TYPE SdaDlySel,uint8_t SdaDlyCnt)
@@ -84,13 +84,13 @@ void I2C_ClkFreq_Config(I2C_TypeDef *I2Cx, uint32_t ClkSpeed,I2C_SDA_DLY_CNT_SEL
 
 /**
   *
-  * @brief: I2C初始化配置。
+  * @brief: Configure the I2C initialization settings.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  *	@param: Speed,I2C时钟速率，设置的值应小于400000Hz。
-  *	@param: Ack,是否使能ACK: I2C_Ack_Enable - 使能ACK；	I2C_Ack_Disable - 不使能ACK。
-  * @param: Mode,I2C主从模式；I2C_Mode_Master - I2C主模式; I2C_Mode_Slave - I2C从模式。
-  *	@param: OwnAddress,主机地址。
+  * @param: I2Cx, set to STAR_I2C.
+  *	@param: Speed, I2C clock rate; the value must be less than 400000 Hz.
+  *	@param: Ack, whether to enable ACK: I2C_Ack_Enable - enable ACK;	I2C_Ack_Disable - disable ACK.
+  * @param: Mode, I2C master/slave mode; I2C_Mode_Master - I2C master mode; I2C_Mode_Slave - I2C slave mode.
+  *	@param: OwnAddress, own (host) address.
   *
   * @retVal: void
   */
@@ -144,11 +144,11 @@ void I2C_Init(I2C_TypeDef *I2Cx, uint32_t Speed, uint16_t Ack, uint16_t Mode,uin
 
 /**
   *
-  * @brief: I2C从机地址设置。
+  * @brief: Set the I2C slave address.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @param: SlvAddress,要设置的从机地址。读操作或写操作由SlvAddress[15]位确定，该位为0表示写，为1表示读。
+  * @param: SlvAddress, slave address to set. Read or write is determined by bit 15 of SlvAddress: 0 means write, 1 means read.
   * 
   * @retVal: void
   */
@@ -160,11 +160,11 @@ void I2C_SlaveAddr_Config(I2C_TypeDef *I2Cx, uint32_t SlvAddress)
 
 /**
   *
-  * @brief: 生成I2C起始信号。
+  * @brief: Generate an I2C START condition.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @param: NewState,是否使能生成I2C起始信号；ENABLE - 使能；DISABLE - 不使能。
+  * @param: NewState, whether to generate the I2C START condition; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -186,11 +186,11 @@ void I2C_GenerateSTART(I2C_TypeDef *I2Cx, FunctionalState NewState )
 
 /**
   *
-  * @brief: 使能I2C发送。
+  * @brief: Enable I2C transmission.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @param: NewState,是否使能I2C发送；ENABLE - 使能；DISABLE - 不使能。
+  * @param: NewState, whether to enable I2C transmission; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -211,11 +211,11 @@ void I2C_TxEnable(I2C_TypeDef *I2Cx, FunctionalState NewState)
 
 /**
   *
-  * @brief: 使能I2C接收。
+  * @brief: Enable I2C reception.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @param: NewState,是否使能I2C接收；ENABLE - 使能；DISABLE - 不使能。
+  * @param: NewState, whether to enable I2C reception; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -236,11 +236,11 @@ void I2C_RxEnable(I2C_TypeDef *I2Cx, FunctionalState NewState)
 
 /**
   *
-  * @brief: 生成I2C停止信号。
+  * @brief: Generate an I2C STOP condition.
   *
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @param: NewState,是否生成I2C停止信号；ENABLE - 使能；DISABLE - 不使能。
+  * @param: NewState, whether to generate the I2C STOP condition; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -263,10 +263,10 @@ void I2C_GenerateSTOP(I2C_TypeDef *I2Cx, FunctionalState NewState)
 
 /**
   *
-  * @brief: 设置I2C收发数据的个数。
+  * @brief: Set the number of data bytes to transmit or receive over I2C.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: Num,需要收发数据的个数。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: Num, number of data bytes to transmit or receive.
   * 
   * @retVal: void
   */
@@ -281,10 +281,10 @@ void I2C_WriteByteNum_Config(I2C_TypeDef *I2Cx, uint16_t Num)
 
 /**
   *
-  * @brief: 使用I2C发送数据。
+  * @brief: Transmit data over I2C.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: Byte,需要发送的数据。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: Byte, data to transmit.
   * 
   * @retVal: void
   */
@@ -297,9 +297,9 @@ void I2C_WriteByte(I2C_TypeDef *I2Cx, uint8_t Byte)
 
 /**
   *
-  * @brief: 等待I2C发送完成。
+  * @brief: Wait for I2C transmission to complete.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
   * @retVal: void
   */
@@ -313,9 +313,9 @@ void I2C_WaitWriteDataFinish(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: I2C等待接收数据，直到RX FIFO非空。
+  * @brief: Wait for I2C data reception until the RX FIFO is not empty.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
   * @retVal: void
   */
@@ -327,11 +327,11 @@ void I2C_WaitReceiveReady(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: I2C接收数据。
+  * @brief: Receive data over I2C.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @retVal: Rx_Byte,I2C接收到的数据。
+  * @retVal: Rx_Byte, data received over I2C.
   */
 uint8_t I2C_ReceiveByte(I2C_TypeDef *I2Cx)
 {
@@ -341,11 +341,11 @@ uint8_t I2C_ReceiveByte(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: 获取I2C状态寄存器1的值。
+  * @brief: Get the value of I2C status register 1.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @retVal: Values,获取到的状态寄存器值。
+  * @retVal: Values, status register value read.
   */
 uint32_t I2C_GetStatus1Values(I2C_TypeDef *I2Cx)
 {	
@@ -356,11 +356,11 @@ uint32_t I2C_GetStatus1Values(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: 获取I2C状态寄存器2的值。
+  * @brief: Get the value of I2C status register 2.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
-  * @retVal: values,获取到的状态寄存器值。
+  * @retVal: values, status register value read.
   */
 uint16_t I2C_GetStatus2Values(I2C_TypeDef *I2Cx)
 {	
@@ -371,20 +371,20 @@ uint16_t I2C_GetStatus2Values(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: 检测I2C指定状态是否发生。
+  * @brief: Check whether the specified I2C status occurred.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: Status1,要检测的状态类型；
-  *			可设置的值包括:
-  *				STATUS1_START_BIT_DET - 起始位信号被检测; 
-  *				STATUS1_ADDR_7BIT_MATch - 地址7位发送/接收匹配;	STATUS1_ADDR_10BIT_MAth - 地址10位发送/接收匹配；
-  *				STATUS1_TX_FIFO_FULL - 发送FIFO已满;	STATUS1_TX_FIFO_EMPTY - 发送FIFO已空；
-  *				STATUS1_RX_FIFO_FULL - 接收FIFO已满;	STATUS1_RX_FIFO_EMPTY - 接收FIFO已空；
-  *				STATUS1_STOP_BIT_DET - 停止位信号被检测; STATUS1_TC_FLAG - 发送完成；
-  *				STATUS1_DATA_RECEIVED - 数据到达。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: Status1, status type to check;
+  *			Valid values:
+  *				STATUS1_START_BIT_DET - START bit detected; 
+  *				STATUS1_ADDR_7BIT_MATch - 7-bit address transmit/receive match;	STATUS1_ADDR_10BIT_MAth - 10-bit address transmit/receive match;
+  *				STATUS1_TX_FIFO_FULL - TX FIFO full;	STATUS1_TX_FIFO_EMPTY - TX FIFO empty;
+  *				STATUS1_RX_FIFO_FULL - RX FIFO full;	STATUS1_RX_FIFO_EMPTY - RX FIFO empty;
+  *				STATUS1_STOP_BIT_DET - STOP bit detected; STATUS1_TC_FLAG - transmission complete;
+  *				STATUS1_DATA_RECEIVED - data received.
   *						
   * 
-  * @retVal: bitStatus,获取到的状态，SET - 指定状态已发生；RESET - 指定状态未发生。
+  * @retVal: bitStatus, status; SET - the specified status occurred; RESET - the specified status did not occur.
   */
 ITStatus I2C_CheckStatus(I2C_TypeDef *I2Cx, uint32_t Status)
 {
@@ -407,9 +407,9 @@ ITStatus I2C_CheckStatus(I2C_TypeDef *I2Cx, uint32_t Status)
 
 /**
   *
-  * @brief: 等待I2C总线为IDLE状态。
+  * @brief: Wait for the I2C bus to enter the IDLE state.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
   * @retVal: void
   */
@@ -422,9 +422,9 @@ void I2C_WaitBusIdle(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: 等待直到I2C的Tx FIFO不为满状态。
+  * @brief: Wait until the I2C TX FIFO is not full.
   * 
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *
   * @retVal: void
   */
@@ -436,11 +436,11 @@ void I2C_WaitTxFIFOIsNotFull(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: 检查ACK是否失败。
+  * @brief: Check whether ACK failed.
   *	
-  * @param: I2Cx,设置为STAR_I2C。
+  * @param: I2Cx, set to STAR_I2C.
   *  
-  * @retVal: isFail,获取到的ACK失败状态，SET - ACK失败；RESET - ACK正常。
+  * @retVal: isFail, ACK failure status; SET - ACK failed; RESET - ACK normal.
   */
 FlagStatus I2C_CheckACKIsFail(I2C_TypeDef *I2Cx)
 {
@@ -462,17 +462,17 @@ FlagStatus I2C_CheckACKIsFail(I2C_TypeDef *I2Cx)
 
 /**
   *
-  * @brief: I2C中断配置。
+  * @brief: Configure I2C interrupts.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: I2C_Interrupt,I2C中断触发类型；
-  *					可设置的值包括：
-  *						I2C_TxInterrupt(0x02)-I2C发送中断；
-  *						I2C_BusErrInterrupt(0x80) - I2C总线错误中断；
-  *						I2C_RxInterrupt(0x0200)- I2C接收中断。  
-  *						I2C_TCInterrupt(0x2000) - I2C发送完成中断；
-  *						I2C_StopInterrupt(0x4000) - I2C停止中断；
-  * @param: NewState,是否使能中断；ENABLE - 使能；DISABLE - 不使能。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: I2C_Interrupt, I2C interrupt trigger type;
+  *					Valid values:
+  *						I2C_TxInterrupt(0x02) - I2C transmit interrupt;
+  *						I2C_BusErrInterrupt(0x80) - I2C bus error interrupt;
+  *						I2C_RxInterrupt(0x0200) - I2C receive interrupt.  
+  *						I2C_TCInterrupt(0x2000) - I2C transmission complete interrupt;
+  *						I2C_StopInterrupt(0x4000) - I2C STOP interrupt;
+  * @param: NewState, whether to enable the interrupt; ENABLE - enable; DISABLE - disable.
   * 
   * @retVal: void
   */
@@ -495,19 +495,19 @@ void I2C_Interrupt_Config(I2C_TypeDef *I2Cx, uint16_t I2C_Interrupt,FunctionalSt
 
 /**
   *
-  * @brief: 获取I2C指定中断状态。
+  * @brief: Get the specified I2C interrupt status.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: I2C_Interrupt,I2C中断触发类型；
-  *					可设置的值包括：
-  *						I2C_TxInterrupt(0x02)-I2C发送中断；
-  *						I2C_BusErrInterrupt(0x80) - I2C总线错误中断；
-  *						I2C_RxInterrupt(0x0200)- I2C接收中断。  
-  *						I2C_TCInterrupt(0x2000) - I2C发送完成中断；
-  *						I2C_StopInterrupt(0x4000) - I2C停止中断；
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: I2C_Interrupt, I2C interrupt trigger type;
+  *					Valid values:
+  *						I2C_TxInterrupt(0x02) - I2C transmit interrupt;
+  *						I2C_BusErrInterrupt(0x80) - I2C bus error interrupt;
+  *						I2C_RxInterrupt(0x0200) - I2C receive interrupt.  
+  *						I2C_TCInterrupt(0x2000) - I2C transmission complete interrupt;
+  *						I2C_StopInterrupt(0x4000) - I2C STOP interrupt;
   *						
   * 
-  * @retVal: bitStatus,获取到的状态，SET - 指定状态已发生；RESET - 指定状态未发生。
+  * @retVal: bitStatus, status; SET - the specified status occurred; RESET - the specified status did not occur.
   */
 ITStatus I2C_Get_InterruptStatus(I2C_TypeDef *I2Cx, uint32_t I2C_Interrupt)
 {
@@ -518,7 +518,7 @@ ITStatus I2C_Get_InterruptStatus(I2C_TypeDef *I2Cx, uint32_t I2C_Interrupt)
 	assert_param(IS_I2C_ALL_PERIPH(I2Cx));
 	assert_param(IS_I2C_INT(I2C_Interrupt));
 	
-	enablestatus = (uint32_t)(I2Cx->CONTROL & I2C_Interrupt); //获取对应的中断使能状态
+	enablestatus = (uint32_t)(I2Cx->CONTROL & I2C_Interrupt); //Get the corresponding interrupt enable status
 	switch(I2C_Interrupt)
 	{
 		case I2C_BusErrInterrupt:
@@ -554,11 +554,11 @@ ITStatus I2C_Get_InterruptStatus(I2C_TypeDef *I2Cx, uint32_t I2C_Interrupt)
 
 /**
   *
-  * @brief: I2C发送中断tx buffer门限配置。
+  * @brief: Configure the I2C transmit interrupt TX buffer threshold.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: TxbufferWlevel, 发送buffer中断触发门限ctrl_tx_buff_wlevel；当TX FIFO占用的空间大于该值时将触发I2C发送中断；
-  *						可设置的值为0/1/2/3。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: TxbufferWlevel, transmit buffer interrupt trigger threshold ctrl_tx_buff_wlevel; an I2C transmit interrupt is triggered when TX FIFO usage exceeds this value;
+  *						Valid values are 0/1/2/3.
   * 
   * @retVal: void
   */
@@ -575,11 +575,11 @@ void I2C_TxInterrupt_TxbufferLevel_Config(I2C_TypeDef *I2Cx, uint8_t TxbufferWle
 
 /**
   *
-  * @brief: I2C接收中断rx buffer门限配置。
+  * @brief: Configure the I2C receive interrupt RX buffer threshold.
   *
-  * @param: I2Cx,设置为STAR_I2C。
-  * @param: RxbufferWlevel, 接收buffer中断触发门限ctrl_rx_buff_wlevel；当RX FIFO占用的空间大于该值时将触发I2C接收中断；
-  *						可设置的值为0/1/2/3。
+  * @param: I2Cx, set to STAR_I2C.
+  * @param: RxbufferWlevel, receive buffer interrupt trigger threshold ctrl_rx_buff_wlevel; an I2C receive interrupt is triggered when RX FIFO usage exceeds this value;
+  *						Valid values are 0/1/2/3.
   * 
   * @retVal: void
   */

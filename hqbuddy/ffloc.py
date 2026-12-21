@@ -6,7 +6,6 @@ primitive — physical location (sloc + FF slot, e.g. R22C32.A5FF) plus the
 driven net name.  Useful for clock-region / congestion analysis.
 """
 
-import glob
 import os
 import re
 import sys
@@ -68,25 +67,27 @@ def _print_summary(txt_abs: str, clk: str) -> None:
     """One-screen digest: FF count, slice count, row/col span."""
     try:
         with open(txt_abs, encoding="utf-8", errors="replace") as f:
-            locs = [m.group(1) for line in f
-                    if (m := re.match(r"^(R\d+C\d+)", line))]
+            locs = [m.group(1) for line in f if (m := re.match(r"^(R\d+C\d+)", line))]
     except OSError as e:
         print(f"Warning: cannot read output for summary: {e}")
         return
     n = len(locs)
     if n == 0:
-        print(f"Warning: 0 FF locations extracted — clock net '{clk}' was "
-              f"not found or drives no SLICEL/SLICEM FFs "
-              f"(check the exact net name, e.g. via -xpn clock).")
+        print(
+            f"Warning: 0 FF locations extracted — clock net '{clk}' was "
+            f"not found or drives no SLICEL/SLICEM FFs "
+            f"(check the exact net name, e.g. via -xpn clock)."
+        )
         return
     rows = [int(re.match(r"R(\d+)C", s).group(1)) for s in locs]
     cols = [int(re.search(r"C(\d+)", s).group(1)) for s in locs]
-    print(f"FF locations: {n} in {len(set(locs))} slices "
-          f"(rows R{min(rows)}-R{max(rows)}, cols C{min(cols)}-C{max(cols)})")
+    print(
+        f"FF locations: {n} in {len(set(locs))} slices "
+        f"(rows R{min(rows)}-R{max(rows)}, cols C{min(cols)}-C{max(cols)})"
+    )
 
 
-def run_ffloc(clk: str, xpn_path: str | None = None,
-              output_name: str | None = None) -> None:
+def run_ffloc(clk: str, xpn_path: str | None = None, output_name: str | None = None) -> None:
     """
     Extract SLICE FF locations of one clock domain from an XPN to a text file.
 
@@ -102,8 +103,8 @@ def run_ffloc(clk: str, xpn_path: str | None = None,
 
     if output_name:
         txt_abs = os.path.abspath(
-            output_name if output_name.lower().endswith(".txt")
-            else output_name + ".txt")
+            output_name if output_name.lower().endswith(".txt") else output_name + ".txt"
+        )
     else:
         safe_clk = re.sub(r"[^A-Za-z0-9_.-]+", "_", clk)
         txt_abs = os.path.splitext(xpn_abs)[0] + f"_{safe_clk}_ffloc.txt"
@@ -119,10 +120,10 @@ def run_ffloc(clk: str, xpn_path: str | None = None,
     print("")
     if not os.path.isfile(txt_abs):
         print(f"Error: FF location file was not generated: {txt_abs}")
-        print(f"  Check the hqfpga output above — common causes:")
+        print("  Check the hqfpga output above — common causes:")
         print(f"  - clock net '{clk}' not found in this XPN (verify with:")
         print(f"      hqbuddy -xpn clock --xpn {os.path.basename(xpn_abs)});")
-        print(f"  - xpn.read failed (input must be a text-format .xpn, not .cexpn/.edif).")
+        print("  - xpn.read failed (input must be a text-format .xpn, not .cexpn/.edif).")
         sys.exit(1)
 
     print(f"FF location file ready: {txt_abs}")

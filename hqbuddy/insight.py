@@ -1,8 +1,8 @@
 """HqInsight online logic analyzer: status view, trigger setup, waveform capture."""
 
 import glob
-import math
 import json
+import math
 import os
 import re
 import subprocess
@@ -12,17 +12,18 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 
-
-from . import buildman
-from . import jtag
+from . import buildman, jtag, launcher, stageflow
 from . import probes as probes_mod
-from . import stageflow
-from . import launcher
 from .hqprj_parser import extract_filelist, parse_hqprj
 from .utils import wait_process
 
 # sample_type encoding in .hqins [SIGNAL JSON INFO]
 SAMPLE_TYPES = {2: "sample", 3: "trigger", 4: "sample+trigger"}
+
+_FW_COLON = chr(0xFF1A)  # vendor output may use a full-width colon after an error marker
+_CONSTRAINT_DIFF_LABEL = chr(0x7EA6) + chr(
+    0x675F
+)  # buildman labels constraint diffs with these two CJK chars
 
 
 def resolve_insight_project(hqprj_arg: str | None, require_hqins: bool = True) -> dict:
@@ -52,7 +53,7 @@ def resolve_insight_project(hqprj_arg: str | None, require_hqins: bool = True) -
     die = info["die"]
     family = info["family"]
     if not top or not die:
-        print("Error: .hqprj 缺少 TOP_MODULE 或 DIE 字段")
+        print("Error: .hqprj is missing TOP_MODULE or DIE fields")
         sys.exit(1)
 
     hqins_dir = os.path.join(work_dir, "hqins_run")
@@ -60,7 +61,7 @@ def resolve_insight_project(hqprj_arg: str | None, require_hqins: bool = True) -
     ddf = os.path.join(hqins_dir, "hq_import", f"{top}_insight.ddf")
 
     if require_hqins and not os.path.isfile(hqins):
-        print("Error: 找不到 HqInsight 工程（缺少 hqins_run/hq_import.hqins）。")
+        print("Error: HqInsight project not found (missing hqins_run/hq_import.hqins).")
         print("Tip: run -insight -init, or configure signals in the HqFpga GUI first.")
         sys.exit(1)
 
@@ -105,8 +106,18 @@ def _write_hqins(proj: dict, sections: dict) -> None:
     for name, lines in sections.items():
         body = "\n".join(lines).rstrip("\n")
         # Native Save terminates the LA parameter list with a space.
-        if name in {"MEMORY DEPTH INFO", "ADD REGISTER", "TRIGGER POSITION",
-                    "WRITE FULL BRAM", "TRIGGER MULTI-WINDOW", "TRIGGER LEVEL"} and body:
+        if (
+            name
+            in {
+                "MEMORY DEPTH INFO",
+                "ADD REGISTER",
+                "TRIGGER POSITION",
+                "WRITE FULL BRAM",
+                "TRIGGER MULTI-WINDOW",
+                "TRIGGER LEVEL",
+            }
+            and body
+        ):
             body = body.rstrip(" ") + " "
         if name == "CLOCK FREQUENCY" and body.strip().startswith("0_LA:"):
             body = body.strip().removeprefix("0_LA:").strip()
@@ -114,8 +125,9 @@ def _write_hqins(proj: dict, sections: dict) -> None:
             body += "\n"
         blocks.append(f"[{name}]\n{body}")
     path = proj["hqins"]
-    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
-                                      dir=os.path.dirname(path))
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", delete=False, dir=os.path.dirname(path)
+    )
     try:
         with tmp:
             tmp.write("\n\n".join(blocks) + ("\n" if "LA SIGNAL INFO" in sections else "\n\n"))
@@ -156,16 +168,18 @@ def _collect_signals(info: dict) -> list:
         clk = clk_mod.get("clk_signal_name", "")
         for mod in clk_mod.get("modules_sample_data", []):
             for sig in mod.get("normal_signals", []):
-                signals.append({
-                    "name": sig["signal_name"],
-                    "module": mod.get("module_name", ""),
-                    "clk": clk,
-                    "msb": sig.get("raw_msb", 0),
-                    "lsb": sig.get("raw_lsb", 0),
-                    "slice_msb": sig.get("slice_msb"),
-                    "slice_lsb": sig.get("slice_lsb"),
-                    "sample_type": sig.get("sample_type", 2),
-                })
+                signals.append(
+                    {
+                        "name": sig["signal_name"],
+                        "module": mod.get("module_name", ""),
+                        "clk": clk,
+                        "msb": sig.get("raw_msb", 0),
+                        "lsb": sig.get("raw_lsb", 0),
+                        "slice_msb": sig.get("slice_msb"),
+                        "slice_lsb": sig.get("slice_lsb"),
+                        "sample_type": sig.get("sample_type", 2),
+                    }
+                )
     return signals
 
 
@@ -180,12 +194,13 @@ def show_status(proj: dict) -> None:
     print(f"Top     : {proj['top']}   Die: {proj['die']}")
     ddf_depth = None
     if os.path.isfile(proj["ddf"]):
-        _m = re.search(r"<depth>(\d+)</depth>",
-                       open(proj["ddf"], encoding="utf-8", errors="replace").read())
+        _m = re.search(
+            r"<depth>(\d+)</depth>", open(proj["ddf"], encoding="utf-8", errors="replace").read()
+        )
         ddf_depth = int(_m.group(1)) if _m else None
     depth_txt = depth or "?"
     if ddf_depth is not None and str(ddf_depth) != str(depth):
-        depth_txt += f"  (注意: 插桩 bit 实际深度 {ddf_depth}，与 .hqins 不一致——先 -depth {ddf_depth} 对齐)"
+        depth_txt += f"  (Note: instrumented bit actual depth is {ddf_depth}, which differs from .hqins; align first with -depth {ddf_depth})"
     print(f"Depth   : {depth_txt}   Trigger position: {trig_pos or '?'}")
     print()
 
@@ -199,7 +214,9 @@ def show_status(proj: dict) -> None:
             hi, lo = _selected_range(sig)
             width = hi - lo + 1
             stype = SAMPLE_TYPES.get(sig["sample_type"], str(sig["sample_type"]))
-            print(f"  {sig['name']}[{width}b]  clk={sig['clk']}  type={stype}  module={sig['module']}  [{hi}:{lo}]")
+            print(
+                f"  {sig['name']}[{width}b]  clk={sig['clk']}  type={stype}  module={sig['module']}  [{hi}:{lo}]"
+            )
     print()
 
     expr_path = os.path.join(proj["hqins_dir"], "hq_import", "trigger_expr.json")
@@ -208,7 +225,9 @@ def show_status(proj: dict) -> None:
             with open(expr_path, "r", encoding="utf-8") as f:
                 expr = json.load(f)
             if _trigger_reset(proj, expr):
-                print("[WARN] DDF 比较器已重置，以下是保存的条件，请重新执行 -insight -trig。")
+                print(
+                    "[WARN] DDF comparators were reset. The saved conditions are shown below; re-run -insight -trig."
+                )
             print("Trigger :")
             for conds in expr.get("conditions", {}).values():
                 for cond in conds:
@@ -217,10 +236,10 @@ def show_status(proj: dict) -> None:
                         if ttype == "Edge Detector":
                             desc = lvl.get("edge_type", "")
                         elif ttype == "Range":
-                            desc = f"RANGE {lvl.get('left_value_v','')}..{lvl.get('right_value_v','')}"
+                            desc = f"RANGE {lvl.get('left_value_v', '')}..{lvl.get('right_value_v', '')}"
                         else:
-                            desc = f"{lvl.get('left_value_type','')} {lvl.get('left_value_v','')}"
-                        print(f"  {cond.get('signal_name','?')} {ttype} {desc}")
+                            desc = f"{lvl.get('left_value_type', '')} {lvl.get('left_value_v', '')}"
+                        print(f"  {cond.get('signal_name', '?')} {ttype} {desc}")
         except (json.JSONDecodeError, OSError):
             print("Trigger : (unreadable trigger_expr.json)")
     else:
@@ -233,10 +252,12 @@ ARITH_OPS = ("EQ", "GT", "LT", "NE", "LE", "GE")
 EDGE_OPS = {"RISE": "Rising Edge", "FALL": "Falling Edge", "BOTH": "B Edge", "X": "X"}
 # RANGE bound op pairs: CLI token -> (left_op, right_op) written to ddf/json.
 # GUI Range dialog allows GT/GE for the left bound and LT/LE for the right.
-RANGE_OPS = {"RANGE": ("GT", "LT"),           # open interval
-             "RANGE_C": ("GE", "LE"),         # closed interval
-             "RANGE_LC": ("GE", "LT"),        # left-closed
-             "RANGE_RC": ("GT", "LE")}        # right-closed
+RANGE_OPS = {
+    "RANGE": ("GT", "LT"),  # open interval
+    "RANGE_C": ("GE", "LE"),  # closed interval
+    "RANGE_LC": ("GE", "LT"),  # left-closed
+    "RANGE_RC": ("GT", "LE"),
+}  # right-closed
 
 
 def _bits_lsb_first(value: int, width: int) -> str:
@@ -249,7 +270,7 @@ def _parse_value(token: str) -> int:
     try:
         return int(token, 0)
     except ValueError:
-        print(f"Error: 无效的值: {token}")
+        print(f"Error: invalid value: {token}")
         sys.exit(1)
 
 
@@ -264,8 +285,7 @@ def _parse_value_maybe_wild(token: str) -> tuple:
         return _parse_value(token), 0
     if any(c in "xX" for c in core):
         if core == "" or any(c not in "01xX" for c in core):
-            print(f"Error: invalid wildcard value: {token} "
-                  f"(use only 0/1/x, e.g. xxxxx000)")
+            print(f"Error: invalid wildcard value: {token} (use only 0/1/x, e.g. xxxxx000)")
             sys.exit(1)
         val = int(core.replace("x", "0").replace("X", "0"), 2)
         wild = int(core.replace("x", "1").replace("X", "1"), 2)
@@ -295,11 +315,11 @@ def parse_trig_expr(tokens: list) -> dict:
     for w in words:
         if w.upper() in ("AND", "OR"):
             if not current:
-                print("Error: AND/OR 前缺少条件")
+                print("Error: missing condition before AND/OR")
                 sys.exit(1)
             groups.append(current)
             if combine and combine != w.upper():
-                print("Error: AND 与 OR 不能混用")
+                print("Error: cannot mix AND and OR")
                 sys.exit(1)
             combine = w.upper()
             current = []
@@ -309,10 +329,12 @@ def parse_trig_expr(tokens: list) -> dict:
         groups.append(current)
 
     if len(groups) >= 2 and not combine:
-        print("Error: 多条件之间需要 AND 或 OR 连接")
+        print("Error: multiple conditions must be joined with AND or OR")
         sys.exit(1)
     if not groups:
-        print("Error: 触发表达式为空——需要至少一个条件（如 'cnt EQ 5'）。")
+        print(
+            "Error: trigger expression is empty; at least one condition is required (e.g. 'cnt EQ 5')."
+        )
         sys.exit(1)
 
     conds = []
@@ -322,7 +344,7 @@ def parse_trig_expr(tokens: list) -> dict:
             negate = True
             g = g[1:]
         if len(g) < 2:
-            print(f"Error: 条件不完整: {' '.join(g)}")
+            print(f"Error: incomplete condition: {' '.join(g)}")
             sys.exit(1)
         signal, op = g[0], g[1].upper()
         if op in ARITH_OPS:
@@ -330,24 +352,41 @@ def parse_trig_expr(tokens: list) -> dict:
                 print(f"Error: {op} requires a value: {signal} {op} <value>")
                 sys.exit(1)
             val, wild = _parse_value_maybe_wild(g[2])
-            conds.append({"signal": signal, "kind": "arith", "op": op,
-                          "value": val, "wild": wild, "negate": negate})
+            conds.append(
+                {
+                    "signal": signal,
+                    "kind": "arith",
+                    "op": op,
+                    "value": val,
+                    "wild": wild,
+                    "negate": negate,
+                }
+            )
         elif op in RANGE_OPS:
             if len(g) != 4:
                 print(f"Error: {op} requires two bounds: {signal} {op} <lo> <hi>")
                 sys.exit(1)
-            conds.append({"signal": signal, "kind": "range", "op": op,
-                          "lo": _parse_value(g[2]), "hi": _parse_value(g[3]),
-                          "negate": negate})
+            conds.append(
+                {
+                    "signal": signal,
+                    "kind": "range",
+                    "op": op,
+                    "lo": _parse_value(g[2]),
+                    "hi": _parse_value(g[3]),
+                    "negate": negate,
+                }
+            )
         elif op in EDGE_OPS:
             if len(g) != 2:
                 print(f"Error: {op} takes no value: {signal} {op}")
                 sys.exit(1)
             conds.append({"signal": signal, "kind": "edge", "op": op, "negate": negate})
         else:
-            print(f"Error: 未知触发算子: {op}")
-            print(f"       arithmetic: {'/'.join(ARITH_OPS)}; range: "
-                  f"{'/'.join(RANGE_OPS)} lo hi; edge: RISE/FALL/BOTH/X")
+            print(f"Error: unknown trigger operator: {op}")
+            print(
+                f"       arithmetic: {'/'.join(ARITH_OPS)}; range: "
+                f"{'/'.join(RANGE_OPS)} lo hi; edge: RISE/FALL/BOTH/X"
+            )
             sys.exit(1)
 
     return {"conds": conds, "combine": combine, "negate_all": negate_all}
@@ -368,47 +407,63 @@ def _check_trigger_signals(proj: dict, parsed: dict) -> list:
         match = [s for s in signals if s["name"] == cond["signal"]]
         if not match:
             avail = ", ".join(s["name"] for s in signals if s["sample_type"] in (3, 4))
-            print(f"Error: 信号不在 HqInsight 工程中: {cond['signal']}（先 -insight -add 登记并 -run+下载）")
+            print(
+                f"Error: signal not in the HqInsight project: {cond['signal']} (first register with -insight -add, then -run and download)"
+            )
             print(f"       trigger-capable signals: {avail or '(none)'}")
             sys.exit(1)
         capable = [s for s in match if s["sample_type"] in (3, 4)]
         if len(capable) > 1:
-            print(f"Error: 多个模块中的 {cond['signal']} 均可触发，请仅保留一个同名触发源。")
+            print(
+                f"Error: {cond['signal']} in multiple modules can trigger; keep only one trigger source with that name."
+            )
             sys.exit(1)
         sig = (capable or match)[0].copy()
         sig["msb"], sig["lsb"] = _selected_range(sig)
         if sig["sample_type"] not in (3, 4):
-            print(f"Error: 信号 {cond['signal']} 是仅采样（sample-only），不能作为触发。")
-            print(f"       补救：-del {cond['signal']} 后以 -type both 重新 -add，再 -run + 下载。")
+            print(f"Error: signal {cond['signal']} is sample-only and cannot be used as a trigger.")
+            print(
+                f"       Fix: -del {cond['signal']}, re-add it with -type both, then -run and download."
+            )
             sys.exit(1)
         if cond["kind"] == "edge" and sig["msb"] != sig["lsb"]:
-            print(f"Error: 边沿触发要求 1 位信号: {cond['signal']}（多位总线请改用算术/范围条件，或登记 1 位片选信号）")
+            print(
+                f"Error: edge trigger requires a 1-bit signal: {cond['signal']} (for multi-bit buses use arithmetic/range conditions, or register a 1-bit slice signal)"
+            )
             sys.exit(1)
-        # LA 比较单元按无符号位串比较：负数/超宽值会被静默写成垃圾位串
+        # LA compare units compare unsigned bit strings: negative/too-wide values are silently written as garbage bits
         width = sig["msb"] - sig["lsb"] + 1
         if cond["kind"] == "arith":
             v, wild = cond["value"], cond.get("wild", 0)
             if v < 0:
                 two = v & ((1 << width) - 1)
-                print(f"Error: 触发值 {v} 为负——请改用其二补码值 {two}（{width} 位）。")
+                print(
+                    f"Error: trigger value {v} is negative; use its two's-complement value {two} ({width} bits)."
+                )
                 sys.exit(1)
             if v >= (1 << width) or (wild and wild >= (1 << width)):
-                print(f"Error: 触发值超出信号 {cond['signal']} 位宽"
-                      f"（{width} 位，最大 {(1 << width) - 1}）。")
+                print(
+                    f"Error: trigger value exceeds signal {cond['signal']} width"
+                    f" ({width} bits, max {(1 << width) - 1})."
+                )
                 sys.exit(1)
         elif cond["kind"] == "range":
             lo, hi = cond["lo"], cond["hi"]
-            for label, v in (("下界", lo), ("上界", hi)):
+            for label, v in (("lower bound", lo), ("upper bound", hi)):
                 if v < 0:
                     two = v & ((1 << width) - 1)
-                    print(f"Error: 范围{label} {v} 为负——请改用其二补码值 {two}（{width} 位）。")
+                    print(
+                        f"Error: range {label} {v} is negative; use its two's-complement value {two} ({width} bits)."
+                    )
                     sys.exit(1)
                 if v >= (1 << width):
-                    print(f"Error: 范围{label} {v} 超出信号 {cond['signal']} 位宽"
-                          f"（{width} 位，最大 {(1 << width) - 1}）。")
+                    print(
+                        f"Error: range {label} {v} exceeds signal {cond['signal']} width"
+                        f" ({width} bits, max {(1 << width) - 1})."
+                    )
                     sys.exit(1)
             if lo > hi:
-                print(f"Error: 范围下界 {lo} 大于上界 {hi}。")
+                print(f"Error: range lower bound {lo} is greater than upper bound {hi}.")
                 sys.exit(1)
         # vacuous constant conditions on an unsigned compare unit (R5-D10):
         # hardware "GT max"/"LT 0" never fire and "GE 0"/"LE max" always fire
@@ -417,26 +472,36 @@ def _check_trigger_signals(proj: dict, parsed: dict) -> list:
             op, v = cond["op"], cond["value"]
             vmax = (1 << width) - 1
             if op == "GT" and v >= vmax:
-                print(f"Warning: 布防条件恒假——{cond['signal']} {op} {v} 在 "
-                      f"{width} 位无符号比较上永不可能为真（最大 {vmax}），"
-                      "布防将不会命中；仍写入。")
+                print(
+                    f"Warning: arming condition is always false: {cond['signal']} {op} {v} on a "
+                    f"{width}-bit unsigned compare can never be true (max {vmax});"
+                    " arming will never hit; still writing."
+                )
             if op == "LT" and v <= 0:
-                print(f"Warning: 布防条件恒假——{cond['signal']} {op} {v} "
-                      "（无符号最小 0），布防将不会命中；仍写入。")
+                print(
+                    f"Warning: arming condition is always false: {cond['signal']} {op} {v} "
+                    "(unsigned min is 0), arming will never hit; still writing."
+                )
             if op == "GE" and v <= 0:
-                print(f"Warning: 布防条件恒真——{cond['signal']} {op} {v} "
-                      "（恒成立，布防立即命中）。")
+                print(
+                    f"Warning: arming condition is always true: {cond['signal']} {op} {v} "
+                    "(always holds, arming hits immediately)."
+                )
             if op == "LE" and v >= vmax:
-                print(f"Warning: 布防条件恒真——{cond['signal']} {op} {v} "
-                      "（恒成立，布防立即命中）。")
+                print(
+                    f"Warning: arming condition is always true: {cond['signal']} {op} {v} "
+                    "(always holds, arming hits immediately)."
+                )
         result.append(sig)
     return result
 
 
 def _fold_err(msg):
     print(f"Error: {msg}")
-    print("       硬件上每个触发信号只有一个比较单元，同信号多条件无法组合；")
-    print("       请改写成单条件，或用跨信号条件表达。")
+    print(
+        "       Hardware has only one compare unit per trigger signal; multiple conditions on the same signal cannot be combined;"
+    )
+    print("       rewrite as a single condition or express it with cross-signal conditions.")
     sys.exit(1)
 
 
@@ -449,13 +514,17 @@ def _canon_cond(c: dict) -> dict:
         return c
     if c["kind"] == "arith":
         if c["op"] not in ("EQ", "NE"):
-            _fold_err(f"信号 {c['signal']} 的 NOT {c['op']} 无法合并为单比较单元")
+            _fold_err(
+                f"signal {c['signal']}: NOT {c['op']} cannot be merged into a single compare unit"
+            )
         c["op"] = "NE" if c["op"] == "EQ" else "EQ"
     elif c["kind"] == "edge":
-        _fold_err(f"信号 {c['signal']} 的 NOT {c['op']} 无法合并为单比较单元"
-                  f"（NOT 边沿不等价于反向边沿，硬件取反位实测会被丢弃）")
+        _fold_err(
+            f"signal {c['signal']}: NOT {c['op']} cannot be merged into a single compare unit"
+            f" (NOT on an edge is not equivalent to the opposite edge; the hardware negate bit is dropped in testing)"
+        )
     else:
-        _fold_err(f"信号 {c['signal']} 的 NOT RANGE 无法合并为单比较单元")
+        _fold_err(f"signal {c['signal']}: NOT RANGE cannot be merged into a single compare unit")
     c["negate"] = False
     return c
 
@@ -478,24 +547,30 @@ def _fold_same_signal(a: dict, b: dict) -> dict:
                 return {**x}
             if x["op"] == "BOTH" or y["op"] == "BOTH" or x["op"] != y["op"]:
                 if x["op"] != "BOTH" and y["op"] != "BOTH" and x["op"] != y["op"]:
-                    print(f"Note: {x['signal']} 的 {x['op']} + {y['op']} 折叠为 BOTH"
-                          f"（硬件无方向组合单元，等效于双沿都触发）")
+                    print(
+                        f"Note: {x['signal']}: {x['op']} + {y['op']} folded into BOTH"
+                        f" (hardware has no directional combination unit; equivalent to triggering on both edges)"
+                    )
                 return {**x, "op": "BOTH"}
             return {**x}
 
         if x["kind"] == "edge" or y["kind"] == "edge":
             edge, other = (x, y) if x["kind"] == "edge" else (y, x)
             if other["kind"] == "range":
-                err(f"信号 {x['signal']} 的边沿条件与范围条件无法合并")
+                err(f"signal {x['signal']}: edge and range conditions cannot be merged")
             post = {"RISE": 1, "FALL": 0, "BOTH": None, "X": None}[edge["op"]]
             if other["op"] != "EQ" or post is None or other["value"] != post:
-                err(f"信号 {x['signal']} 的边沿条件与 {other['op']} {other.get('value')} 无法合并（1 位信号上 {edge['op']} 隐含电平={post}）")
+                err(
+                    f"signal {x['signal']}: edge condition cannot be merged with {other['op']} {other.get('value')} (on a 1-bit signal {edge['op']} implies level={post})"
+                )
             return {**edge}
 
         if x["kind"] == "range" and y["kind"] == "range":
             lo, hi = max(x["lo"], y["lo"]), min(x["hi"], y["hi"])
             if lo > hi:
-                err(f"信号 {x['signal']} 范围条件相交为空：[{x['lo']},{x['hi']}] ∩ [{y['lo']},{y['hi']}]")
+                err(
+                    f"signal {x['signal']}: range conditions do not intersect: [{x['lo']},{x['hi']}] ∩ [{y['lo']},{y['hi']}]"
+                )
             return {**x, "op": "RANGE_C", "lo": lo, "hi": hi}
 
         if x["kind"] == "range" or y["kind"] == "range":
@@ -507,25 +582,39 @@ def _fold_same_signal(a: dict, b: dict) -> dict:
             if pt["op"] == "EQ":
                 if in_lo and in_hi:
                     return {**pt}
-                err(f"信号 {x['signal']} 条件矛盾：EQ {v} 不在范围 [{rng['lo']},{rng['hi']}] 内")
-            err(f"信号 {x['signal']} 的 NE {v} 与范围条件无法合并为单比较单元")
+                err(
+                    f"signal {x['signal']}: contradictory conditions: EQ {v} is outside range [{rng['lo']},{rng['hi']}]"
+                )
+            err(
+                f"signal {x['signal']}: NE {v} cannot be merged with a range condition into a single compare unit"
+            )
 
         # arith + arith
         if x["op"] == "EQ" and y["op"] == "EQ":
             if x["value"] != y["value"]:
-                err(f"信号 {x['signal']} 条件矛盾：EQ {x['value']} 与 EQ {y['value']} 无法同时成立")
+                err(
+                    f"signal {x['signal']}: contradictory conditions: EQ {x['value']} and EQ {y['value']} cannot both hold"
+                )
             return {**x}
         if x["op"] == "EQ":
             if y["value"] == x["value"]:
-                err(f"信号 {x['signal']} 条件恒假：EQ {x['value']} 且 NE {x['value']}")
+                err(
+                    f"signal {x['signal']}: condition is always false: EQ {x['value']} and NE {x['value']}"
+                )
             return {**x}
         if y["op"] == "EQ":
             if x["value"] == y["value"]:
-                err(f"信号 {x['signal']} 条件恒假：NE {x['value']} 且 EQ {x['value']}")
-            err(f"信号 {x['signal']} 的 NE {x['value']} 与 EQ {y['value']} 无法合并为单条件")
+                err(
+                    f"signal {x['signal']}: condition is always false: NE {x['value']} and EQ {x['value']}"
+                )
+            err(
+                f"signal {x['signal']}: NE {x['value']} and EQ {y['value']} cannot be merged into a single condition"
+            )
         if x["value"] == y["value"]:
             return {**x, "op": "NE"}
-        err(f"信号 {x['signal']} 的 NE {x['value']} 与 NE {y['value']} 无法合并为单比较单元条件")
+        err(
+            f"signal {x['signal']}: NE {x['value']} and NE {y['value']} cannot be merged into a single compare-unit condition"
+        )
 
     return fold_pair(canon(a), canon(b))
 
@@ -538,9 +627,14 @@ def _cond_intervals(c: dict) -> "list[tuple] | None":
         if c.get("wild"):
             return None
         v = c["value"]
-        return {"EQ": [(v, v)], "GE": [(v, None)], "GT": [(v + 1, None)],
-                "LE": [(None, v)], "LT": [(None, v - 1)],
-                "NE": [(None, v - 1), (v + 1, None)]}[c["op"]]
+        return {
+            "EQ": [(v, v)],
+            "GE": [(v, None)],
+            "GT": [(v + 1, None)],
+            "LE": [(None, v)],
+            "LT": [(None, v - 1)],
+            "NE": [(None, v - 1), (v + 1, None)],
+        }[c["op"]]
     lop, rop = RANGE_OPS[c["op"]]
     lo = c["lo"] + (1 if lop == "GT" else 0)
     hi = c["hi"] - (1 if rop == "LT" else 0)
@@ -556,8 +650,7 @@ def _merge_intervals(a: list, b: list) -> list:
         if out:
             _plo, phi = out[-1]
             if phi is None or (lo is not None and lo - 1 <= phi):
-                out[-1] = (out[-1][0],
-                           None if (phi is None or hi is None) else max(phi, hi))
+                out[-1] = (out[-1][0], None if (phi is None or hi is None) else max(phi, hi))
                 continue
         out.append((lo, hi))
     return out
@@ -589,8 +682,10 @@ def _fold_same_signal_or(a: dict, b: dict) -> dict:
     rejected with an explanation."""
     err = _fold_err
     if a.get("negate") or b.get("negate"):
-        err(f"信号 {a['signal']} 的带 NOT 条件无法与其他同信号条件做 OR 折叠"
-            f"（硬件取反位实测会被丢弃，R25）")
+        err(
+            f"signal {a['signal']}: a NOT condition cannot be OR-folded with other conditions on the same signal"
+            f" (the hardware negate bit is dropped in testing, R25)"
+        )
     x, y = _canon_cond(a), _canon_cond(b)
 
     def same(p, q):
@@ -599,8 +694,11 @@ def _fold_same_signal_or(a: dict, b: dict) -> dict:
         if p["kind"] == "edge":
             return p["op"] == q["op"]
         if p["kind"] == "arith":
-            return (p["op"] == q["op"] and p["value"] == q["value"]
-                    and p.get("wild", 0) == q.get("wild", 0))
+            return (
+                p["op"] == q["op"]
+                and p["value"] == q["value"]
+                and p.get("wild", 0) == q.get("wild", 0)
+            )
         return p["op"] == q["op"] and p["lo"] == q["lo"] and p["hi"] == q["hi"]
 
     if same(x, y):
@@ -611,30 +709,39 @@ def _fold_same_signal_or(a: dict, b: dict) -> dict:
             return {**x, "op": "X"}
         if x["op"] == "BOTH" or y["op"] == "BOTH":
             return {**x, "op": "BOTH"}
-        print(f"Note: {x['signal']} 的 {x['op']} | {y['op']} 折叠为 BOTH"
-              f"（单边沿检测单元可监视双沿）")
+        print(
+            f"Note: {x['signal']}: {x['op']} | {y['op']} folded into BOTH"
+            f" (a single-edge detector can monitor both edges)"
+        )
         return {**x, "op": "BOTH"}
 
     if x["kind"] == "edge" or y["kind"] == "edge":
-        err(f"信号 {x['signal']} 的边沿条件与电平条件无法在单比较单元内做 OR")
+        err(
+            f"signal {x['signal']}: edge and level conditions cannot be OR-ed within a single compare unit"
+        )
 
     ia, ib = _cond_intervals(x), _cond_intervals(y)
     if ia is None or ib is None:
-        err(f"信号 {x['signal']} 的通配符比较无法与其他同信号条件做 OR 折叠")
+        err(
+            f"signal {x['signal']}: wildcard compare cannot be OR-folded with other conditions on the same signal"
+        )
     merged = _merge_intervals(ia, ib)
     if not merged:
-        err(f"信号 {x['signal']} 的两个条件交集为空")
+        err(f"signal {x['signal']}: the two conditions have an empty intersection")
     if len(merged) > 1:
-        err(f"信号 {x['signal']} 的 OR 并集不连续（两个分离的取值区间），"
-            f"单比较单元无法表达——请改写成单条件或跨信号条件")
+        err(
+            f"signal {x['signal']}: OR union is non-contiguous (two separate value intervals),"
+            f" which a single compare unit cannot express; rewrite as a single condition or cross-signal conditions"
+        )
     res = _interval_to_cond(x, merged[0])
     if res == "TAUT":
-        err(f"信号 {x['signal']} 的 OR 并集覆盖全部取值——表达式恒真，请简化条件")
+        err(
+            f"signal {x['signal']}: OR union covers all values; expression is always true, simplify the condition"
+        )
     return res
 
 
-_ARITH_NEGATE = {"EQ": "NE", "NE": "EQ", "GT": "LE", "GE": "LT",
-                 "LT": "GE", "LE": "GT"}
+_ARITH_NEGATE = {"EQ": "NE", "NE": "EQ", "GT": "LE", "GE": "LT", "LT": "GE", "LE": "GT"}
 
 
 def _eliminate_arith_negate(parsed: dict) -> None:
@@ -650,14 +757,18 @@ def _eliminate_arith_negate(parsed: dict) -> None:
             continue
         if c.get("kind") == "arith":
             new_op = _ARITH_NEGATE[c["op"]]
-            print(f"Note: NOT {c['signal']} {c['op']} {c['value']} 改写为 "
-                  f"{c['signal']} {new_op} {c['value']}（硬件取反位实测会被丢弃）")
+            print(
+                f"Note: NOT {c['signal']} {c['op']} {c['value']} rewritten as "
+                f"{c['signal']} {new_op} {c['value']} (the hardware negate bit is dropped in testing)"
+            )
             c["op"] = new_op
             c["negate"] = False
         else:
-            print(f"Warning: {c['signal']} 上的 NOT（{c.get('op')}）无等价单算子，"
-                  f"硬件取反位实测会被丢弃（R25），该条件可能按未取反执行——"
-                  f"建议改写为可表达的等价条件")
+            print(
+                f"Warning: NOT on {c['signal']} ({c.get('op')}) has no equivalent single operator;"
+                f" the hardware negate bit is dropped in testing (R25), so the condition may run un-negated;"
+                f" rewrite it as an expressible equivalent condition"
+            )
 
 
 def collapse_same_signal(parsed: dict) -> dict:
@@ -685,8 +796,12 @@ def collapse_same_signal(parsed: dict) -> dict:
     for key in order:
         sig = key[0]
         if sig in seen_sig:
-            print(f"Error: 信号 {sig} 同时出现带 NOT 与不带 NOT 的条件，硬件无法组合")
-            print("       （每个触发信号只有一个比较单元；跨信号条件不受影响）")
+            print(
+                f"Error: signal {sig} has both NOT and non-NOT conditions, which the hardware cannot combine"
+            )
+            print(
+                "       (each trigger signal has only one compare unit; cross-signal conditions are unaffected)"
+            )
             sys.exit(1)
         seen_sig[sig] = True
     fold = _fold_same_signal_or if or_chain else _fold_same_signal
@@ -713,9 +828,16 @@ def _write_trigger_expr(proj: dict, parsed: dict, sigs: list) -> None:
     conds_json = []
     for cond, sig in zip(parsed["conds"], sigs):
         width = sig["msb"] - sig["lsb"] + 1
-        level = {"trigger_level": 1, "edge_type": "",
-                 "left_value_type": "", "left_value_v": "", "left_value_b": "",
-                 "right_value_type": "", "right_value_v": "", "right_value_b": ""}
+        level = {
+            "trigger_level": 1,
+            "edge_type": "",
+            "left_value_type": "",
+            "left_value_v": "",
+            "left_value_b": "",
+            "right_value_type": "",
+            "right_value_v": "",
+            "right_value_b": "",
+        }
         if cond["kind"] == "arith":
             level["trigger_type"] = "Arithm Comparator"
             level["left_value_type"] = cond["op"]
@@ -733,8 +855,9 @@ def _write_trigger_expr(proj: dict, parsed: dict, sigs: list) -> None:
         else:
             level["trigger_type"] = "Edge Detector"
             level["edge_type"] = EDGE_OPS[cond["op"]]
-        conds_json.append({"signal_name": cond["signal"], "module_name": sig["module"],
-                           "trigger_levels": [level]})
+        conds_json.append(
+            {"signal_name": cond["signal"], "module_name": sig["module"], "trigger_levels": [level]}
+        )
 
     path = os.path.join(proj["hqins_dir"], "hq_import", "trigger_expr.json")
     with open(path, "w", encoding="utf-8") as f:
@@ -766,27 +889,46 @@ def _write_trigger_cond(proj: dict, parsed: dict, sigs: list) -> None:
         expr, base_op = "B0", 0b00
     else:
         or_eq = parsed["combine"] == "OR"
-        expr = "|".join(f"B{i}" for i in range(n)) if or_eq \
-            else "&".join(f"B{i}" for i in range(n))
+        expr = "|".join(f"B{i}" for i in range(n)) if or_eq else "&".join(f"B{i}" for i in range(n))
         base_op = 0b101 if or_eq else 0b011
 
     operands = []
     for i, (cond, sig) in enumerate(zip(parsed["conds"], sigs)):
         op_bits = base_op | (0b1000 if cond["negate"] else 0)
-        operands.append({"signal_id": f"B{i}", "signal_name": cond["signal"],
-                         "module_name": sig["module"],
-                         "negate": "Yes" if cond["negate"] else "No",
-                         "operation": format(op_bits, "04b"), "busname": ""})
+        operands.append(
+            {
+                "signal_id": f"B{i}",
+                "signal_name": cond["signal"],
+                "module_name": sig["module"],
+                "negate": "Yes" if cond["negate"] else "No",
+                "operation": format(op_bits, "04b"),
+                "busname": "",
+            }
+        )
     if parsed["negate_all"]:
         expr = f"!({expr})"
 
     path = os.path.join(proj["hqins_dir"], "hq_import", "trigger_cond.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"version": "1.0", "conditions": {"0": [{
-            "index": "C0", "expression": expr,
-            "and_eq": not (parsed["combine"] == "OR"),
-            "or_eq": parsed["combine"] == "OR",
-            "negate_eq": parsed["negate_all"], "operands": operands}]}}, f, indent=2)
+        json.dump(
+            {
+                "version": "1.0",
+                "conditions": {
+                    "0": [
+                        {
+                            "index": "C0",
+                            "expression": expr,
+                            "and_eq": not (parsed["combine"] == "OR"),
+                            "or_eq": parsed["combine"] == "OR",
+                            "negate_eq": parsed["negate_all"],
+                            "operands": operands,
+                        }
+                    ]
+                },
+            },
+            f,
+            indent=2,
+        )
     _write_expression_operation(proj, parsed)
 
 
@@ -812,7 +954,7 @@ def _write_ddf(proj: dict, parsed: dict, sigs: list) -> None:
     # signals not used in the current expression get all blocks ignore=yes.
     active = {}
     info = _load_signal_info(proj)
-    for s in (_collect_signals(info) if info else []):
+    for s in _collect_signals(info) if info else []:
         if s["sample_type"] in (3, 4):
             active[f"{s['name']}__INS_{s['module']}__INS0"] = None
     for cond, sig in zip(parsed["conds"], sigs):
@@ -837,7 +979,9 @@ def _write_ddf(proj: dict, parsed: dict, sigs: list) -> None:
             ignore.text = "yes"
             # restore canonical default op (tool warns on unsupported values)
             if op_el is not None:
-                op_el.text = {"EDGE": "RISE", "ARITHM": "EQ", "RANGE": "GE,LE"}.get(ctype, op_el.text)
+                op_el.text = {"EDGE": "RISE", "ARITHM": "EQ", "RANGE": "GE,LE"}.get(
+                    ctype, op_el.text
+                )
             continue
         ignore.text = "no"
         sig = sigs[parsed["conds"].index(cond)]
@@ -850,8 +994,7 @@ def _write_ddf(proj: dict, parsed: dict, sigs: list) -> None:
                 op_el.text = cond["op"]
             if mask_el is not None:
                 wild = cond.get("wild", 0)
-                mask_el.text = (format(wild, f"0{width}b") if wild
-                                else "0" * width)
+                mask_el.text = format(wild, f"0{width}b") if wild else "0" * width
             if operand_el is not None:
                 operand_el.text = _bits_lsb_first(cond["value"], width)
         elif cond["kind"] == "range":
@@ -861,8 +1004,9 @@ def _write_ddf(proj: dict, parsed: dict, sigs: list) -> None:
             if mask_el is not None:
                 mask_el.text = "0" * width
             if operand_el is not None:
-                operand_el.text = (f"{_bits_lsb_first(cond['lo'], width)},"
-                                   f"{_bits_lsb_first(cond['hi'], width)}")
+                operand_el.text = (
+                    f"{_bits_lsb_first(cond['lo'], width)},{_bits_lsb_first(cond['hi'], width)}"
+                )
         else:  # edge: hardware EDGE unit op only accepts RISE/FALL;
             # BOTH edge = RISE with mask bits set (any-direction edge monitor).
             if op_el is not None:
@@ -907,14 +1051,15 @@ def _trig_wizard(proj: dict) -> None:
     info = _load_signal_info(proj)
     signals = [s for s in (_collect_signals(info) if info else []) if s["sample_type"] in (3, 4)]
     if not signals:
-        print("Error: 工程中没有可触发信号（触发至少需要 1 个 -type trigger/both 信号）。")
+        print(
+            "Error: project has no trigger-capable signals (triggering requires at least one -type trigger/both signal)."
+        )
         sys.exit(1)
 
     for sig in signals:
         sig["msb"], sig["lsb"] = _selected_range(sig)
     conds = []
     combine = None
-    negate_all = False
 
     while True:
         print("\nTrigger-capable signals:")
@@ -992,16 +1137,15 @@ def _print_tail(out, n: int = 15) -> None:
     """Print the last n non-empty lines of captured subprocess output."""
     if isinstance(out, bytes):
         out = out.decode("utf-8", errors="replace")
-    lines = [l for l in (out or "").splitlines() if l.strip()]
+    lines = [ln for ln in (out or "").splitlines() if ln.strip()]
     if not lines:
         return
     print("  --- tool output tail ---")
-    for l in lines[-n:]:
-        print("  " + l)
+    for ln in lines[-n:]:
+        print("  " + ln)
 
 
-def _run_hqfpga_cmds(hqfpga_exe: str, cmds: list, cwd: str,
-                     timeout: int = 600) -> None:
+def _run_hqfpga_cmds(hqfpga_exe: str, cmds: list, cwd: str, timeout: int = 600) -> None:
     """Run hqfpga.exe -cmd with a temporary tcl; abort on abnormal exit.
 
     Output is captured instead of echoed: the tail is printed on failure,
@@ -1014,11 +1158,16 @@ def _run_hqfpga_cmds(hqfpga_exe: str, cmds: list, cwd: str,
         tcl_path = f.name
     try:
         try:
-            proc = subprocess.run([hqfpga_exe, "-cmd", tcl_path], cwd=cwd,
-                                  capture_output=True, text=True,
-                                  errors="replace", timeout=timeout)
+            proc = subprocess.run(
+                [hqfpga_exe, "-cmd", tcl_path],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=timeout,
+            )
         except subprocess.TimeoutExpired as e:
-            print(f"Error: hqfpga.exe 超时（{timeout}s）——工具挂起或设计过大。")
+            print(f"Error: hqfpga.exe timed out ({timeout}s); tool hung or design is too large.")
             _print_tail(e.stdout)
             sys.exit(1)
     finally:
@@ -1028,24 +1177,30 @@ def _run_hqfpga_cmds(hqfpga_exe: str, cmds: list, cwd: str,
             pass
     out = (proc.stdout or "") + (proc.stderr or "")
     if proc.returncode != 0:
-        print(f"Error: hqfpga.exe 异常退出（code {proc.returncode}）。")
+        print(f"Error: hqfpga.exe exited abnormally (code {proc.returncode}).")
         _print_tail(out)
         sys.exit(1)
-    if re.search(r"(?im)^\s*(error\s*[:：]|invalid command name)", out):
-        print("Error: hqfpga TCL 层报错（输出尾部见下）。")
+    if re.search(r"(?im)^\s*(error\s*[:" + _FW_COLON + r"]|invalid command name)", out):
+        print("Error: hqfpga TCL layer error (output tail below).")
         _print_tail(out)
         sys.exit(1)
 
 
-def _play_svf(cable_exe: str, svf_path: str, timeout: int = 120,
-              session: str | None = None, label: str = "play") -> list:
+def _play_svf(
+    cable_exe: str,
+    svf_path: str,
+    timeout: int = 120,
+    session: str | None = None,
+    label: str = "play",
+) -> list:
     """Play an SVF via cable.exe under the machine-global JTAG lock; return
     the Received:TDO values.  Delegates to jtag.play_svf, which aborts when
     the shared svf.log was not refreshed by THIS play (read-only install dir,
     or a concurrent cable user) — stale TDO would otherwise spin to a
     misleading timeout.  session: optional transaction-log directory."""
-    return jtag.play_svf(cable_exe, svf_path, out_tdo=CAPTURE_OUT_TDO,
-                         timeout=timeout, session=session, label=label)
+    return jtag.play_svf(
+        cable_exe, svf_path, out_tdo=CAPTURE_OUT_TDO, timeout=timeout, session=session, label=label
+    )
 
 
 def _capture_expr_op(cond_path: str) -> str:
@@ -1094,9 +1249,14 @@ def _write_force_ddf(proj: dict) -> str:
     return force_ddf
 
 
-def _verify_vcd(vcd_path: str, offset: int, force: bool,
-                session: str | None, overflow: bool = False,
-                pointer: int | None = None) -> dict:
+def _verify_vcd(
+    vcd_path: str,
+    offset: int,
+    force: bool,
+    session: str | None,
+    overflow: bool = False,
+    pointer: int | None = None,
+) -> dict:
     """Self-check a captured VCD (P0-A7 decode stage): sample timestamps
     contiguous, trigger_event marker at the armed offset (skipped in -force
     mode), clock present.  Returns the verdict dict; decode failures print
@@ -1111,7 +1271,7 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
         with open(vcd_path, "r", encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError as e:
-        print(f"Error: VCD 无法读取: {e}")
+        print(f"Error: cannot read VCD: {e}")
         sys.exit(1)
 
     codes = {}
@@ -1151,8 +1311,10 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
         # R5-D4: a capture whose sampled scalars read x for most samples means
         # the JTAG frame was not ready (or a first-dump race) — the waveform
         # is garbage even though the timestamps look fine
-        if any(v is not None and "x" in v.lower() for v in
-               (values.get(clk_code), values.get(trig_code))):
+        if any(
+            v is not None and "x" in v.lower()
+            for v in (values.get(clk_code), values.get(trig_code))
+        ):
             xsnap += 1
         for code in unknown_probe_samples:
             if any(bit in values.get(code, "x").lower() for bit in "xz"):
@@ -1177,24 +1339,29 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
     if pending:
         _snap()
 
-    verdict = {"vcd": vcd_path, "samples": len(times),
-               "trigger_offset_expected": offset, "force": force,
-               "verified": False, "reason": None,
-               "unknown_probe_samples": {codes[code]: count
-                                         for code, count in unknown_probe_samples.items()
-                                         if count}}
+    verdict = {
+        "vcd": vcd_path,
+        "samples": len(times),
+        "trigger_offset_expected": offset,
+        "force": force,
+        "verified": False,
+        "reason": None,
+        "unknown_probe_samples": {
+            codes[code]: count for code, count in unknown_probe_samples.items() if count
+        },
+    }
 
     if len(times) < 2:
-        verdict["reason"] = f"样本数不足 ({len(times)})"
-        print(f"Warning: VCD 未验证: {verdict['reason']}（标记为未验证）")
+        verdict["reason"] = f"insufficient samples ({len(times)})"
+        print(f"Warning: VCD not verified: {verdict['reason']} (marked unverified)")
         jtag.write_report(session, "vcd_verify.json", verdict)
         return verdict
 
     gaps = [b - a for a, b in zip(times, times[1:])]
     if not all(g == 1 for g in gaps):
         bad = [(k, gaps[k]) for k in range(len(gaps)) if gaps[k] != 1][:5]
-        verdict["reason"] = f"时间戳不连续: {bad}（采样丢失或解码错位）"
-        print(f"Error: VCD 解码校验失败——{verdict['reason']}。")
+        verdict["reason"] = f"timestamps not contiguous: {bad} (samples lost or decode misaligned)"
+        print(f"Error: VCD decode verification failed: {verdict['reason']}.")
         jtag.write_report(session, "vcd_verify.json", verdict)
         print("[FAIL] decode")
         sys.exit(1)
@@ -1204,9 +1371,11 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
     # was not ready (or a first-dump race); the waveform is unusable
     if len(times) >= 10 and xsnap > len(times) * 0.5:
         verdict["verified"] = False
-        verdict["reason"] = (f"采样标量大量为 x（{xsnap}/{len(times)} 样本）——"
-                             "JTAG 帧未就绪或首次抓取时序竞争，波形不可信；重试一次。")
-        print(f"Error: VCD 解码校验失败——{verdict['reason']}")
+        verdict["reason"] = (
+            f"most sampled scalars are x ({xsnap}/{len(times)} samples); "
+            "JTAG frame not ready or first-capture timing race; waveform is untrustworthy; retry once."
+        )
+        print(f"Error: VCD decode verification failed: {verdict['reason']}")
         jtag.write_report(session, "vcd_verify.json", verdict)
         print("[FAIL] decode")
         sys.exit(1)
@@ -1219,31 +1388,36 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
         # armed offset) to the end of the window; the trailing re-dump
         # artifact re-emits the same value at the last timestamp.
         if not trig_idx:
-            verdict["reason"] = "trigger_event 从未置 1（板上可能不是本次构建或条件未布防）"
-            print(f"Error: VCD 解码校验失败——{verdict['reason']}。")
+            verdict["reason"] = (
+                "trigger_event never rose to 1 (board may not be running this build, or condition was not armed)"
+            )
+            print(f"Error: VCD decode verification failed: {verdict['reason']}.")
             jtag.write_report(session, "vcd_verify.json", verdict)
             print("[FAIL] decode")
             sys.exit(1)
         if trig_idx[0] != offset:
-            verdict["reason"] = (f"触发位置 {trig_idx[0]} != 布防偏移 {offset}"
-                                 "（采样顺序或 offset 解码错位）")
-            print(f"Error: VCD 解码校验失败——{verdict['reason']}。")
+            verdict["reason"] = (
+                f"trigger position {trig_idx[0]} != armed offset {offset}"
+                " (sample order or offset decode misaligned)"
+            )
+            print(f"Error: VCD decode verification failed: {verdict['reason']}.")
             jtag.write_report(session, "vcd_verify.json", verdict)
             print("[FAIL] decode")
             sys.exit(1)
-        dropped = [k for k in range(trig_idx[0], len(trig_vals))
-                   if trig_vals[k] != "1"]
+        dropped = [k for k in range(trig_idx[0], len(trig_vals)) if trig_vals[k] != "1"]
         if dropped:
-            verdict["reason"] = (f"trigger_event 在触发后回落（首个回落样本 {dropped[0]}）"
-                                 "——采样顺序或解码错位")
-            print(f"Error: VCD 解码校验失败——{verdict['reason']}。")
+            verdict["reason"] = (
+                f"trigger_event fell after trigger (first falling sample {dropped[0]})"
+                "; sample order or decode misaligned"
+            )
+            print(f"Error: VCD decode verification failed: {verdict['reason']}.")
             jtag.write_report(session, "vcd_verify.json", verdict)
             print("[FAIL] decode")
             sys.exit(1)
 
     verdict["verified"] = True
     for name, count in verdict["unknown_probe_samples"].items():
-        print(f"[WARN] VCD 探针 {name} 有 {count}/{len(times)} 个样本含 X/Z。")
+        print(f"[WARN] VCD probe {name} has {count}/{len(times)} samples containing X/Z.")
     if overflow:
         # the marker is writer-synthesized at the armed offset; in an
         # overflow tail-window it does NOT identify the hardware trigger
@@ -1251,22 +1425,30 @@ def _verify_vcd(vcd_path: str, offset: int, force: bool,
         # free-running design, trigger position is only derivable from the
         # pointer).  Report marker semantics honestly.
         verdict["marker_semantics"] = "writer-synthesized (overflow tail window)"
-        print(f"[OK] VCD verified: {len(times)} samples (offset {offset}), 时间戳连续")
-        print("     [NOTE] overflow 尾窗：trigger_event 标记为写出端按布防偏移注入——")
-        print("     标记位置不等于硬件触发样本位置（自由计数器下布防值按固有周期重复出现，")
-        print("     硬件触发样本位置无法从尾窗唯一推断）。")
+        print(f"[OK] VCD verified: {len(times)} samples (offset {offset}), timestamps contiguous")
+        print(
+            "     [NOTE] overflow tail window: trigger_event marker is injected by the writer at the armed offset;"
+        )
+        print(
+            "     marker position does not equal the hardware trigger sample position (a free counter repeats the armed value periodically,"
+        )
+        print(
+            "     so the hardware trigger sample position cannot be uniquely inferred from the tail window)."
+        )
     else:
         where = f", trigger @{trig_idx[0]}" if trig_idx else ""
-        print(f"[OK] VCD verified: {len(times)} samples{where} (offset {offset}), "
-              "时间戳连续")
+        print(
+            f"[OK] VCD verified: {len(times)} samples{where} (offset {offset}), "
+            "timestamps contiguous"
+        )
     jtag.write_report(session, "vcd_verify.json", verdict)
     return verdict
 
 
-def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = None,
-                *, prepare_svf=None) -> dict:
+def run_capture(
+    proj: dict, timeout: int, force: bool, out_prefix: str | None = None, *, prepare_svf=None
+) -> dict:
     """Handle 'hqbuddy -insight -capture': arm trigger, wait, read waveform, dump VCD."""
-
 
     version = launcher.require_hqfpga_version()
     hqfpga_exe = version["hqfpga_path"]
@@ -1290,14 +1472,14 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         try:
             os.makedirs(prefix_dir, exist_ok=True)
         except OSError as e:
-            print(f"Error: -o 输出目录无法创建: {prefix_dir} ({e})")
+            print(f"Error: cannot create -o output directory: {prefix_dir} ({e})")
             sys.exit(1)
     cond_path = os.path.join(import_dir, "trigger_cond.json")
     if not os.path.isfile(cond_path) and not force:
         # -force runs with an all-ignore ddf (= trigger always fires) and is
         # a legal way to grab the current waveform on a fresh session
-        print("Error: 尚未设置触发条件——先执行 -insight -trig，")
-        print("       或加 -force 立即抓取当前波形。")
+        print("Error: trigger condition not set; run -insight -trig first,")
+        print("       or add -force to capture the current waveform immediately.")
         sys.exit(1)
     if not os.path.isfile(proj["ddf"]):
         print(f"Error: .ddf not found: {proj['ddf']}")
@@ -1315,16 +1497,25 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
             prog = None
         if prog:
             import hashlib
+
             newest_bit_path2 = max(bit_paths, key=os.path.getmtime)
             h_now = hashlib.sha256(open(newest_bit_path2, "rb").read()).hexdigest()
-            prog_match = (h_now == prog.get("bin_sha256"))
+            prog_match = h_now == prog.get("bin_sha256")
             if not prog_match:
-                print(f"Warning: 板上编程记录是 build {prog.get('build_id')}，"
-                      f"但当前 hqins_impl 最新 bin 与其不符（可能已重新 -run 未重新 -program）。")
-                print("         板上运行的很可能不是本工程当前位流，触发/抓波结果不可信；"
-                      "先 -insight -program 重新下载。")
-                print("         注意：布防/抓波使用的是当前 ddf 的采样周期与触发位置——")
-                print("         若与板上旧构建不一致，VCD 时间轴与触发索引都会失真。")
+                print(
+                    f"Warning: board programming record is build {prog.get('build_id')},"
+                    f" but the latest bin in hqins_impl does not match it (maybe re-ran -run without -program)."
+                )
+                print(
+                    "         The board is likely not running the current bitstream for this project; trigger/capture results are untrustworthy;"
+                    " re-download with -insight -program first."
+                )
+                print(
+                    "         Note: arming/capture uses the current ddf's sample period and trigger position;"
+                )
+                print(
+                    "         if that differs from the old build on the board, the VCD time axis and trigger index will be distorted."
+                )
 
     # Bit-freshness warning (stamp-file based): -trig/-capture also rewrite
     # .hqins, so raw mtime comparison against .hqins false-positives.  -run
@@ -1341,23 +1532,32 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         # the newest bin, the board runs THIS build and the mtime heuristic
         # (which cannot know about -program) must not cry stale.
         if newest_bit > stamp_bit_mtime + 1 and not prog_match:
-            print("Warning: hqins_impl 里有比上次下载更新的 bin——先重新 -cable 下载再验收。")
+            print(
+                "Warning: hqins_impl has a bin newer than the last download; re-download with -cable before accepting."
+            )
         # Bit identity check (C6 finding): a wrong/stale bit on the board
         # silently never fires; compare the bitstream header design name
         # against the project top before trusting any capture.
         newest_bit_path = max(bit_paths, key=os.path.getmtime)
         try:
             from .downloader import read_bitstream_header
+
             hdr = read_bitstream_header(newest_bit_path)
         except OSError:
             hdr = None
         if hdr and hdr.get("design") and hdr["design"] != proj.get("top"):
-            print(f"Warning: 位流头 design={hdr['design']} 与工程顶层 "
-                  f"{proj.get('top')} 不符——板上可能不是本工程的位流，"
-                  f"触发/抓波结果不可信。先重新 -run + 下载。")
+            print(
+                f"Warning: bitstream header design={hdr['design']} does not match project top "
+                f"{proj.get('top')}; the board may not be running this project's bitstream, "
+                f"trigger/capture results are untrustworthy. Re-run -run and download first."
+            )
     elif bit_paths and not os.path.isfile(stamp_path_prog):
-        print("Note: 无 .bit_stamp 基线（本工程尚未用新版 hqbuddy 跑过 -run），")
-        print("      位流过期预警未启用。跑一次 -insight -run 即可建立基线。")
+        print(
+            "Note: no .bit_stamp baseline (this project has not run -run with the new hqbuddy yet),"
+        )
+        print(
+            "      bitstream staleness warning is disabled. Run -insight -run once to establish a baseline."
+        )
 
     sections = read_hqins(proj["hqins"])
     depth = int(_section_value(sections.get("MEMORY DEPTH INFO", [])) or 1024)
@@ -1370,23 +1570,31 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         if m_ddf_depth:
             ddf_depth = int(m_ddf_depth.group(1))
             if ddf_depth != depth:
-                print(f"Error: .hqins 深度 ({depth}) 与插桩 bit 实际深度 ({ddf_depth}, "
-                      f"见 ddf) 不一致——-run 尚未消费 .hqins 深度，此时抓取会静默错位。"
-                      f"先 `-insight -depth {ddf_depth}` 对齐，或等待深度链路打通。")
+                print(
+                    f"Error: .hqins depth ({depth}) does not match instrumented bit actual depth ({ddf_depth}, "
+                    f"see ddf); -run does not consume the .hqins depth yet, so capture would silently misread."
+                    f" Align first with `-insight -depth {ddf_depth}`, or wait for the depth chain to be wired."
+                )
                 sys.exit(1)
     m_ddf_win = None
     if os.path.isfile(proj["ddf"]):
         m_ddf_win = re.search(r"<window_num>(\d+)</window_num>", ddf_txt)
     hqins_win = int(_section_value(sections.get("TRIGGER MULTI-WINDOW", [])) or 1)
     if m_ddf_win and hqins_win != int(m_ddf_win.group(1)):
-        print(f"Error: 多窗口 (.hqins windows={hqins_win}) 的布防/轮询/dump 尚未实现"
-              f"（ddf window_num={m_ddf_win.group(1)}）——继续抓取会按单窗口静默错读。")
+        print(
+            f"Error: multi-window (.hqins windows={hqins_win}) arming/polling/dump is not implemented yet"
+            f" (ddf window_num={m_ddf_win.group(1)}); continuing capture would silently misread as single-window."
+        )
         sys.exit(1)
     if hqins_win > 1:
-        # 数量一致也拒绝：布防/轮询/dump 全链路硬编码单窗口，抓了必错读
-        print(f"Error: 多窗口 (windows={hqins_win}) 的布防/轮询/dump 尚未实现"
-              "——继续抓取会按单窗口静默错读。")
-        print("       先 `hqbuddy -insight -windows 1`（随后 -run 重建并重新下载）再抓取。")
+        # reject even when counts match: arming/polling/dump are hardcoded for a single window; capturing would misread
+        print(
+            f"Error: multi-window (windows={hqins_win}) arming/polling/dump is not implemented yet"
+            "; continuing capture would silently misread as single-window."
+        )
+        print(
+            "       First run `hqbuddy -insight -windows 1` (then -run to rebuild and re-download), then capture."
+        )
         sys.exit(1)
     status_bits = depth.bit_length() - 1 + 2
     offset = int(_section_value(sections.get("TRIGGER POSITION", [])) or 0)
@@ -1398,8 +1606,7 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
     sig_stamp_path = os.path.join(import_dir, ".bit_signals")
     info = _load_signal_info(proj)
     if info is not None and os.path.isfile(sig_stamp_path):
-        now = sorted(f"{s['name']}:{s['msb']}:{s['lsb']}"
-                     for s in _collect_signals(info))
+        now = sorted(f"{s['name']}:{s['msb']}:{s['lsb']}" for s in _collect_signals(info))
         try:
             with open(sig_stamp_path) as f:
                 built = sorted(line.strip() for line in f if line.strip())
@@ -1408,17 +1615,21 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         if built and now != built:
             only_now = [s for s in now if s not in built]
             only_built = [s for s in built if s not in now]
-            print("Warning: .hqins 信号集与插桩 bit 不一致"
-                  f"（多: {only_now or '-'} / 少: {only_built or '-'}）——"
-                  "新信号在板上不存在、被删信号读数错位，读数不可信；"
-                  "先 -insight -run 并重新下载，且布防上下文随信号集变化，"
-                  "下载后必须重新 -trig 再 -capture！")
+            print(
+                "Warning: .hqins signal set does not match the instrumented bit"
+                f" (extra: {only_now or '-'} / missing: {only_built or '-'});"
+                " new signals do not exist on the board and deleted signals read misaligned, so readings are untrustworthy;"
+                " re-run -insight -run and re-download first; arming context also changes with the signal set,"
+                " so after downloading you must re-run -trig before -capture!"
+            )
         elif built:
             manifest = buildman.load(proj) or {}
             probes = manifest.get("inputs", {}).get("probes", [])
             if probes and "slice_msb" in probes[0] and probes != _probe_fp_list(proj):
-                print("Warning: 当前探针的模块、切片、类型、时钟或顺序与构建清单不符，"
-                      "请重新实现并下载后再抓波。")
+                print(
+                    "Warning: current probes' module, slice, type, clock or order do not match the build manifest;"
+                    " re-implement and download before capturing."
+                )
 
     if force:
         ddf = _write_force_ddf(proj)
@@ -1429,37 +1640,47 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         return os.path.join(import_dir, name)
 
     gen = "insight.svf_generator"
-    common = f"-la_num 1 -la_idx 0 -is_multi_window False"
+    common = "-la_num 1 -la_idx 0 -is_multi_window False"
 
     if is_ct:
-        trig_args = (f"-is_continuous False -is_ct True -expr_op {expr_op} "
-                     f"-ct_no C0 -cond_path {{{_tcl_path(cond_path)}}}")
+        trig_args = (
+            f"-is_continuous False -is_ct True -expr_op {expr_op} "
+            f"-ct_no C0 -cond_path {{{_tcl_path(cond_path)}}}"
+        )
     else:
         trig_args = f"-is_continuous False -is_ct False -expr_op {expr_op}"
 
     # 1. Arm the trigger
-    _run_hqfpga_cmds(hqfpga_exe, [
-        f"{gen}.start -svf_file_path {{{_tcl_path(svf('arm.svf'))}}} "
-        f"-device_die {proj['die']} -ddf_file {{{_tcl_path(ddf)}}}",
-        f"{gen}.jtag_detect",
-        f"{gen}.la_reset {common}",
-        f"{gen}.la_offset {common} -offset {offset}",
-        f"{gen}.la_set_trig_cond {common} {trig_args}",
-        f"{gen}.la_reset {common}",
-        f"{gen}.write",
-    ], cwd=proj["hqins_dir"])  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
+    _run_hqfpga_cmds(
+        hqfpga_exe,
+        [
+            f"{gen}.start -svf_file_path {{{_tcl_path(svf('arm.svf'))}}} "
+            f"-device_die {proj['die']} -ddf_file {{{_tcl_path(ddf)}}}",
+            f"{gen}.jtag_detect",
+            f"{gen}.la_reset {common}",
+            f"{gen}.la_offset {common} -offset {offset}",
+            f"{gen}.la_set_trig_cond {common} {trig_args}",
+            f"{gen}.la_reset {common}",
+            f"{gen}.write",
+        ],
+        cwd=proj["hqins_dir"],
+    )  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
     if prepare_svf:
         prepare_svf(svf("arm.svf"))
     _play_svf(cable_exe, svf("arm.svf"), session=session, label="arm")
     print("[OK] Trigger armed.")
 
     # 2. Wait for the trigger (status done bit), unless -force
-    _run_hqfpga_cmds(hqfpga_exe, [
-        f"{gen}.start -svf_file_path {{{_tcl_path(svf('status.svf'))}}} "
-        f"-device_die {proj['die']} -ddf_file {{{_tcl_path(ddf)}}}",
-        f"{gen}.la_status {common}",
-        f"{gen}.write",
-    ], cwd=proj["hqins_dir"])  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
+    _run_hqfpga_cmds(
+        hqfpga_exe,
+        [
+            f"{gen}.start -svf_file_path {{{_tcl_path(svf('status.svf'))}}} "
+            f"-device_die {proj['die']} -ddf_file {{{_tcl_path(ddf)}}}",
+            f"{gen}.la_status {common}",
+            f"{gen}.write",
+        ],
+        cwd=proj["hqins_dir"],
+    )  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
 
     if prepare_svf:
         prepare_svf(svf("status.svf"))
@@ -1471,27 +1692,32 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         deadline = time.time() + timeout
         while True:
             time.sleep(0.5)
-            tdo = _play_svf(cable_exe, svf("status.svf"), session=session,
-                            label="status")
+            tdo = _play_svf(cable_exe, svf("status.svf"), session=session, label="status")
             if len(tdo) >= 2:
                 overflow, done, pointer = _parse_status(tdo[1], status_bits)
                 if done:
                     print(f"[OK] Triggered (pointer={pointer}, overflow={overflow}).")
                     break
             if time.time() >= deadline:
-                print(f"Error: 触发超时（{timeout}s）——加 -force 可立即抓取当前波形。")
+                print(
+                    f"Error: trigger timed out ({timeout}s); add -force to capture the current waveform immediately."
+                )
                 sys.exit(1)
 
     # 3. Read status + waveform (only 'pointer' words if the buffer never wrapped)
     limit = depth if (force or overflow) else max(pointer, 1)
-    _run_hqfpga_cmds(hqfpga_exe, [
-        f"{gen}.start -svf_file_path {{{_tcl_path(svf('dump.svf'))}}} "
-        f"-device_die {proj['die']} -ddf_file {{{_tcl_path(ddf)}}}",
-        f"{gen}.la_status {common}",
-        f"{gen}.write",
-        f"{gen}.la_waveform {common} -limit {limit}",
-        f"{gen}.write",
-    ], cwd=proj["hqins_dir"])  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
+    _run_hqfpga_cmds(
+        hqfpga_exe,
+        [
+            f"{gen}.start -svf_file_path {{{_tcl_path(svf('dump.svf'))}}} "
+            f"-device_die {proj['die']} -ddf_file {{{_tcl_path(ddf)}}}",
+            f"{gen}.la_status {common}",
+            f"{gen}.write",
+            f"{gen}.la_waveform {common} -limit {limit}",
+            f"{gen}.write",
+        ],
+        cwd=proj["hqins_dir"],
+    )  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
     if prepare_svf:
         prepare_svf(svf("dump.svf"))
     tdo = _play_svf(cable_exe, svf("dump.svf"), session=session, label="dump")
@@ -1501,27 +1727,37 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
     # hardcode a length — narrow designs read back short words).
     def _is_hex(v: str) -> bool:
         return bool(v) and all(c in "0123456789abcdefABCDEF" for c in v)
+
     header = list(tdo[:2])
     data = [v for v in tdo[2:] if _is_hex(v)]
     if len(set(len(v) for v in data)) > 1:
         widths = sorted({len(v) for v in data})
-        print(f"Error: 波形字位宽不一致（出现 {widths} 多种十六进制长度）——"
-              f"JTAG 帧错位或 TDO 数量不符（期望 {limit}，实际 {len(data)}）。")
-        jtag._log(session, "transactions.log",
-                  f"WAVEFORM WIDTH MIX: {widths} expected_count={limit} got={len(data)}")
-        print(f"       会话日志: {session}")
+        print(
+            f"Error: waveform word widths are inconsistent (found hex lengths {widths});"
+            f" JTAG frame misaligned or TDO count mismatch (expected {limit}, got {len(data)})."
+        )
+        jtag._log(
+            session,
+            "transactions.log",
+            f"WAVEFORM WIDTH MIX: {widths} expected_count={limit} got={len(data)}",
+        )
+        print(f"       session log: {session}")
         print("[FAIL] tdo")
         sys.exit(1)
     if not force and len(tdo) >= 2:
         overflow, done, pointer = _parse_status(tdo[1], status_bits)
     if len(data) < limit:
-        print(f"Error: 波形字数不符：期望 {limit}，实际 {len(data)}。")
+        print(f"Error: waveform word count mismatch: expected {limit}, got {len(data)}.")
         if len(data) == 0:
-            print("       常见原因：另一 hq_ins.exe / 调试 GUI 正占用 JTAG（其会话")
-            print("       会让本工具的 dump 全空）——taskkill hq_ins.exe 后重试；")
-            print("       或板卡被重编程过，LA 链路未就绪——重新布防再抓。")
+            print(
+                "       Common cause: another hq_ins.exe / debug GUI is occupying JTAG (its session"
+            )
+            print("       leaves this tool's dump empty)—taskkill hq_ins.exe and retry;")
+            print(
+                "       or the board was reprogrammed and the LA chain is not ready—re-arm and capture again."
+            )
         else:
-            print("       其余不足部分多为 JTAG 时序竞争——直接重试一次。")
+            print("       remaining shortfall is mostly JTAG timing race—simply retry once.")
         print("[FAIL] tdo")
         sys.exit(1)
     while len(header) < 2:
@@ -1531,23 +1767,28 @@ def run_capture(proj: dict, timeout: int, force: bool, out_prefix: str | None = 
         f.write("\n".join(header + data[:limit]) + "\n")
 
     # 4. Convert to VCD
-    _run_hqfpga_cmds(hqfpga_exe, [
-        f"{gen}.start -svf_file_path {{{_tcl_path(svf('vcd.svf'))}}} "
-        f"-device_die {proj['die']} -ddf_file {{{_tcl_path(proj['ddf'])}}}",
-        f"{gen}.dump_vcd {common} -tdo_path {{{_tcl_path(tdo_path)}}} -window_num 1 "
-        f"-is_hier True -out_path_prefix {{{_tcl_path(prefix)}}} "
-        f"-diff_info {overflow}|{pointer}",
-    ], cwd=proj["hqins_dir"])  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
+    _run_hqfpga_cmds(
+        hqfpga_exe,
+        [
+            f"{gen}.start -svf_file_path {{{_tcl_path(svf('vcd.svf'))}}} "
+            f"-device_die {proj['die']} -ddf_file {{{_tcl_path(proj['ddf'])}}}",
+            f"{gen}.dump_vcd {common} -tdo_path {{{_tcl_path(tdo_path)}}} -window_num 1 "
+            f"-is_hier True -out_path_prefix {{{_tcl_path(prefix)}}} "
+            f"-diff_info {overflow}|{pointer}",
+        ],
+        cwd=proj["hqins_dir"],
+    )  # la_set_trig_cond resolves probe values relative to cwd; must be hqins_run (GUI convention)
 
     vcd = f"{prefix}_0_ww.vcd"
     if not os.path.isfile(vcd):
-        print("Error: VCD 未生成（dump_vcd 静默失败）。")
-        print(f"       会话日志: {session}")
+        print("Error: VCD not generated (dump_vcd silently failed).")
+        print(f"       session log: {session}")
         print("[FAIL] decode")
         sys.exit(1)
     print(f"[OK] Waveform captured: {vcd}")
-    verdict = _verify_vcd(vcd, offset, force, session, overflow=overflow,
-                          pointer=pointer if overflow else None)
+    verdict = _verify_vcd(
+        vcd, offset, force, session, overflow=overflow, pointer=pointer if overflow else None
+    )
     summarize_vcd(vcd)
     return verdict
 
@@ -1616,10 +1857,11 @@ def summarize_vcd(vcd_path: str) -> None:
                 pv = hex(int(v, 2)) if set(v) <= {"0", "1"} else v
                 print(f"  {name} = {v} ({pv})" if pv != v else f"  {name} = {v}")
     else:
-        print("Error: VCD 中未找到触发时刻。")
+        print("Error: trigger time not found in VCD.")
 
 
 # --- Instrumented implementation (-run) ---
+
 
 def _storage_params(proj: dict) -> dict:
     """Collect storage-architecture params from .hqins (manifest inputs)."""
@@ -1640,10 +1882,19 @@ def _probe_fp_list(proj: dict) -> list:
     """Ordered probe selection fingerprint (manifest inputs)."""
     info = _load_signal_info(proj)
     sigs = _collect_signals(info) if info else []
-    return [{"name": s["name"], "module": s["module"], "msb": s["msb"],
-             "lsb": s["lsb"], "sample_type": s["sample_type"], "clk": s["clk"],
-             "slice_msb": s["slice_msb"], "slice_lsb": s["slice_lsb"]}
-            for s in sigs]
+    return [
+        {
+            "name": s["name"],
+            "module": s["module"],
+            "msb": s["msb"],
+            "lsb": s["lsb"],
+            "sample_type": s["sample_type"],
+            "clk": s["clk"],
+            "slice_msb": s["slice_msb"],
+            "slice_lsb": s["slice_lsb"],
+        }
+        for s in sigs
+    ]
 
 
 def _rewrite_hqins_section_value(proj: dict, section: str, value: str) -> None:
@@ -1662,8 +1913,7 @@ def _extract_sdc_periods(sdc_files: list) -> dict:
         if not os.path.isfile(f):
             continue
         txt = open(f, "r", encoding="utf-8", errors="replace").read()
-        for m in re.finditer(
-                r"(?m)^[ \t]*create_clock[ \t]+([^#\n]*)", txt):
+        for m in re.finditer(r"(?m)^[ \t]*create_clock[ \t]+([^#\n]*)", txt):
             spec = m.group(1)
             name = None
             period = None
@@ -1711,18 +1961,28 @@ def sync_sample_freq(proj: dict, explicit_period: float | None = None) -> str | 
             other = next(iter(periods))
             source = "sdc"
             if clk_name and other != clk_name:
-                print(f"Note: SDC 时钟名 {other} 与采样时钟 {clk_name} 不同，"
-                      f"按唯一 create_clock（{period} ns）对齐采样周期。")
+                print(
+                    f"Note: SDC clock name {other} differs from sample clock {clk_name},"
+                    f" aligning sample period to the only create_clock ({period} ns)."
+                )
         elif periods:
-            print(f"Warning: SDC 有多个时钟 {sorted(periods)}，无法确定采样时钟 "
-                  f"{clk_name or '(未登记)'} 的周期——VCD 时间轴保持现状。"
-                  f"可用 -insight -sample-period <ns> 显式指定。")
+            print(
+                f"Warning: SDC has multiple clocks {sorted(periods)}, cannot determine sample clock "
+                f"{clk_name or '(unregistered)'} period—VCD time axis left unchanged."
+                f" Use -insight -sample-period <ns> to specify explicitly."
+            )
             return None
         else:
-            print("[WARN] 无法确定采样时钟周期（工程无 FILE_TC，或 SDC 中无 create_clock）——")
-            print("       DDF/VCD 时间轴按 .hqins CLOCK FREQUENCY 标注（GUI 默认 100MHz=10ns，")
-            print("       与真实时钟不一致时波形时间轴会失真）。配置 FILE_TC 后 -run 自动对齐，")
-            print("       或用 -insight -sample-period <ns> 显式指定。")
+            print(
+                "[WARN] cannot determine sample clock period (project has no FILE_TC, or SDC has no create_clock)—"
+            )
+            print(
+                "       DDF/VCD time axis uses the .hqins CLOCK FREQUENCY (GUI default 100MHz=10ns;"
+            )
+            print(
+                "       if that differs from the real clock the waveform time axis is distorted). Configure FILE_TC to auto-align on -run,"
+            )
+            print("       or pass -insight -sample-period <ns> explicitly.")
             return None
 
     # rewrite ddf <period> and .hqins [CLOCK FREQUENCY]
@@ -1740,26 +2000,26 @@ def sync_sample_freq(proj: dict, explicit_period: float | None = None) -> str | 
             # rewrite on value change OR formatting drift (normalizes e.g.
             # "40.0ns" left by an older version)
             if abs(cur_ns - period) > 1e-6 or m.group(0) != canonical:
-                ddf_txt = re.sub(r"<period>[\d.]+(?:ns|ps)</period>",
-                                 canonical, ddf_txt, count=1)
+                ddf_txt = re.sub(r"<period>[\d.]+(?:ns|ps)</period>", canonical, ddf_txt, count=1)
                 with open(proj["ddf"], "w", encoding="utf-8", newline="") as f:
                     f.write(ddf_txt)
                 ddf_changed = True
     sections = read_hqins(proj["hqins"])
     cur_freq = _clock_mhz(sections)
     freq_changed = cur_freq is None or abs(float(cur_freq or 0) - freq) > 1e-6
-    legacy = any(line.strip().startswith("0_LA:")
-                 for line in sections.get("CLOCK FREQUENCY", []))
+    legacy = any(line.strip().startswith("0_LA:") for line in sections.get("CLOCK FREQUENCY", []))
     if freq_changed or legacy:
         value = str(int(freq)) if freq.is_integer() else str(freq)
         _rewrite_hqins_section_value(proj, "CLOCK FREQUENCY", value)
 
     if ddf_changed or freq_changed:
-        print(f"[OK] 采样时钟周期已对齐: {period} ns ({freq} MHz, 来源 {source}"
-              f"{' '+clk_name if clk_name else ''})——ddf{'+hqins' if freq_changed else ''} 已更新，"
-              "VCD 时间轴将按真实时钟标注。")
+        print(
+            f"[OK] Sample clock period aligned: {period} ns ({freq} MHz, source {source}"
+            f"{' ' + clk_name if clk_name else ''})—ddf{'+hqins' if freq_changed else ''} updated;"
+            " VCD time axis will be labeled with the real clock."
+        )
     else:
-        print(f"[skip] 采样时钟周期已一致: {period} ns (来源 {source})")
+        print(f"[skip] Sample clock period already matches: {period} ns (source {source})")
     return period
 
 
@@ -1773,12 +2033,17 @@ def _write_legacy_stamps(proj: dict) -> None:
     with open(os.path.join(stamp_dir, ".bit_stamp"), "w") as sf:
         sf.write(str(max(os.path.getmtime(b) for b in bins)))
     with open(os.path.join(stamp_dir, ".bit_signals"), "w") as sf:
-        sf.write("\n".join(f"{s['name']}:{s['msb']}:{s['lsb']}"
-                           for s in _collect_signals(_load_signal_info(proj))))
+        sf.write(
+            "\n".join(
+                f"{s['name']}:{s['msb']}:{s['lsb']}"
+                for s in _collect_signals(_load_signal_info(proj))
+            )
+        )
 
 
-def run_flow(proj: dict, require_bin: bool = True, reuse_only: bool = False,
-             legacy: bool = False) -> None:
+def run_flow(
+    proj: dict, require_bin: bool = True, reuse_only: bool = False, legacy: bool = False
+) -> None:
     """Handle 'hqbuddy -insight -run': instrument-if-stale + staged implement.
 
     Unified freshness entry (P0-A1): every input (project fields, source
@@ -1801,9 +2066,13 @@ def run_flow(proj: dict, require_bin: bool = True, reuse_only: bool = False,
         #    produces an unverifiable timing verdict and a dead violation gate
         prj_info = parse_hqprj(proj["hqprj"])
         if not prj_info["tc"]:
-            print("[WARN] 工程未配置 FILE_TC（时序约束）——实现能成功，但时序未验证，")
-            print("       -program 的违例门槛不会生效，采样时钟周期也无法从 SDC 对齐。")
-            print("       在 .hqprj 中设置 FILE_TC=$WORK_DIR$<x.sdc> 后重跑。")
+            print(
+                "[WARN] Project has no FILE_TC (timing constraints)—implementation can succeed, but timing is unverified,"
+            )
+            print(
+                "       the -program violation gate will not apply, and the sample clock period cannot align from SDC."
+            )
+            print("       Set FILE_TC=$WORK_DIR$<x.sdc> in .hqprj and rerun.")
 
         # 1. freshness against the last accepted build
         storage = _storage_params(proj)
@@ -1819,43 +2088,55 @@ def run_flow(proj: dict, require_bin: bool = True, reuse_only: bool = False,
         # then changes nothing (a rebuilt bin would even invalidate the
         # programmed stamp), so the whole build is skipped.
         import hashlib as _hashlib
+
         published_ok = False
         if old_manifest and artifacts_ok:
             out0 = old_manifest.get("outputs", {})
             b0 = out0.get("bin")
             if b0 and os.path.isfile(b0) and out0.get("bin_sha256"):
                 try:
-                    published_ok = (_hashlib.sha256(open(b0, "rb").read()).hexdigest()
-                                    == out0["bin_sha256"])
+                    published_ok = (
+                        _hashlib.sha256(open(b0, "rb").read()).hexdigest() == out0["bin_sha256"]
+                    )
                 except OSError:
                     published_ok = False
         if fresh and artifacts_ok and published_ok:
-            print(f"[skip] 全部输入未变化且已验收产物完好（build {old_manifest.get('build_id')}，"
-                  f"bin sha256 {old_manifest['outputs']['bin_sha256'][:12]}...）——"
-                  "无需重建，直接使用。")
-            print("Tip: 强制重建请改动任一输入或删除 hqins_run/hq_import/.build_manifest.json。")
+            print(
+                f"[skip] all inputs unchanged and accepted artifacts intact (build {old_manifest.get('build_id')}, "
+                f"bin sha256 {old_manifest['outputs']['bin_sha256'][:12]}...)—"
+                "no rebuild needed; using existing build."
+            )
+            print(
+                "Tip: to force a rebuild, change any input or delete hqins_run/hq_import/.build_manifest.json."
+            )
             _write_legacy_stamps(proj)
             return
 
         if fresh and artifacts_ok:
-            print(f"[skip] 插桩输入未变化（沿用清单 build "
-                  f"{(old_manifest or {}).get('build_id', '?')}）")
+            print(
+                f"[skip] instrumentation inputs unchanged (reusing manifest build "
+                f"{(old_manifest or {}).get('build_id', '?')})"
+            )
         else:
-            constraint_only = bool(diffs) and all("约束" in d for d in diffs)
+            constraint_only = bool(diffs) and all(_CONSTRAINT_DIFF_LABEL in d for d in diffs)
             if reuse_only:
-                print("Error: --reuse-only 要求严格复用，但检测到输入变化：")
+                print("Error: --reuse-only requires strict reuse, but input changes were detected:")
                 for d in diffs:
                     print(f"       - {d}")
-                print("       直接执行 -insight -run 重建，或去掉 --reuse-only。")
+                print("       Run -insight -run directly to rebuild, or remove --reuse-only.")
                 sys.exit(1)
             for d in diffs:
-                print(f"[i] 输入变化: {d}")
+                print(f"[i] input changed: {d}")
             if not diffs and not artifacts_ok:
-                print("[i] 插桩产物缺失（hq_import_with_bscan.v / insight_ip.v）")
+                print(
+                    "[i] instrumentation artifacts missing (hq_import_with_bscan.v / insight_ip.v)"
+                )
             if constraint_only:
                 # constraints steer implementation/timing only — the
                 # instrumented netlist is unaffected, skip the re-elaborate
-                print("[i] 仅约束文件变化——跳过重插桩，直接重新实现。")
+                print(
+                    "[i] only constraint files changed—skipping re-instrumentation, re-implementing directly."
+                )
             else:
                 run_refresh(proj)
 
@@ -1871,14 +2152,18 @@ def run_flow(proj: dict, require_bin: bool = True, reuse_only: bool = False,
 
         # 4. staged implementation (P0-A3/A4)
         build_id = buildman.new_build_id()
-        outputs = stageflow.run_stage_build(proj, hqfpga_exe, build_id,
-                                            require_bin=require_bin)
+        outputs = stageflow.run_stage_build(proj, hqfpga_exe, build_id, require_bin=require_bin)
 
         # 5. manifest: inputs (recomputed post-refresh) + accepted outputs
         storage = _storage_params(proj)
         inputs = buildman.compute_inputs(proj, version, _probe_fp_list(proj), storage)
-        manifest = {"version": 1, "build_id": build_id, "time": time.time(),
-                    "inputs": inputs, "outputs": outputs}
+        manifest = {
+            "version": 1,
+            "build_id": build_id,
+            "time": time.time(),
+            "inputs": inputs,
+            "outputs": outputs,
+        }
         buildman.save(proj, manifest)
         pmap["build_id"] = build_id
         probes_mod.write_probe_map(proj, pmap)
@@ -1888,13 +2173,17 @@ def run_flow(proj: dict, require_bin: bool = True, reuse_only: bool = False,
         if outputs.get("bin"):
             _write_legacy_stamps(proj)
 
-        print(f"[OK] Instrumented flow done (build {build_id}, "
-              f"{outputs['elapsed_s']}s, stages: {'/'.join(outputs['stages'])})")
+        print(
+            f"[OK] Instrumented flow done (build {build_id}, "
+            f"{outputs['elapsed_s']}s, stages: {'/'.join(outputs['stages'])})"
+        )
         if outputs.get("bin"):
             print(f"     bin: {outputs['bin']}")
             print(f"     sha256: {outputs['bin_sha256']}")
-        print("Tip: 下载用 -insight -program（消费已验收 bin 并登记编程记录）；"
-              "抓波用 -insight -capture。")
+        print(
+            "Tip: download with -insight -program (consumes the accepted bin and records the programming stamp);"
+            " capture with -insight -capture."
+        )
 
 
 def run_program(proj: dict, allow_violation: bool = False) -> None:
@@ -1914,81 +2203,108 @@ def run_program(proj: dict, allow_violation: bool = False) -> None:
     manifest = buildman.load(proj)
     outputs = (manifest or {}).get("outputs", {})
     if not manifest or not outputs.get("bin"):
-        print("Error: 没有已验收的构建清单——先执行 -insight -run。")
+        print("Error: no accepted build manifest—run -insight -run first.")
         sys.exit(1)
     bin_path = outputs["bin"]
     if not os.path.isfile(bin_path):
-        print(f"Error: 已验收的位流不存在: {bin_path}（被删除或移动）——重新 -run。")
+        print(
+            f"Error: accepted bitstream does not exist: {bin_path} (deleted or moved)—re-run -run."
+        )
         sys.exit(1)
     import hashlib
+
     h = hashlib.sha256(open(bin_path, "rb").read()).hexdigest()
     if h != outputs.get("bin_sha256"):
-        print(f"Error: 位流内容与构建清单不符（{bin_path}）——")
-        print(f"       清单 sha256={outputs.get('bin_sha256')}, 文件 sha256={h}。")
-        print("       下载被拒绝：重新 -insight -run 生成并验收新位流。")
+        print(f"Error: bitstream content does not match build manifest ({bin_path})—")
+        print(f"       manifest sha256={outputs.get('bin_sha256')}, file sha256={h}.")
+        print(
+            "       Download refused: re-run -insight -run to generate and accept a new bitstream."
+        )
         sys.exit(1)
 
     timing = outputs.get("timing", {})
     violated = not (timing.get("setup_met", True) and timing.get("hold_met", True))
     if violated and not allow_violation:
-        print("Error: 该构建时序未收敛"
-              f"（setup WNS {timing.get('wns_setup_ps')} ps / hold WNS {timing.get('wns_hold_ps')} ps）——")
-        print("       带违例下载请显式加 --allow-violation（实验位流）。")
+        print(
+            "Error: this build did not meet timing"
+            f" (setup WNS {timing.get('wns_setup_ps')} ps / hold WNS {timing.get('wns_hold_ps')} ps)—"
+        )
+        print(
+            "       to download a violated bitstream explicitly add --allow-violation (experimental bitstream)."
+        )
         sys.exit(1)
     if violated:
-        print("[WARN] 时序违例位流，--allow-violation 已确认（实验用途）。")
+        print("[WARN] timing-violated bitstream, --allow-violation confirmed (experimental use).")
 
     session = jtag.session_dir(proj, "program")
     with jtag.jtag_lock(version):
         jtag.combined_program_record(clear=True)
         # board model detection (per download: the board may have been swapped)
         try:
-            r = subprocess.run([cable_exe, "--detect_model"],
-                               capture_output=True, text=True, errors="replace",
-                               timeout=60)
+            r = subprocess.run(
+                [cable_exe, "--detect_model"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=60,
+            )
         except subprocess.TimeoutExpired:
-            print("Error: cable.exe --detect_model 超时（60s）——板卡/JTAG 未连接？")
+            print("Error: cable.exe --detect_model timed out (60s)—board/JTAG not connected?")
             sys.exit(1)
         m = re.search(r"Device Model\s*:\s*(\S+)", r.stdout or "")
         if not m:
-            jtag._log(session, "transactions.log",
-                      "detect_model failed: " + (r.stdout or "") + (r.stderr or ""))
-            print("[FAIL] 未能探测到板上型号，下载中止。cable 输出：")
-            print((r.stdout or "").strip() or "(无输出)")
+            jtag._log(
+                session,
+                "transactions.log",
+                "detect_model failed: " + (r.stdout or "") + (r.stderr or ""),
+            )
+            print("[FAIL] Could not detect board model, download aborted. cable output:")
+            print((r.stdout or "").strip() or "(no output)")
             sys.exit(1)
         model = m.group(1)
-        print(f"[OK] 板上型号: {model}")
+        print(f"[OK] Board model: {model}")
         jtag._log(session, "transactions.log", f"model={model}")
 
         # cable.exe prints errors but still exits 0 — scan the output
         cmd = [cable_exe, "--sealion", bin_path, "--model", model, "--Burst"]
         jtag._log(session, "transactions.log", "cmd: " + " ".join(cmd))
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True,
-                                  errors="replace", timeout=300)
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, errors="replace", timeout=300
+            )
         except subprocess.TimeoutExpired:
-            print("Error: 下载超时（300s）——JTAG 连接异常，中止。")
+            print("Error: download timed out (300s)—JTAG connection abnormal, aborting.")
             sys.exit(1)
         out = (proc.stdout or "") + (proc.stderr or "")
         jtag._log(session, "cable_output.txt", out)
-        has_error = any(re.search(r"\b(error|fail(?:ed)?)\b\s*[:：]", ln, re.I)
-                        for ln in out.splitlines())
+        has_error = any(
+            re.search(r"\b(error|fail(?:ed)?)\b\s*[:" + _FW_COLON + r"]", ln, re.I)
+            for ln in out.splitlines()
+        )
         if proc.returncode != 0 or has_error:
-            print(f"[FAIL] 下载失败 (exit {proc.returncode})。cable 输出尾部：")
+            print(f"[FAIL] Download failed (exit {proc.returncode}). cable output tail:")
             for ln in out.splitlines()[-15:]:
                 print("  " + ln)
-            print(f"       会话日志: {session}")
+            print(f"       session log: {session}")
             sys.exit(1)
 
-    stamp = {"bin": bin_path, "bin_sha256": h, "build_id": manifest["build_id"],
-             "model": model, "time": time.time(), "violation_ok": violated}
+    stamp = {
+        "bin": bin_path,
+        "bin_sha256": h,
+        "build_id": manifest["build_id"],
+        "model": model,
+        "time": time.time(),
+        "violation_ok": violated,
+    }
     stamp_path = os.path.join(proj["hqins_dir"], "hq_import", ".programmed_stamp")
     with open(stamp_path, "w", encoding="utf-8") as f:
         json.dump(stamp, f, indent=2)
     jtag.write_report(session, "program.json", stamp)
-    print(f"[OK] Programmed build {manifest['build_id']} -> {os.path.basename(bin_path)} "
-          f"(sha256 {h[:12]}..., model {model})")
-    print(f"     会话日志: {session}")
+    print(
+        f"[OK] Programmed build {manifest['build_id']} -> {os.path.basename(bin_path)} "
+        f"(sha256 {h[:12]}..., model {model})"
+    )
+    print(f"     session log: {session}")
 
 
 def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
@@ -2016,35 +2332,41 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
             if not ln:
                 continue
             if ln.startswith("$WORK_DIR$"):
-                ln = wdir + "/" + ln[len("$WORK_DIR$"):]
+                ln = wdir + "/" + ln[len("$WORK_DIR$") :]
             elif ln.startswith("$WORK_DIR"):
-                ln = wdir + "/" + ln[len("$WORK_DIR"):]
+                ln = wdir + "/" + ln[len("$WORK_DIR") :]
             elif not os.path.isabs(ln):
                 ln = os.path.join(proj["work_dir"], ln)
             if os.path.isfile(ln) and os.path.getmtime(ln) > netlist_mtime:
                 newer += 1
         if newer:
-            print(f"Warning: 有 {newer} 个源文件比 hq_import_with_bscan.v 新——"
-                  f"-run 只实现现有插桩网表，不会重新探针插入（板上将是旧逻辑）。")
-            print("         先执行 hqbuddy -insight -refresh 重建网表"
-                  "（自动重插桩刷新信号库，信号选择保留）。")
+            print(
+                f"Warning: {newer} source file(s) are newer than hq_import_with_bscan.v—"
+                f"-run only implements the existing instrumented netlist and does not re-instrument probes (the board would get old logic)."
+            )
+            print(
+                "         Run hqbuddy -insight -refresh first to rebuild the netlist"
+                " (re-instruments and refreshes the signal library, keeping signal selections)."
+            )
 
-    # insight 流程必须产出 .bin（下载验收用）。GUI 新建工程 BGEN_1/2 常为
-    # false（只出 .bit），这里自动打开并写回 .hqprj。
+    # insight flows must produce a .bin (for download acceptance). GUI-created projects often have BGEN_1/2
+    # false (producing only .bit); enable them here and write back to .hqprj.
     _hqprj_lines = open(proj["hqprj"], encoding="utf-8", errors="replace").read().splitlines()
     _changed = False
     _out_lines = []
     for _ln in _hqprj_lines:
         if _ln.startswith("BGEN_1=false"):
-            _out_lines.append("BGEN_1=true"); _changed = True
+            _out_lines.append("BGEN_1=true")
+            _changed = True
         elif _ln.startswith("BGEN_2=false"):
-            _out_lines.append("BGEN_2=true"); _changed = True
+            _out_lines.append("BGEN_2=true")
+            _changed = True
         else:
             _out_lines.append(_ln)
     if _changed:
         with open(proj["hqprj"], "w", encoding="utf-8") as _f:
             _f.write(chr(10).join(_out_lines) + chr(10))
-        print("[i] 已在 .hqprj 中开启 BGEN_1/BGEN_2（insight 流程需要产出 .bin）")
+        print("[i] Enabled BGEN_1/BGEN_2 in .hqprj (insight flow requires a .bin)")
     tcl = f"run_hqprj2hqins_flow {{{_tcl_path(proj['hqprj'])}}}\nexit\n"
     with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False, encoding="gbk") as f:
         f.write(tcl)
@@ -2060,29 +2382,32 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
     proc = subprocess.Popen([hqfpga_exe, "-cmd", tcl_path], cwd=proj["work_dir"])
 
     def reap_downloader(hq_pid: int):
-        ps = ("$dn = Get-CimInstance Win32_Process -Filter \"Name='hqdnload.exe'\";"
-              "$alive = @(Get-Process -ErrorAction SilentlyContinue | "
-              "Select-Object -ExpandProperty Id);"
-              "foreach ($p in $dn) {"
-              f"  if ($p.ParentProcessId -eq {hq_pid} "
-              "  -or -not ($alive -contains $p.ParentProcessId)) "
-              "  { Write-Output $p.ProcessId } }")
+        ps = (
+            "$dn = Get-CimInstance Win32_Process -Filter \"Name='hqdnload.exe'\";"
+            "$alive = @(Get-Process -ErrorAction SilentlyContinue | "
+            "Select-Object -ExpandProperty Id);"
+            "foreach ($p in $dn) {"
+            f"  if ($p.ParentProcessId -eq {hq_pid} "
+            "  -or -not ($alive -contains $p.ParentProcessId)) "
+            "  { Write-Output $p.ProcessId } }"
+        )
         while os.path.isfile(tcl_path):
             try:
-                r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                                   capture_output=True, text=True, timeout=15)
-                pids = [ln.strip() for ln in (r.stdout or "").splitlines()
-                        if ln.strip().isdigit()]
+                r = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                pids = [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip().isdigit()]
                 for pid in pids:
-                    subprocess.run(["taskkill", "/PID", pid, "/F"],
-                                   capture_output=True, timeout=15)
+                    subprocess.run(["taskkill", "/PID", pid, "/F"], capture_output=True, timeout=15)
                     print("[i] Auto-closed hqdnload window spawned by the flow.")
             except Exception:
                 pass
             time.sleep(2)
 
-    watcher = threading.Thread(target=reap_downloader, args=(proc.pid,),
-                               daemon=True)
+    watcher = threading.Thread(target=reap_downloader, args=(proc.pid,), daemon=True)
     watcher.start()
     try:
         wait_process(proc)
@@ -2092,22 +2417,25 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
         except OSError:
             pass
     if proc.returncode != 0:
-        print(f"Error: hqfpga.exe 流程失败（code {proc.returncode}）。")
+        print(f"Error: hqfpga.exe flow failed (code {proc.returncode}).")
         sys.exit(1)
     # The flow can exit 0 even when implementation fails (e.g. JTAG capacity
     # overflow); only a fresh instrumented bitstream counts as success.
     # The bin is named after the .hqprj (not the top module).
     prj_stem = os.path.splitext(os.path.basename(proj["hqprj"]))[0]
-    bin_candidates = glob.glob(os.path.join(proj["hqins_dir"], "hq_import",
-                                             "hqins_impl", "*.bin"))
+    bin_candidates = glob.glob(os.path.join(proj["hqins_dir"], "hq_import", "hqins_impl", "*.bin"))
     fresh = [b for b in bin_candidates if os.path.getmtime(b) >= flow_start]
     if not fresh:
         if require_bin:
-            print(f"Error: flow reported success but no fresh instrumented bitstream "
-                  f"was produced under hqins_run/hq_import/hqins_impl/ (checked for "
-                  f"{prj_stem}.bin). Check the reports there (place/route errors).")
+            print(
+                f"Error: flow reported success but no fresh instrumented bitstream "
+                f"was produced under hqins_run/hq_import/hqins_impl/ (checked for "
+                f"{prj_stem}.bin). Check the reports there (place/route errors)."
+            )
             sys.exit(1)
-        print("Note: 本次流程未产出新的插桩 bit——-xpn -from_src 只需布线结果，继续导出 XPN。")
+        print(
+            "Note: this flow produced no new instrumented bit—xpn -from_src only needs routing results; continuing XPN export."
+        )
     if fresh:
         stamp_dir = os.path.join(proj["hqins_dir"], "hq_import")
         with open(os.path.join(stamp_dir, ".bit_stamp"), "w") as sf:
@@ -2116,16 +2444,15 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
         # -add/-del since the last -run (stale signal set => misplaced data view)
         info = _load_signal_info(proj)
         if info is not None:
-            sigs = sorted(f"{s['name']}:{s['msb']}:{s['lsb']}"
-                          for s in _collect_signals(info))
+            sigs = sorted(f"{s['name']}:{s['msb']}:{s['lsb']}" for s in _collect_signals(info))
             with open(os.path.join(stamp_dir, ".bit_signals"), "w") as sf:
                 sf.write("\n".join(sigs))
 
-    # 常量探针预警：扫描实现目录的 log，报告被综合器常量折叠的探针信号
+    # constant-probe warning: scan implementation-dir logs for probe signals constant-folded by the synthesizer
     impl_dir = os.path.join(proj["hqins_dir"], "hq_import", "hqins_impl")
     const_probes: set = set()
     # -xpn -ins -from_src path: the flow may exit 0 without creating hqins_impl
-    for log_name in (os.listdir(impl_dir) if os.path.isdir(impl_dir) else []):
+    for log_name in os.listdir(impl_dir) if os.path.isdir(impl_dir) else []:
         if not log_name.endswith(".log"):
             continue
         log_path = os.path.join(impl_dir, log_name)
@@ -2143,9 +2470,13 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
         for m in re.finditer(r"(\S+)\s+to constant ZERO", log_txt):
             const_probes.add(m.group(1))
     if const_probes:
-        print(f"\n⚠ 常量探针预警：{len(const_probes)} 个探针信号被综合器常量折叠，")
-        print("  这些信号的任何触发条件都不会命中（探针陷阱）。")
-        print("  建议：改用寄存器型信号做触发，或对目标信号加 (* keep *) 属性。")
+        print(
+            f"\n⚠ Constant-probe warning: {len(const_probes)} probe signal(s) were constant-folded by the synthesizer,"
+        )
+        print("  No trigger condition on these signals will ever hit (probe trap).")
+        print(
+            "  Suggestion: trigger on a register-type signal, or add a (* keep *) attribute to the target signal."
+        )
         for p in sorted(const_probes):
             base = p.split("/")[-1].split("__INS")[0] if "__INS" in p else p
             print(f"    - {base}")
@@ -2156,7 +2487,7 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
 def run_refresh(proj: dict) -> None:
     """Handle 'hqbuddy -insight -refresh': in-place rebuild of insight_ip.v and
     hq_import_with_bscan.v while keeping every probe selection and armed trigger
-    condition (CLI equivalent of clicking 保存 in the HqInsight GUI).
+    condition (CLI equivalent of clicking Save in the HqInsight GUI).
 
     ALWAYS re-runs hq_impor_t.tcl (rtl.elaborate -insight) first to refresh the
     signal database: the -new_rtl writer consumes the DB that elaborate seeds,
@@ -2170,11 +2501,15 @@ def run_refresh(proj: dict) -> None:
     restored = _restore_gui_samples(proj, sig_info, la_info)
     la_list = la_info.get("la_list", [])
     if not la_list or not any(la_list[0].get(k) for k in ("s_list", "t_list", "st_list")):
-        print("Error: .hqins 中没有任何信号选择——先 -insight -add（或 GUI 选好信号）再 -refresh。")
+        print(
+            "Error: no signal selection in .hqins—first run -insight -add (or select signals in the GUI), then -refresh."
+        )
         sys.exit(1)
 
     if not (la_list[0].get("t_list") or la_list[0].get("st_list")):
-        print("Error: 仅采样工程不能生成调试核，请先添加 -type both 或 trigger 信号。")
+        print(
+            "Error: a sample-only project cannot generate a debug core; add a -type both or trigger signal first."
+        )
         sys.exit(1)
     tcl = os.path.join(proj["hqins_dir"], "hq_impor_t.tcl")
     if not os.path.isfile(tcl):
@@ -2186,37 +2521,38 @@ def run_refresh(proj: dict) -> None:
     # Precise check: every absolute vfile in the tcl must be present in the
     # .hqins [PROJECT FILES] resolved against THIS project dir; a copy's tcl
     # points at the original tree which the .hqins macros resolve elsewhere.
-    work = os.path.normcase(os.path.normpath(proj["work_dir"]))
     prj_files = set()
     for pf in _vfiles_from_hqins(proj):
         prj_files.add(os.path.normcase(os.path.normpath(pf)))
     outside = []
     for ln in open(tcl, "r", encoding="utf-8", errors="replace"):
         ln = ln.strip()
-        m = re.match(r'^lappend vfiles \{([A-Za-z]:[/\\][^}]*)\}$', ln)
+        m = re.match(r"^lappend vfiles \{([A-Za-z]:[/\\][^}]*)\}$", ln)
         if not m:
             continue
         p_ = os.path.normcase(os.path.normpath(m.group(1)))
         if p_ not in prj_files:
             outside.append(m.group(1))
     if outside:
-        print("Error: hqins_run 的 import TCL 内嵌了本工程之外的源文件路径"
-              "（工程被复制过？）——")
-        print("       本次 refresh 会读原树源文件并把产物写穿过去，已拒绝。")
-        print("       恢复：删除 hqins_run/ 后重新 -insight -init/-add/-refresh。")
+        print(
+            "Error: hqins_run's import TCL embeds source file paths outside this project"
+            " (was the project copied?)—"
+        )
+        print(
+            "       This refresh would read the original tree's sources and write artifacts through to it; refused."
+        )
+        print("       To recover: delete hqins_run/ and re-run -insight -init/-add/-refresh.")
         for ln in outside[:3]:
-            print(f"       例: {ln}")
+            print(f"       e.g. {ln}")
         sys.exit(1)
     print("[1/2] Refreshing signal database (rtl.elaborate -insight) ...")
-    proc = subprocess.Popen([version["hqfpga_path"], "-cmd", tcl],
-                            cwd=proj["work_dir"])
+    proc = subprocess.Popen([version["hqfpga_path"], "-cmd", tcl], cwd=proj["work_dir"])
     wait_process(proc)
     if proc.returncode != 0:
         print("Error: signal-database re-elaborate failed.")
         print("[FAIL] refresh")
         sys.exit(1)
-    dump = os.path.join(proj["hqins_dir"], "hq_import",
-                        "hq_import_parser_staticelab_dump.json")
+    dump = os.path.join(proj["hqins_dir"], "hq_import", "hq_import_parser_staticelab_dump.json")
     if not os.path.isfile(dump):
         print("Error: re-elaborate produced no signal database.")
         print("[FAIL] refresh")
@@ -2230,7 +2566,9 @@ def run_refresh(proj: dict) -> None:
     print("[1/2] Signal database refreshed (probe selections kept).")
 
     if restored or not os.path.isfile(proj["ddf"]):
-        print("[i] 已恢复采样信号或 .ddf 缺失——按 .hqins 重建（触发条件已重置，稍后请重新 -trig）。")
+        print(
+            "[i] restored sample signals or .ddf missing—rebuilt from .hqins (trigger conditions reset; re-run -trig later)."
+        )
         _write_ddf_from_la(proj, la_info)
     print("[2/2] Rebuilding insight_ip.v + hq_import_with_bscan.v ...")
     _rebuild_instrumented(proj, sig_new, la_info)
@@ -2238,7 +2576,9 @@ def run_refresh(proj: dict) -> None:
     la = la_info["la_list"][0]
     n_probes = len(la["s_list"]) + len(la["t_list"]) + len(la["st_list"])
     print(f"[OK] Instrumented artifacts rebuilt ({n_probes} probe signal(s) preserved): {netlist}")
-    print("Tip: 板上生效需 -insight -run 重新实现并下载（-run 只实现网表，不会重新探针插入）。")
+    print(
+        "Tip: to take effect on the board, re-implement and download with -insight -run (-run only implements the netlist and does not re-instrument probes)."
+    )
 
 
 # --- Signal selection (-init/-ls/-add/-del) ---
@@ -2301,13 +2641,13 @@ HqInsight
 100
 
 [TOP MODULE NAME]
-{proj['top']}
+{proj["top"]}
 
 [FPGA DEVICE NAME]
-{proj['family']}
+{proj["family"]}
 
 [FPGA DEVICE DIE]
-{proj['die']}
+{proj["die"]}
 """
 
 
@@ -2319,37 +2659,48 @@ def _check_import_root(proj, path):
                 root = line.split(None, 2)[2].strip().strip(b'{}"')
                 for encoding in ("utf-8", "gbk"):
                     decoded = root.decode(encoding, errors="replace")
-                    if os.path.normcase(os.path.normpath(decoded)) == os.path.normcase(proj["work_dir"]):
+                    if os.path.normcase(os.path.normpath(decoded)) == os.path.normcase(
+                        proj["work_dir"]
+                    ):
                         return
-                print(f"Error: 导入脚本的 WORK_DIR 与当前工程不一致，请在副本中重新初始化：{path}")
+                print(
+                    f"Error: import script WORK_DIR does not match the current project; re-initialize in a copy: {path}"
+                )
                 sys.exit(1)
 
 
 def _write_import_tcls(proj: dict, vfiles: list) -> None:
     """Write hq_impor_t.tcl / hq_impor_new_rtl.tcl into hqins_run/ (GUI equivalents)."""
     wdir = proj["work_dir"].replace(os.sep, "/")
+
     def literal(path):
         return path if re.fullmatch(r"[\w:./-]+", path) else "{" + path + "}"
 
     def source(path):
-        if path.startswith(wdir + "/") and re.fullmatch(r"[\w./-]+", path[len(wdir):]):
-            return "$WORK_DIR" + path[len(wdir):]
+        if path.startswith(wdir + "/") and re.fullmatch(r"[\w./-]+", path[len(wdir) :]):
+            return "$WORK_DIR" + path[len(wdir) :]
         return literal(path)
 
     lines = "\n".join(f"lappend vfiles {source(f)}" for f in vfiles)
     base = f"""set WORK_DIR {literal(wdir)}
 set vfiles {{}}
 {lines}
-dv.setup -synlib_only {proj['family']}
+dv.setup -synlib_only {proj["family"]}
 rtl.analyze $vfiles
 """
-    t = base.replace("\ndv.setup ", "\n\ndv.setup ") + f"""rtl.srcfiles.list -print -o> $WORK_DIR/hqins_run/hq_srcfile.f
-rtl.elaborate -top {proj['top']} -insight $WORK_DIR/hqins_run/hq_import.hqins
+    t = (
+        base.replace("\ndv.setup ", "\n\ndv.setup ")
+        + f"""rtl.srcfiles.list -print -o> $WORK_DIR/hqins_run/hq_srcfile.f
+rtl.elaborate -top {proj["top"]} -insight $WORK_DIR/hqins_run/hq_import.hqins
 exit
 """
-    new_rtl = base + f"""rtl.elaborate -top {proj['top']} -new_rtl $WORK_DIR/hqins_run/hq_import.hqins
+    )
+    new_rtl = (
+        base
+        + f"""rtl.elaborate -top {proj["top"]} -new_rtl $WORK_DIR/hqins_run/hq_import.hqins
 exit
 """
+    )
     with open(os.path.join(proj["hqins_dir"], "hq_impor_t.tcl"), "w", encoding="gbk") as f:
         f.write(t)
     with open(os.path.join(proj["hqins_dir"], "hq_impor_new_rtl.tcl"), "w", encoding="utf-8") as f:
@@ -2366,14 +2717,14 @@ def _vfiles_from_hqins(proj: dict) -> list:
         if not f:
             continue
         if f.startswith("$WORK_DIR$"):
-            f = wdir + "/" + f[len("$WORK_DIR$"):]
+            f = wdir + "/" + f[len("$WORK_DIR$") :]
         elif f.startswith("$WORK_DIR"):
-            f = wdir + "/" + f[len("$WORK_DIR"):]
+            f = wdir + "/" + f[len("$WORK_DIR") :]
         elif not os.path.isabs(f):
             f = wdir + "/" + f
         out.append(f)
     if not out:
-        print("Error: .hqins [PROJECT FILES] 为空，无法重建 import TCL。")
+        print("Error: .hqins [PROJECT FILES] is empty; cannot rebuild import TCL.")
         sys.exit(1)
     return out
 
@@ -2388,31 +2739,58 @@ def _dump_metadata(dump_path: str) -> dict:
     with open(dump_path, "r", encoding="utf-8") as f:
         modules = json.load(f).get("modules", [])
     definitions = {m["module"]["name"]: m["module"]["first_line"] for m in modules}
-    groups = ("normal_signals", "two_packed_array_signals", "one_packed_one_unpacked_array_signals",
-              "one_unpacked_array_signals", "two_unpacked_array_signals")
-    module_signals_name = [{"module_name": m["module"]["name"],
-                            "signal_list": [s["name"] for k in groups for s in m.get(k, [])]}
-                           for m in modules]
-    sub_module_inst_list = [{"module_name": m["module"]["name"],
-                             "submod_list": [i["mod_name"] for i in m["module"].get("inst_mod", [])],
-                             "subinst_list": [i["inst_name"] for i in m["module"].get("inst_mod", [])]}
-                            for m in modules]
+    groups = (
+        "normal_signals",
+        "two_packed_array_signals",
+        "one_packed_one_unpacked_array_signals",
+        "one_unpacked_array_signals",
+        "two_unpacked_array_signals",
+    )
+    module_signals_name = [
+        {
+            "module_name": m["module"]["name"],
+            "signal_list": [s["name"] for k in groups for s in m.get(k, [])],
+        }
+        for m in modules
+    ]
+    sub_module_inst_list = [
+        {
+            "module_name": m["module"]["name"],
+            "submod_list": [i["mod_name"] for i in m["module"].get("inst_mod", [])],
+            "subinst_list": [i["inst_name"] for i in m["module"].get("inst_mod", [])],
+        }
+        for m in modules
+    ]
     expanded_module_inst = []
     for m in modules:
         inst_mod = m["module"].get("inst_mod", [])
         if not inst_mod or all(i.get("mod_property") == "blackbox" for i in inst_mod):
             continue
-        expanded_module_inst.append({
-            "module_name": m["module"]["name"],
-            "inst_list": [{"disp_mod_name": i["mod_name"], "orig_mod_name": i["mod_name"],
-                           "disp_inst_name": i["inst_name"], "orig_inst_name": i["inst_name"],
-                           "is_array": "[" in i["inst_name"], "msb": -1, "lsb": -1,
-                           "array_idx": -1, "line_num": definitions.get(i["mod_name"], i["first_line"])}
-                          for i in inst_mod]})
-    return {"sub_module_inst_list": sub_module_inst_list,
-            "module_signals_name": module_signals_name,
-            "expanded_module_inst": expanded_module_inst,
-            "module_to_orig_map": []}
+        expanded_module_inst.append(
+            {
+                "module_name": m["module"]["name"],
+                "inst_list": [
+                    {
+                        "disp_mod_name": i["mod_name"],
+                        "orig_mod_name": i["mod_name"],
+                        "disp_inst_name": i["inst_name"],
+                        "orig_inst_name": i["inst_name"],
+                        "is_array": "[" in i["inst_name"],
+                        "msb": -1,
+                        "lsb": -1,
+                        "array_idx": -1,
+                        "line_num": definitions.get(i["mod_name"], i["first_line"]),
+                    }
+                    for i in inst_mod
+                ],
+            }
+        )
+    return {
+        "sub_module_inst_list": sub_module_inst_list,
+        "module_signals_name": module_signals_name,
+        "expanded_module_inst": expanded_module_inst,
+        "module_to_orig_map": [],
+    }
 
 
 def _preflight_check(proj: dict) -> None:
@@ -2428,33 +2806,35 @@ def _preflight_check(proj: dict) -> None:
 
     info = parse_hqprj(hqprj)
     fields = info["fields"]
-    file_src = info["sources"]        # resolved; FILE_SRC=NONE skipped
+    file_src = info["sources"]  # resolved; FILE_SRC=NONE skipped
     file_disabled = info["disabled"]
 
     if not fields.get("TOP_MODULE"):
-        issues.append("TOP_MODULE 为空——请用 `hqbuddy -set_top <模块名>` 设置顶层")
+        issues.append("TOP_MODULE is empty—set the top module with `hqbuddy -set_top <module>`")
     if fields.get("TOP_MODULE") and not re.search(r"^\d+$", fields.get("STEP_CURR", "0")):
         pass  # normal
     # FILE_TC/FILE_PC live in the dedicated parser lists, never in `fields` —
     # a fields.get("FILE_PC") probe would misreport every project that HAS a
     # UPC as FILE_PC=NONE
     if fields.get("IS_PC_AUTO_CONS", "false") == "false" and not info["pc"]:
-        warns.append("无管脚约束文件（FILE_PC=NONE）——bitgen 阶段会报 BIT-11")
+        warns.append("no pin constraint file (FILE_PC=NONE)—bitgen will report BIT-11")
 
     for f in file_src:
         if not os.path.isfile(f):
-            issues.append(f"FILE_SRC 文件不存在: {f}")
+            issues.append(f"FILE_SRC file does not exist: {f}")
     for f in file_disabled:
         if not os.path.isfile(f):
-            warns.append(f"FILE_SRC_DISABLED 文件不存在: {f}")
+            warns.append(f"FILE_SRC_DISABLED file does not exist: {f}")
 
-    # _sim.v / testbench 文件不应出现在 FILE_SRC（会引发 SFE-E-58 重复声明）
+    # _sim.v / testbench files should not appear in FILE_SRC (causes SFE-E-58 duplicate declaration)
     for f in file_src + file_disabled:
         base = os.path.basename(f)
         if "_sim.v" in base or "tb_" in base:
-            warns.append(f"源文件疑似 testbench/仿真模型: {base}（可能引发重复声明错误）")
+            warns.append(
+                f"source file looks like testbench/simulation model: {base} (may cause duplicate declaration error)"
+            )
 
-    # .hqip 器件一致性
+    # .hqip device consistency
     hqips = glob.glob(os.path.join(proj["work_dir"], "**", "*.hqip"), recursive=True)
     die = fields.get("DIE", "")
     for h in hqips:
@@ -2465,18 +2845,20 @@ def _preflight_check(proj: dict) -> None:
                     # .hqip device carries the full part (package/speed suffix)
                     # while DIE is the bare die — match either direction
                     if dev and die and dev != die and dev not in die and die not in dev:
-                        warns.append(f"IP 器件不匹配: {os.path.basename(h)} device={dev} != DIE={die}")
+                        warns.append(
+                            f"IP device mismatch: {os.path.basename(h)} device={dev} != DIE={die}"
+                        )
                     break
         except OSError:
             pass
 
     if issues:
-        print("Pre-flight 检查发现问题（必须修复才能 -init）：")
+        print("Pre-flight check found problems (must fix before -init):")
         for i, msg in enumerate(issues, 1):
             print(f"  {i}. {msg}")
         sys.exit(1)
     if warns:
-        print("Pre-flight 警告（不阻塞，但可能影响后续流程）：")
+        print("Pre-flight warnings (non-blocking, but may affect later flow):")
         for w in warns:
             print(f"  ⚠ {w}")
 
@@ -2488,10 +2870,14 @@ def run_init(proj: dict, force: bool = False, *, log=None) -> None:
     # selections inside.  Refuse unless explicitly forced (GUI-equivalent is
     # deleting the HqInsight project first).
     if os.path.isfile(proj["hqins"]) and not force:
-        print(f"Error: HqInsight 工程已存在: {proj['hqins']}——重复 -init 会清空已登记的"
-              "信号选择与触发条件。")
-        print("       改了 RTL/IP 请用 -insight -refresh；确认要清空重来请删除 hqins_run/"
-              " 或加 --force。")
+        print(
+            f"Error: HqInsight project already exists: {proj['hqins']}—repeating -init will clear registered"
+            " signal selections and trigger conditions."
+        )
+        print(
+            "       For RTL/IP changes use -insight -refresh; to confirm clearing and starting over delete hqins_run/"
+            " or add --force."
+        )
         sys.exit(1)
 
     _preflight_check(proj)
@@ -2511,8 +2897,9 @@ def run_init(proj: dict, force: bool = False, *, log=None) -> None:
         f.write(_initial_hqins(proj, vfiles))
 
     tcl_path = os.path.join(proj["hqins_dir"], "hq_impor_t.tcl")
-    proc = subprocess.Popen([hqfpga_exe, "-cmd", tcl_path],
-                            cwd=proj["work_dir"], stdout=log, stderr=log)
+    proc = subprocess.Popen(
+        [hqfpga_exe, "-cmd", tcl_path], cwd=proj["work_dir"], stdout=log, stderr=log
+    )
     wait_process(proc)
     if proc.returncode != 0:
         print(f"Error: elaborate failed (code {proc.returncode}).")
@@ -2537,7 +2924,7 @@ def _load_dump_json(proj: dict) -> list:
     """Load the elaborate signal database; returns the modules list."""
     dump = os.path.join(proj["hqins_dir"], "hq_import", "hq_import_parser_staticelab_dump.json")
     if not os.path.isfile(dump):
-        print("Error: 找不到信号数据库——请先执行 -insight -init。")
+        print("Error: signal database not found—run -insight -init first.")
         sys.exit(1)
     with open(dump, "r", encoding="utf-8") as f:
         return json.load(f).get("modules", [])
@@ -2570,13 +2957,15 @@ def _signal_catalog(proj: dict) -> list:
         if top_mod and m is not top_mod and not hier:
             continue  # Uninstantiated parameter templates have no probe endpoint.
         for sig in m.get("normal_signals", []):
-            catalog.append({
-                "module": mod_name,
-                "name": sig["name"],
-                "msb": sig.get("range_msb", 0),
-                "lsb": sig.get("range_lsb", 0),
-                "hier": f"{proj['top']}/{hier}" if hier else proj["top"],
-            })
+            catalog.append(
+                {
+                    "module": mod_name,
+                    "name": sig["name"],
+                    "msb": sig.get("range_msb", 0),
+                    "lsb": sig.get("range_lsb", 0),
+                    "hier": f"{proj['top']}/{hier}" if hier else proj["top"],
+                }
+            )
     return catalog
 
 
@@ -2588,7 +2977,7 @@ def list_signals(proj: dict, keyword: str | None) -> None:
     # whole bus
     sel = {}
     info = _load_signal_info(proj)
-    for s in (_collect_signals(info) if info else []):
+    for s in _collect_signals(info) if info else []:
         sel[(s["module"], s["name"])] = s
     if keyword:
         kw = keyword.lower()
@@ -2599,9 +2988,12 @@ def list_signals(proj: dict, keyword: str | None) -> None:
         s = sel.get((c["module"], c["name"]))
         mark = "*" if s else " "
         note = ""
-        if s and s.get("slice_msb") is not None \
-                and (s["slice_msb"], s["slice_lsb"]) != (c["msb"], c["lsb"]):
-            note = f"  (已选切片 [{s['slice_msb']}:{s['slice_lsb']}])"
+        if (
+            s
+            and s.get("slice_msb") is not None
+            and (s["slice_msb"], s["slice_lsb"]) != (c["msb"], c["lsb"])
+        ):
+            note = f"  (selected slice [{s['slice_msb']}:{s['slice_lsb']}])"
         print(f" {mark} {c['name']}[{width}b]  module={c['module']}  {c['hier']}{note}")
 
 
@@ -2617,7 +3009,7 @@ _VALID_DEPTHS = {256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536}
 
 
 def set_sample_params(proj: dict, args: list) -> None:
-    """Handle '-insight -depth N [-windows W] [-level L]' (GUI 采样参数 dialog).
+    """Handle '-insight -depth N [-windows W] [-level L]' (GUI sampling parameters dialog).
 
     Writes [MEMORY DEPTH INFO]/[TRIGGER MULTI-WINDOW]/[TRIGGER LEVEL] (keys
     '0_LA:*' per LA_0).  Depth/windows are storage-architecture properties:
@@ -2656,7 +3048,7 @@ def set_sample_params(proj: dict, args: list) -> None:
                 print(f"Error: -level expects an integer, got: {args[i + 1]}")
                 sys.exit(1)
             i += 2
-        elif args[i] == '-position' and i + 1 < len(args):
+        elif args[i] == "-position" and i + 1 < len(args):
             try:
                 position = int(args[i + 1])
             except ValueError:
@@ -2694,12 +3086,16 @@ def set_sample_params(proj: dict, args: list) -> None:
     offset = section_value("TRIGGER POSITION", "128")
     max_pos = new_depth // new_windows - 5
     if position is not None and not (0 <= position <= max_pos):
-        print(f"Error: -position {position} 对 depth={new_depth}/windows={new_windows} "
-              f"非法（要求 0 <= pos <= {max_pos}）。")
+        print(
+            f"Error: -position {position} is invalid for depth={new_depth}/windows={new_windows} "
+            f"(requires 0 <= pos <= {max_pos})."
+        )
         sys.exit(1)
     if position is None and offset > max_pos:
-        print(f"Error: 当前触发位置 {offset} 对 depth={new_depth}/windows={new_windows} "
-              f"非法（要求 0 <= pos <= {max_pos}）。先用 -position 调整触发位置或减小窗口数。")
+        print(
+            f"Error: current trigger position {offset} is invalid for depth={new_depth}/windows={new_windows} "
+            f"(requires 0 <= pos <= {max_pos}). Use -position to adjust the trigger position or reduce windows first."
+        )
         sys.exit(1)
 
     changes = []
@@ -2719,10 +3115,8 @@ def set_sample_params(proj: dict, args: list) -> None:
         m = re.search(r"<offset>(\d+)</offset>", ddf_txt)
         ddf_offset = int(m.group(1)) if m else None
 
-    depth_pending = (depth is not None
-                     and (depth != cur_depth or depth != ddf_depth))
-    windows_pending = (windows is not None
-                       and (windows != cur_windows or windows != ddf_windows))
+    depth_pending = depth is not None and (depth != cur_depth or depth != ddf_depth)
+    windows_pending = windows is not None and (windows != cur_windows or windows != ddf_windows)
     if depth is not None and depth_pending:
         sections["MEMORY DEPTH INFO"] = [f"0_LA:{depth}"]
         changes.append(f"depth={depth}")
@@ -2752,16 +3146,20 @@ def set_sample_params(proj: dict, args: list) -> None:
             ddf_txt = re.sub(r"<depth>\d+</depth>", f"<depth>{depth}</depth>", ddf_txt, count=1)
             ddf_changed = True
         if windows is not None and ddf_windows != windows:
-            ddf_txt = re.sub(r"<window_num>\d+</window_num>",
-                             f"<window_num>{windows}</window_num>", ddf_txt, count=1)
+            ddf_txt = re.sub(
+                r"<window_num>\d+</window_num>",
+                f"<window_num>{windows}</window_num>",
+                ddf_txt,
+                count=1,
+            )
             ddf_changed = True
         if level is not None and ddf_level != level:
-            ddf_txt = re.sub(r"<level>\d+</level>",
-                             f"<level>{level}</level>", ddf_txt, count=1)
+            ddf_txt = re.sub(r"<level>\d+</level>", f"<level>{level}</level>", ddf_txt, count=1)
             ddf_changed = True
         if position is not None and ddf_offset != position:
-            ddf_txt = re.sub(r"<offset>\d+</offset>",
-                             f"<offset>{position}</offset>", ddf_txt, count=1)
+            ddf_txt = re.sub(
+                r"<offset>\d+</offset>", f"<offset>{position}</offset>", ddf_txt, count=1
+            )
             ddf_changed = True
         if ddf_changed:
             with open(proj["ddf"], "w", encoding="utf-8", newline="") as f:
@@ -2769,8 +3167,10 @@ def set_sample_params(proj: dict, args: list) -> None:
             changes.append("ddf synced")
     print(f"[OK] Sampling parameters set: {', '.join(changes)}")
     if changed_storage:
-        print("Tip: depth/windows 是存储架构属性——必须 -insight -run 重新生成插桩 "
-              "bitstream 并重新下载后生效；否则 capture 读数错位。")
+        print(
+            "Tip: depth/windows are storage-architecture properties—you must run -insight -run to regenerate the instrumented "
+            "bitstream and re-download for them to take effect; otherwise capture reads misaligned."
+        )
 
 
 def _append_la_probe(la_info, catalog, clk_name, sig, stype):
@@ -2779,25 +3179,53 @@ def _append_la_probe(la_info, catalog, clk_name, sig, stype):
     la_list = la_info.setdefault("la_list", [])
     la = la_list[0] if la_list else None
     if la is None:
-        la = {"clk_list": [], "data_in_order": [], "s_list": [], "st_list": [],
-              "t_list": [], "trig_in_order": []}
+        la = {
+            "clk_list": [],
+            "data_in_order": [],
+            "s_list": [],
+            "st_list": [],
+            "t_list": [],
+            "trig_in_order": [],
+        }
         la_list.append(la)
-    clk_sig = next((c for c in catalog if c["name"] == clk_name
-                    and (c["module"] == sig["module"] or c["module"].split("[")[0] == sig["module"].split("[")[0])), None)
+    clk_sig = next(
+        (
+            c
+            for c in catalog
+            if c["name"] == clk_name
+            and (
+                c["module"] == sig["module"]
+                or c["module"].split("[")[0] == sig["module"].split("[")[0]
+            )
+        ),
+        None,
+    )
     if clk_sig is None:
-        # 时钟常在顶层而首个信号在子模块：按名在任意模块解析（存在性校验只按名做过）。
-        # clk_list 必须记时钟自己所在模块，否则 ddf refclk 网名错误。clk_module_name
-        # （module_sample_list）保持 GUI 语义记首个信号模块，不受影响。
+        # The clock is often at top while the first signal is in a submodule: resolve by name across modules (existence was validated by name only).
+        # clk_list must record the clock's own module, otherwise the ddf refclk net name is wrong. clk_module_name
+        # (module_sample_list) keeps GUI semantics and records the first signal's module, unaffected.
         clk_sig = next((c for c in catalog if c["name"] == clk_name), None)
     if not la["clk_list"] and clk_sig:
-        la["clk_list"].append({
-            "ip_signal_name": _ip_name(clk_name, clk_sig["module"]), "lsb": 0, "msb": 0,
-            "module_name": clk_sig["module"], "raw_signal_name": clk_name,
-            "show_hier_name": clk_name, "show_name": clk_name})
-    entry = {"ip_signal_name": _ip_name(name, sig["module"]), "lsb": sig["lsb"],
-             "msb": sig["msb"], "module_name": sig["module"], "raw_signal_name": name,
-             "show_hier_name": f"{sig['hier']}/{_show_name(name, sig['msb'], sig['lsb'])}",
-             "show_name": _show_name(name, sig["msb"], sig["lsb"])}
+        la["clk_list"].append(
+            {
+                "ip_signal_name": _ip_name(clk_name, clk_sig["module"]),
+                "lsb": 0,
+                "msb": 0,
+                "module_name": clk_sig["module"],
+                "raw_signal_name": clk_name,
+                "show_hier_name": clk_name,
+                "show_name": clk_name,
+            }
+        )
+    entry = {
+        "ip_signal_name": _ip_name(name, sig["module"]),
+        "lsb": sig["lsb"],
+        "msb": sig["msb"],
+        "module_name": sig["module"],
+        "raw_signal_name": name,
+        "show_hier_name": f"{sig['hier']}/{_show_name(name, sig['msb'], sig['lsb'])}",
+        "show_name": _show_name(name, sig["msb"], sig["lsb"]),
+    }
     # GUI names the RTL slice but indexes the packed LA port from zero.
     if sig["hier"] == sig["module"]:
         entry["show_hier_name"] = entry["show_name"]
@@ -2822,14 +3250,20 @@ def _restore_gui_samples(proj, sig_info, la_info):
     if len(groups) != 1 or len(la_info.get("la_list", [])) > 1:
         return False
     la = (la_info.get("la_list") or [{}])[0]
-    known = {(e["module_name"], e["raw_signal_name"])
-             for key in ("s_list", "st_list", "t_list") for e in la.get(key, [])}
-    pending = [(mod["module_name"], sig)
-               for mod in groups[0].get("modules_sample_data", [])
-               for sig in mod.get("normal_signals", [])
-               if sig["sample_type"] == 2 and sig["signal_name"] in mod.get("sample_list", [])
-               and sig["signal_name"] not in mod.get("disable_list", [])
-               and (mod["module_name"], sig["signal_name"]) not in known]
+    known = {
+        (e["module_name"], e["raw_signal_name"])
+        for key in ("s_list", "st_list", "t_list")
+        for e in la.get(key, [])
+    }
+    pending = [
+        (mod["module_name"], sig)
+        for mod in groups[0].get("modules_sample_data", [])
+        for sig in mod.get("normal_signals", [])
+        if sig["sample_type"] == 2
+        and sig["signal_name"] in mod.get("sample_list", [])
+        and sig["signal_name"] not in mod.get("disable_list", [])
+        and (mod["module_name"], sig["signal_name"]) not in known
+    ]
     if not pending:
         return False
     catalog = _signal_catalog(proj)
@@ -2837,7 +3271,9 @@ def _restore_gui_samples(proj, sig_info, la_info):
         name = sig["signal_name"]
         matches = [c for c in catalog if c["module"] == module and c["name"] == name]
         if len(matches) != 1:
-            print(f"Error: 无法从信号库唯一恢复 GUI 采样信号 {module}/{name}，请检查工程。")
+            print(
+                f"Error: cannot uniquely recover GUI sample signal {module}/{name} from the signal library; check the project."
+            )
             sys.exit(1)
         probe = dict(matches[0], msb=sig["slice_msb"], lsb=sig["slice_lsb"])
         _append_la_probe(la_info, catalog, groups[0]["clk_signal_name"], probe, 2)
@@ -2861,7 +3297,9 @@ def _rewrite_hqins_sections(proj: dict, sig_info: dict, la_info: dict) -> None:
     for la in la_info.get("la_list", []):
         for port, key in (("data", "s_list"), ("trig", "t_list")):
             la[port + "_in_order"] = [e["ip_signal_name"] for e in la["st_list"] + la[key]]
-    sections["LA SIGNAL INFO"] = [json.dumps(la_info, ensure_ascii=False, separators=(",", ":"), sort_keys=True)]
+    sections["LA SIGNAL INFO"] = [
+        json.dumps(la_info, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    ]
     _write_hqins(proj, sections)
 
 
@@ -2875,27 +3313,38 @@ def _current_context_module(proj: dict) -> str | None:
     return datas[-1]["module_name"] if datas else entries[-1].get("clk_module_name")
 
 
-def add_signal(proj: dict, name: str, clk: str | None, stype: int | None,
-               module: str | None = None, *, edit=False) -> None:
+def add_signal(
+    proj: dict,
+    name: str,
+    clk: str | None,
+    stype: int | None,
+    module: str | None = None,
+    *,
+    edit=False,
+) -> None:
     """Handle 'hqbuddy -insight -add <signal>[:msb:lsb] [-clk <clk>] [-type ...] [-module <mod>]'."""
     catalog = _signal_catalog(proj)
-    # 精确名优先：网表里存在字面名为 "cnt[7]" 的单比特网——能精确命中就不当切片解析
-    # （否则 cnt[7:7] 会被切成总线 cnt 的一段，与 cnt[7] 命中不同网，行为不一致 R25）
+    # Exact name first: the netlist may contain a 1-bit net literally named "cnt[7]"; exact match takes precedence over slice parsing
+    # (otherwise cnt[7:7] would slice bus cnt, matching a different net and behaving inconsistently, R25)
     matches = [c for c in catalog if c["name"] == name]
     slice_rng = None
     if not matches:
-        # 总线片选：name[msb:lsb] / name:msb:lsb 取一段；name[N] 等价 name[N:N]
-        m = (re.match(r"^(.+)\[(-?\d+):(-?\d+)\]$", name)
-             or re.match(r"^(.+):(-?\d+):(-?\d+)$", name)
-             or re.match(r"^(.+)\[(-?\d+)\]$", name))
+        # Bus slice: name[msb:lsb] / name:msb:lsb selects a range; name[N] is equivalent to name[N:N]
+        m = (
+            re.match(r"^(.+)\[(-?\d+):(-?\d+)\]$", name)
+            or re.match(r"^(.+):(-?\d+):(-?\d+)$", name)
+            or re.match(r"^(.+)\[(-?\d+)\]$", name)
+        )
         if m:
             base = m.group(1)
-            if m.lastindex == 2:  # cnt[7] → 等价 cnt[7:7]
+            if m.lastindex == 2:  # cnt[7] -> equivalent to cnt[7:7]
                 slice_rng = (int(m.group(2)), int(m.group(2)))
             else:
                 slice_rng = (int(m.group(2)), int(m.group(3)))
             if slice_rng[0] < slice_rng[1]:
-                print(f"Error: 切片高位必须大于或等于低位： {base}[{slice_rng[0]}:{slice_rng[1]}]")
+                print(
+                    f"Error: slice high bit must be greater than or equal to low bit: {base}[{slice_rng[0]}:{slice_rng[1]}]"
+                )
                 sys.exit(1)
             name = base
         matches = [c for c in catalog if c["name"] == name]
@@ -2907,7 +3356,9 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int | None,
         if not slice_rng:
             slice_rng = _selected_range(selected)
     if module:
-        matches = [c for c in matches if c["module"] == module or c["module"].split("[")[0] == module]
+        matches = [
+            c for c in matches if c["module"] == module or c["module"].split("[")[0] == module
+        ]
     elif len(matches) > 1:
         # Disambiguate via the module of the previously added signal.
         ctx = _current_context_module(proj)
@@ -2919,21 +3370,33 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int | None,
         unfiltered = [c for c in catalog if c["name"] == name]
         if unfiltered:
             mods = ", ".join(sorted({c["module"] for c in unfiltered}))
-            print(f"Error: 信号 {name} 存在于模块 {mods}，但与 -module 指定的模块不匹配。")
-            print(f"       -module 应为模块名（可带 [N] 实例后缀），不能用实例路径片段（如 u_xxx）。")
+            print(
+                f"Error: signal {name} exists in modules {mods}, but does not match the module specified by -module."
+            )
+            print(
+                "       -module should be a module name (optionally with [N] instance suffix), not an instance path fragment (e.g. u_xxx)."
+            )
             sys.exit(1)
-        print(f"Error: 设计中找不到信号: {name}（用 -insight -ls 查看可用信号）")
-        print("       若该信号来自刚改过的 RTL：信号库还是旧的，先 -insight -refresh 刷新。")
+        print(
+            f"Error: signal not found in design: {name} (use -insight -ls to list available signals)"
+        )
+        print(
+            "       If the signal comes from recently edited RTL: the signal library is stale; run -insight -refresh first."
+        )
         sys.exit(1)
     if len(matches) > 1:
         mods = ", ".join(c["module"] for c in matches)
-        print(f"Error: 信号 {name} 存在于多个模块: {mods}——用 -module 消歧")
+        print(
+            f"Error: signal {name} exists in multiple modules: {mods}—use -module to disambiguate"
+        )
         sys.exit(1)
     sig = matches[0]
     if slice_rng:
         hi, lo = slice_rng
         if hi > sig["msb"] or lo < sig["lsb"]:
-            print(f"Error: 切片 {name}[{hi}:{lo}] 超出范围 ({name}[{sig['msb']}:{sig['lsb']}])")
+            print(
+                f"Error: slice {name}[{hi}:{lo}] is out of range ({name}[{sig['msb']}:{sig['lsb']}])"
+            )
             sys.exit(1)
         sig = {**sig, "msb": hi, "lsb": lo}
 
@@ -2941,74 +3404,107 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int | None,
     # distinguished per instance yet — say so up front instead of silently
     # binding the trigger to one of them later
     try:
-        insts = probes_mod._instance_paths(_load_dump_json(proj),
-                                           proj["top"]).get(sig["module"], [])
+        insts = probes_mod._instance_paths(_load_dump_json(proj), proj["top"]).get(
+            sig["module"], []
+        )
         if len(insts) > 1:
-            print(f"Warning: 信号 {name} 所在模块 {sig['module']} 有 {len(insts)} 个实例"
-                  f"（{'/'.join(insts)}）——当前插桩按模块粒度，触发表达式按信号名绑定，"
-                  "无法按实例区分；跨层次按实例选择将在后续版本交付。")
+            print(
+                f"Warning: module {sig['module']} containing signal {name} has {len(insts)} instances"
+                f" ({'/'.join(insts)})—current instrumentation works at module granularity, and trigger expressions bind by signal name,"
+                " so instances cannot be distinguished; per-instance cross-hierarchy selection will ship in a later version."
+            )
     except (OSError, json.JSONDecodeError):
         pass
 
     catalog_names = {c["name"] for c in catalog}
     if clk and clk not in catalog_names:
-        print(f"Error: 采样时钟 {clk} 不在信号数据库中（assign 中转线/派生网不会被 elaborate 收录）。")
-        print("       请改用其驱动信号名（如端口名或寄存器名）作为 -clk。")
+        print(
+            f"Error: sample clock {clk} is not in the signal database (assign intermediate wires/derived nets are not collected by elaborate)."
+        )
+        print("       Use its driver signal name (e.g. a port or register name) as -clk instead.")
         sys.exit(1)
 
     sig_info, la_info = _la_info_path(proj)
     _restore_gui_samples(proj, sig_info, la_info)
     msl = sig_info.setdefault("module_sample_list", [])
     if msl:
-        # 硬件限制：一个 LA 只支持一个采样时钟（GUI 同样强制）。
-        # 后续信号（无论哪个模块）都并入现有时钟组，绝不允许第二时钟条目。
+        # Hardware limit: one LA supports only one sample clock (GUI enforces it too).
+        # Subsequent signals (regardless of module) join the existing clock group; a second clock entry is never allowed.
         clk_entry = msl[0]
         clk_name = clk_entry["clk_signal_name"]
         if clk and clk != clk_name:
-            print(f"Error: 本 LA 已使用采样时钟 {clk_name}（每个 LA 只支持一个采样时钟）。")
-            print(f"       信号 {name}（模块 {sig['module']}）不能使用 -clk {clk}。")
-            print(f"       若该信号确实由 {clk_name} 驱动，请去掉 -clk 直接添加；否则请先 -del 清空后重建。")
+            print(
+                f"Error: this LA already uses sample clock {clk_name} (each LA supports only one sample clock)."
+            )
+            print(f"       Signal {name} (module {sig['module']}) cannot use -clk {clk}.")
+            print(
+                f"       If this signal really is driven by {clk_name}, remove -clk and add it directly; otherwise clear with -del and rebuild first."
+            )
             sys.exit(1)
     else:
         if not clk:
-            print("Error: 首个信号需要 -clk <时钟信号>。")
+            print("Error: the first signal requires -clk <clock signal>.")
             sys.exit(1)
-        clk_entry = {"clk_module_name": sig["module"], "clk_signal_name": clk,
-                     "modules_sample_data": []}
+        clk_entry = {
+            "clk_module_name": sig["module"],
+            "clk_signal_name": clk,
+            "modules_sample_data": [],
+        }
         msl.append(clk_entry)
     clk_name = clk_entry["clk_signal_name"]
-    mod_data = next((d for d in clk_entry["modules_sample_data"]
-                     if d["module_name"] == sig["module"]), None)
+    mod_data = next(
+        (d for d in clk_entry["modules_sample_data"] if d["module_name"] == sig["module"]), None
+    )
     if mod_data is None:
-        mod_data = {"module_name": sig["module"], "sample_list": [], "trigger_list": [],
-                    "sample_and_trigger_list": [], "disable_list": [], "normal_signals": [],
-                    "two_packed_array_signals": [], "one_packed_one_unpacked_array_signals": [],
-                    "one_unpacked_array_signals": [], "two_unpacked_array_signals": [],
-                    "signal_to_root": {}, "root_to_signals": {}, "struct_tree_data": []}
+        mod_data = {
+            "module_name": sig["module"],
+            "sample_list": [],
+            "trigger_list": [],
+            "sample_and_trigger_list": [],
+            "disable_list": [],
+            "normal_signals": [],
+            "two_packed_array_signals": [],
+            "one_packed_one_unpacked_array_signals": [],
+            "one_unpacked_array_signals": [],
+            "two_unpacked_array_signals": [],
+            "signal_to_root": {},
+            "root_to_signals": {},
+            "struct_tree_data": [],
+        }
         clk_entry["modules_sample_data"].append(mod_data)
 
     if edit:
         _remove_probe(sig_info, la_info, name, module)
     if any(s["signal_name"] == name for s in mod_data["normal_signals"]):
-        print(f"Error: 信号已登记过: {name}（重复 -add 无需执行）")
+        print(f"Error: signal already registered: {name} (duplicate -add is unnecessary)")
         sys.exit(1)
     key = {2: "sample_list", 3: "trigger_list", 4: "sample_and_trigger_list"}[stype]
     mod_data[key].append(name)
-    raw_hi, raw_lo = next((c["msb"], c["lsb"]) for c in catalog
-                          if c["name"] == name and c["module"] == sig["module"])
-    mod_data["normal_signals"].append({
-        "signal_name": name, "sample_type": stype,
-        "raw_msb": raw_hi, "raw_lsb": raw_lo,
-        "slice_msb": sig["msb"], "slice_lsb": sig["lsb"]})
+    raw_hi, raw_lo = next(
+        (c["msb"], c["lsb"]) for c in catalog if c["name"] == name and c["module"] == sig["module"]
+    )
+    mod_data["normal_signals"].append(
+        {
+            "signal_name": name,
+            "sample_type": stype,
+            "raw_msb": raw_hi,
+            "raw_lsb": raw_lo,
+            "slice_msb": sig["msb"],
+            "slice_lsb": sig["lsb"],
+        }
+    )
 
     la = _append_la_probe(la_info, catalog, clk_name, sig, stype)
 
     if edit and selected["sample_type"] in (3, 4) and not (la["t_list"] or la["st_list"]):
-        print("Error: 请先添加其他触发源，再将最后一个触发信号改为仅采样。")
+        print(
+            "Error: add another trigger source first before changing the last trigger signal to sample-only."
+        )
         sys.exit(1)
     _rewrite_hqins_sections(proj, sig_info, la_info)
-    shown = f"{name}[{sig['msb']}:{sig['lsb']}]" if (sig['msb'] != sig['lsb']
-                                                     or slice_rng) else name
+    shown = (
+        f"{name}[{sig['msb']}:{sig['lsb']}]" if (sig["msb"] != sig["lsb"] or slice_rng) else name
+    )
     stype_name = {2: "sample", 3: "trigger", 4: "sample+trigger"}[stype]
     # vendor crash guard (R9-D2, deterministic 2/2): insight.debugip.create
     # segfaults (0xC0000005) when the TRIGGER set is empty — a fresh -init
@@ -3016,15 +3512,27 @@ def add_signal(proj: dict, name: str, clk: str | None, stype: int | None,
     # netlist rebuild until a trigger-capable signal joins.
     trig_empty = not (la["t_list"] or la["st_list"])
     if trig_empty and stype == 2:
-        print("[WARN] 当前触发信号集为空——厂商工具在空触发集上生成插桩网表会崩溃")
-        print("       （INSIGHT::Trigger::getTotalCtrlLength 0xC0000005，确定性复现）。")
-        print("       本次登记已保存但插桩产物未重建：先追加一个 -type both/trigger 的")
-        print("       信号（任意 1 位信号即可），触发集非空后 -insight -run 才可用。")
-        print(f"[OK] 已{'修改' if edit else '添加'}信号 {shown} (type={stype_name}, clk={clk_name})——延迟重建")
+        print(
+            "[WARN] current trigger signal set is empty—the vendor tool crashes when generating instrumented netlists for an empty trigger set"
+        )
+        print(
+            "       (INSIGHT::Trigger::getTotalCtrlLength 0xC0000005, deterministically reproducible)."
+        )
+        print(
+            "       This registration was saved but instrumentation artifacts were not rebuilt: add a -type both/trigger"
+        )
+        print(
+            "       signal first (any 1-bit signal works); -insight -run becomes usable once the trigger set is non-empty."
+        )
+        print(
+            f"[OK] {'Modified' if edit else 'Added'} signal {shown} (type={stype_name}, clk={clk_name})—deferred rebuild"
+        )
         print("Tip: run -insight -run to rebuild the instrumented bitstream.")
         return
     _regenerate_ddf(proj, sig_info, la_info)
-    print(f"[OK] 已{'修改' if edit else '添加'}信号 {shown} (type={stype_name}, clk={clk_name})")
+    print(
+        f"[OK] {'Modified' if edit else 'Added'} signal {shown} (type={stype_name}, clk={clk_name})"
+    )
     print("Tip: run -insight -run to rebuild the instrumented bitstream.")
 
 
@@ -3033,11 +3541,19 @@ class BreakLoop(Exception):
 
 
 def _selected_probe(info, name, module):
-    matches = [s for s in _collect_signals(info) if s["name"] == name
-               and (not module or s["module"] == module or s["module"].split("[")[0] == module)]
+    matches = [
+        s
+        for s in _collect_signals(info)
+        if s["name"] == name
+        and (not module or s["module"] == module or s["module"].split("[")[0] == module)
+    ]
     if len(matches) != 1:
-        reason = "未选中该信号" if not matches else "多个模块已选中同名信号，请用 -module 指定模块"
-        print(f"Error: {name} {reason}。")
+        reason = (
+            "signal not selected"
+            if not matches
+            else "multiple modules have a selected signal with this name; use -module to specify the module"
+        )
+        print(f"Error: {name} {reason}.")
         sys.exit(1)
     return matches[0]
 
@@ -3053,7 +3569,9 @@ def _remove_probe(sig_info, la_info, name, module):
             mod["normal_signals"] = [s for s in mod["normal_signals"] if s["signal_name"] != name]
     for la in la_info.get("la_list", []):
         for key in ("s_list", "t_list", "st_list"):
-            la[key] = [e for e in la[key] if (e["module_name"], e["raw_signal_name"]) != (module, name)]
+            la[key] = [
+                e for e in la[key] if (e["module_name"], e["raw_signal_name"]) != (module, name)
+            ]
 
 
 def del_signal(proj: dict, name: str, module: str | None = None) -> None:
@@ -3063,20 +3581,26 @@ def del_signal(proj: dict, name: str, module: str | None = None) -> None:
     _remove_probe(sig_info, la_info, name, selected["module"])
     for group in sig_info["module_sample_list"]:
         group["modules_sample_data"] = [
-            m for m in group["modules_sample_data"]
-            if any(v for k, v in m.items() if k.endswith("_signals") or k.endswith("_list"))]
-    # 空 probe 集会让 insight.debugip.create 段错误（R47：删除最后一个触发信号
-    # 后的 ddf 触发集为空；红线同源）。拒绝并给出指引。
-    remaining_trig = sum(len(l.get("t_list", [])) + len(l.get("st_list", []))
-                         for l in la_info.get("la_list", []))
+            m
+            for m in group["modules_sample_data"]
+            if any(v for k, v in m.items() if k.endswith("_signals") or k.endswith("_list"))
+        ]
+    # An empty probe set makes insight.debugip.create segfault (R47: ddf trigger set is empty after deleting the last trigger signal;
+    # same root cause as the red line). Refuse and give guidance.
+    remaining_trig = sum(
+        len(item.get("t_list", [])) + len(item.get("st_list", []))
+        for item in la_info.get("la_list", [])
+    )
     if remaining_trig == 0:
-        print("Error: 删除该信号后触发信号集为空——insight.debugip.create 会在空"
-              "触发集上段错误（R47 实测）。请先 -add 另一个触发信号（-type both/"
-              "trigger），或保留此信号。")
+        print(
+            "Error: deleting this signal would leave the trigger signal set empty—insight.debugip.create segfaults on an empty"
+            " trigger set (observed R47). Add another trigger signal first (-type both/"
+            "trigger), or keep this signal."
+        )
         sys.exit(1)
     _rewrite_hqins_sections(proj, sig_info, la_info)
     _regenerate_ddf(proj, sig_info, la_info)
-    # 悬空触发表达式提示：被删信号若仍被 trigger 条件引用，布防会失效
+    # dangling trigger expression warning: if the deleted signal is still referenced by a trigger condition, arming fails
     cond_path = os.path.join(proj["hqins_dir"], "hq_import", "trigger_cond.json")
     if os.path.isfile(cond_path):
         try:
@@ -3086,14 +3610,18 @@ def del_signal(proj: dict, name: str, module: str | None = None) -> None:
                 for cond in cgroup:
                     for op in cond.get("operands", []):
                         if op.get("signal_name") == name:
-                            print(f"Warning: 已删除的 {name} 仍被触发条件引用（悬空）。")
-                            print("         请重新 -insight -trig 设置不含它的条件，否则布防可能失效。")
+                            print(
+                                f"Warning: deleted {name} is still referenced by a trigger condition (dangling)."
+                            )
+                            print(
+                                "         Re-run -insight -trig with a condition that omits it, otherwise arming may fail."
+                            )
                             raise BreakLoop
         except BreakLoop:
             pass
         except (OSError, json.JSONDecodeError):
             pass
-    print(f"[OK] 已删除信号 {name}")
+    print(f"[OK] Deleted signal {name}")
     print("Tip: run -insight -run to rebuild the instrumented bitstream.")
 
 
@@ -3111,53 +3639,79 @@ def _write_ddf_from_la(proj: dict, la_info: dict) -> None:
     if freq <= 0:
         # .hqins [CLOCK FREQUENCY] can be hand-edited to 0 in the GUI; keep the
         # 100 MHz default instead of ZeroDivisionError at int(1000/freq)
-        print("Warning: .hqins CLOCK FREQUENCY 非法（<=0），按 100 MHz 处理。")
+        print("Warning: .hqins CLOCK FREQUENCY is invalid (<=0); using 100 MHz.")
         freq = 100.0
     period = f"{1000 / freq:.9f}".rstrip("0").rstrip(".") + "ns"
     level = _section_value(sections.get("TRIGGER LEVEL", [])) or "1"
     win = _section_value(sections.get("TRIGGER MULTI-WINDOW", [])) or "1"
     if "TRIGGER MULTI-WINDOW" not in sections and os.path.isfile(proj["ddf"]):
-        m_win = re.search(r"<window_num>(\d+)</window_num>",
-                          open(proj["ddf"], encoding="utf-8", errors="replace").read())
+        m_win = re.search(
+            r"<window_num>(\d+)</window_num>",
+            open(proj["ddf"], encoding="utf-8", errors="replace").read(),
+        )
         if m_win:
             win = m_win.group(1)
     if not la.get("clk_list"):
-        print("Error: LA 缺少采样时钟条目（clk_list 为空）——多为旧版登记跨模块时钟时的")
-        print("       遗留状态。请 -del 相关信号后重新 -add（首个信号需带 -clk）。")
+        print(
+            "Error: LA is missing a sample clock entry (clk_list is empty)—usually a leftover state from older-version"
+            " cross-module clock registration. Run -del on the relevant signals and re-add them (the first signal needs -clk)."
+        )
         sys.exit(1)
     clk_net = la["clk_list"][0]["ip_signal_name"]
 
     def signal_xml(e, nbits, indent):
         pad = "\t" * indent
         bits = "".join(f"{pad}\t<bit>\n{pad}\t\t<net></net>\n{pad}\t</bit>\n" for _ in range(nbits))
-        return (f"{pad}<signal>\n"
-                f"{pad}\t<name>{e['ip_signal_name']}</name>\n"
-                f"{pad}\t<show_name>{e['show_name']}</show_name>\n"
-                f"{pad}\t<show_hier_name>{e['show_hier_name']}</show_hier_name>\n"
-                f"{pad}\t<file></file>\n{pad}\t<lineno></lineno>\n{bits}{pad}</signal>\n")
+        return (
+            f"{pad}<signal>\n"
+            f"{pad}\t<name>{e['ip_signal_name']}</name>\n"
+            f"{pad}\t<show_name>{e['show_name']}</show_name>\n"
+            f"{pad}\t<show_hier_name>{e['show_hier_name']}</show_hier_name>\n"
+            f"{pad}\t<file></file>\n{pad}\t<lineno></lineno>\n{bits}{pad}</signal>\n"
+        )
 
-    out = ['<?xml version="1.0" encoding="utf-8"?>', "<root>", "<version>1.0</version>",
-           f"<design>{proj['top']}</design>", "<edif></edif>", f"<family>{proj['family']}</family>",
-           "\t<la_core>", "\t\t<refclk>", f"\t\t\t<net>{clk_net}</net>",
-           f"\t\t\t<period>{period}</period>", "\t\t</refclk>",
-           "\t\t<trigger>", f"\t\t\t<level>{level}</level>"]
+    out = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        "<root>",
+        "<version>1.0</version>",
+        f"<design>{proj['top']}</design>",
+        "<edif></edif>",
+        f"<family>{proj['family']}</family>",
+        "\t<la_core>",
+        "\t\t<refclk>",
+        f"\t\t\t<net>{clk_net}</net>",
+        f"\t\t\t<period>{period}</period>",
+        "\t\t</refclk>",
+        "\t\t<trigger>",
+        f"\t\t\t<level>{level}</level>",
+    ]
     for e in la["t_list"] + la["st_list"]:
         width = e["msb"] - e["lsb"] + 1
-        for ctype, op, operand in (("EDGE", "RISE", None),
-                                   ("ARITHM", "EQ", "1" * width),
-                                   ("RANGE", "GE,LE", f"{'0' * width},{'1' * width}")):
+        for ctype, op, operand in (
+            ("EDGE", "RISE", None),
+            ("ARITHM", "EQ", "1" * width),
+            ("RANGE", "GE,LE", f"{'0' * width},{'1' * width}"),
+        ):
             out.append("\t\t\t<condition>")
             out.append(f"\t\t\t\t<type>{ctype}</type>")
             out.append(f"\t\t\t\t<op>{op}</op>")
-            out.append("\t\t\t\t<mask>0</mask>" if ctype == "EDGE"
-                       else f"\t\t\t\t<mask>{'0' * width}</mask>")
+            out.append(
+                "\t\t\t\t<mask>0</mask>"
+                if ctype == "EDGE"
+                else f"\t\t\t\t<mask>{'0' * width}</mask>"
+            )
             if operand is not None:
                 out.append(f"\t\t\t\t<operand>{operand}</operand>")
             out.append(signal_xml(e, width, 4).rstrip("\n"))
             out.append("\t\t\t\t<ignore>yes</ignore>")
             out.append("\t\t\t</condition>")
-    out += ["\t\t</trigger>", "\t\t<storage>", f"\t\t\t<depth>{depth}</depth>",
-            f"\t\t\t<offset>{offset}</offset>", f"\t\t\t<window_num>{win}</window_num>"]
+    out += [
+        "\t\t</trigger>",
+        "\t\t<storage>",
+        f"\t\t\t<depth>{depth}</depth>",
+        f"\t\t\t<offset>{offset}</offset>",
+        f"\t\t\t<window_num>{win}</window_num>",
+    ]
     for e in la["s_list"] + la["st_list"]:
         out.append(signal_xml(e, e["msb"] - e["lsb"] + 1, 3).rstrip("\n"))
     for e in la["clk_list"]:
@@ -3169,7 +3723,7 @@ def _write_ddf_from_la(proj: dict, la_info: dict) -> None:
 
 def _rebuild_instrumented(proj: dict, sig_info: dict, la_info: dict) -> None:
     """Rebuild insight_ip.v + hq_import_with_bscan.v from the existing .ddf — the
-    GUI 保存 sequence (insight.load -> insight.debugip.create -> rtl.elaborate
+    GUI Save sequence (insight.load -> insight.debugip.create -> rtl.elaborate
     -new_rtl). Probe selections and armed trigger conditions live in the .ddf and
     are preserved; afterwards signal.inf is rewritten (elaborate blanks the hier
     column) and the .hqins JSON/LA sections are restored (elaborate loses
@@ -3182,21 +3736,30 @@ def _rebuild_instrumented(proj: dict, sig_info: dict, la_info: dict) -> None:
     if not os.path.isfile(new_rtl_tcl):
         _write_import_tcls(proj, _vfiles_from_hqins(proj))
     _check_import_root(proj, new_rtl_tcl)
-    _run_hqfpga_cmds(version["hqfpga_path"], [
-        f"insight.load {{{_tcl_path(proj['ddf'])}}}",
-        f"insight.debugip.create 1 False -f {{{_tcl_path(insight_ip)}}}",
-    ], cwd=proj["work_dir"])
+    _run_hqfpga_cmds(
+        version["hqfpga_path"],
+        [
+            f"insight.load {{{_tcl_path(proj['ddf'])}}}",
+            f"insight.debugip.create 1 False -f {{{_tcl_path(insight_ip)}}}",
+        ],
+        cwd=proj["work_dir"],
+    )
     if not os.path.isfile(insight_ip):
         print("Error: insight.debugip.create did not produce insight_ip.v")
         sys.exit(1)
     # regenerate the instrumented netlist (hq_import_with_bscan.v)
-    proc = subprocess.Popen([version["hqfpga_path"], "-cmd", new_rtl_tcl],
-                            cwd=proj["work_dir"], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(
+        [version["hqfpga_path"], "-cmd", new_rtl_tcl],
+        cwd=proj["work_dir"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     wait_process(proc)
     if proc.returncode != 0:
         print("Error: rtl.elaborate -new_rtl failed.")
-        print("Tip: 选中的信号若已不存在（RTL 层次变了），先 -insight -del 再重试。")
+        print(
+            "Tip: if a selected signal no longer exists (RTL hierarchy changed), run -insight -del and retry."
+        )
         sys.exit(1)
     open(os.path.join(proj["hqins_dir"], ".hq_ins.chk_ok"), "w").close()
     la = la_info["la_list"][0]
@@ -3220,11 +3783,14 @@ def _rebuild_instrumented(proj: dict, sig_info: dict, la_info: dict) -> None:
         changed |= entries != la[key] + la["st_list"]
     if changed:
         _write_ddf_from_la(proj, la_info)
-        print("Warning: 已按网表校准探针顺序，请重新执行 -insight -trig。")
+        print("Warning: probe order calibrated from the netlist; re-run -insight -trig.")
 
     with open(os.path.join(import_dir, "signal.inf"), "w", encoding="utf-8") as f:
-        modules = [m["module_name"] for group in sig_info["module_sample_list"]
-                   for m in group["modules_sample_data"]]
+        modules = [
+            m["module_name"]
+            for group in sig_info["module_sample_list"]
+            for m in group["modules_sample_data"]
+        ]
         entries = la["s_list"] + la["t_list"] + la["st_list"]
         for e in sorted(entries, key=lambda item: modules.index(item["module_name"])):
             name, module = e["raw_signal_name"], e["module_name"]
@@ -3270,8 +3836,7 @@ def run_selftest(proj: dict, signal: str, eq_value: int) -> None:
             with open(p, "wb") as f:
                 f.write(data)
 
-    vcd = os.path.join(proj["hqins_dir"], "hq_import",
-                       f"{proj['top']}_insight_0_ww.vcd")
+    vcd = os.path.join(proj["hqins_dir"], "hq_import", f"{proj['top']}_insight_0_ww.vcd")
     txt = open(vcd, encoding="utf-8", errors="replace").read()
     head, body = txt.split("$enddefinitions", 1)
     sig_id = None
@@ -3304,14 +3869,18 @@ def run_selftest(proj: dict, signal: str, eq_value: int) -> None:
     # +1 per sample, modulo the signal width (a free counter wraps 255->0)
     mod = 1 << width if width else None
     if mod:
-        inc = all((int(samples[i + 1][1], 2) - int(samples[i][1], 2)) % mod == 1
-                  and samples[i + 1][0] - samples[i][0] == 1
-                  for i in range(len(samples) - 1))
+        inc = all(
+            (int(samples[i + 1][1], 2) - int(samples[i][1], 2)) % mod == 1
+            and samples[i + 1][0] - samples[i][0] == 1
+            for i in range(len(samples) - 1)
+        )
     else:
         inc = False
     hits = [t for t, v in samples if int(v, 2) == eq_value]
-    print(f"samples={len(samples)} width={width or '?'} contiguous={contig} "
-          f"+1-per-sample={inc} eq_value@{hits[0] if hits else 'never'}")
+    print(
+        f"samples={len(samples)} width={width or '?'} contiguous={contig} "
+        f"+1-per-sample={inc} eq_value@{hits[0] if hits else 'never'}"
+    )
     if contig and inc:
         print("[PASS] insight chain OK (arm/trigger/capture/dump all correct)")
     else:
@@ -3323,8 +3892,11 @@ def _trigger_reset(proj, expr):
     """GUI Save can retain expressions while clearing every DDF comparator."""
     if not os.path.isfile(proj["ddf"]):
         return False
-    levels = [level for cond in expr.get("conditions", {}).get("0", [])
-              for level in cond.get("trigger_levels", [])]
+    levels = [
+        level
+        for cond in expr.get("conditions", {}).get("0", [])
+        for level in cond.get("trigger_levels", [])
+    ]
     if not any(level.get("edge_type") != "X" for level in levels):
         return False
     conditions = ET.parse(proj["ddf"]).findall("./la_core/trigger/condition")
@@ -3338,7 +3910,9 @@ def _prepare_native_capture(proj, force):
     if not force and os.path.isfile(expr):
         with open(expr, encoding="utf-8") as f:
             if _trigger_reset(proj, json.load(f)):
-                print("Error: DDF 比较器已重置，请重新执行 -insight -trig，或用 -force 无条件抓波。")
+                print(
+                    "Error: DDF comparators were reset; re-run -insight -trig, or capture unconditionally with -force."
+                )
                 sys.exit(1)
     # Native Save can reset DDF to 10 ns while preserving the project MHz.
     freq = float(_clock_mhz(read_hqins(proj["hqins"])) or 0)
@@ -3371,8 +3945,11 @@ def run_insight(args: list) -> None:
 
     if rest[0] == "-refresh":
         if len(rest) > 1:
-            hint = ("（-reelab 已移除：refresh 总是重新插桩刷新信号库，无需参数。）"
-                    if rest[1] == "-reelab" else "")
+            hint = (
+                " (-reelab was removed: refresh always re-instruments and refreshes the signal library; no argument needed.)"
+                if rest[1] == "-reelab"
+                else ""
+            )
             print(f"Error: unknown -refresh option: {' '.join(rest[1:])}{hint}")
             sys.exit(1)
         run_refresh(proj)
@@ -3389,7 +3966,7 @@ def run_insight(args: list) -> None:
     if rest[0] in ("-add", "-edit"):
         edit = rest[0] == "-edit"
         if len(rest) < 2:
-            print(f"Error: {rest[0]} 需要指定信号名。")
+            print(f"Error: {rest[0]} requires a signal name.")
             sys.exit(1)
         name = rest[1]
         clk = None
@@ -3405,23 +3982,25 @@ def run_insight(args: list) -> None:
                 i += 1
             elif rest[i] == "-type" and i + 1 < len(rest):
                 if rest[i + 1] not in STYPE_TOKENS:
-                    print(f"Error: 无效的信号类型 {rest[i + 1]} (sample/trigger/both)")
+                    print(f"Error: invalid signal type {rest[i + 1]} (sample/trigger/both)")
                     sys.exit(1)
                 stype = STYPE_TOKENS[rest[i + 1]]
                 i += 1
             else:
-                print(f"Error: {rest[0]} 不支持选项 {rest[i]}")
+                print(f"Error: {rest[0]} does not support option {rest[i]}")
                 sys.exit(1)
             i += 1
         if edit and (clk or (stype is None and not name.endswith("]") and ":" not in name)):
-            print("Usage: -insight -edit <信号或切片> [-module 模块] [-type sample|trigger|both]")
+            print(
+                "Usage: -insight -edit <signal or slice> [-module module] [-type sample|trigger|both]"
+            )
             sys.exit(1)
         add_signal(proj, name, clk, stype, module, edit=edit)
         return
 
     if rest[0] == "-del":
         if not (len(rest) == 2 or (len(rest) == 4 and rest[2] == "-module")):
-            print("Usage: -insight -del <信号> [-module 模块]")
+            print("Usage: -insight -del <signal> [-module module]")
             sys.exit(1)
         del_signal(proj, rest[1], rest[3] if len(rest) == 4 else None)
         return
@@ -3448,7 +4027,7 @@ def run_insight(args: list) -> None:
                     print(f"Error: invalid timeout: {rest[i + 1]}")
                     sys.exit(1)
                 if timeout <= 0:
-                    print(f"Error: -timeout 必须为正整数，得到: {timeout}")
+                    print(f"Error: -timeout must be a positive integer, got: {timeout}")
                     sys.exit(1)
                 i += 1
             elif rest[i] == "-o" and i + 1 < len(rest):
@@ -3487,8 +4066,10 @@ def run_insight(args: list) -> None:
 
     if rest[0] == "-sample-period":
         if len(rest) < 2:
-            print("Usage: -insight -sample-period <ns>   (显式指定采样时钟周期，"
-                  "对齐 ddf/hqins 并修正 VCD 时间轴)")
+            print(
+                "Usage: -insight -sample-period <ns>   (explicitly set the sample clock period,"
+                " align ddf/hqins and fix the VCD time axis)"
+            )
             sys.exit(1)
         try:
             period = float(rest[1])
@@ -3496,7 +4077,7 @@ def run_insight(args: list) -> None:
             print(f"Error: -sample-period expects a number (ns), got: {rest[1]}")
             sys.exit(1)
         if not math.isfinite(period) or period <= 0:
-            print("Error: 采样周期必须为有限正数")
+            print("Error: sample period must be a finite positive number")
             sys.exit(1)
         sync_sample_freq(proj, explicit_period=period)
         return

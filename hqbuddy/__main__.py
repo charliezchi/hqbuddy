@@ -10,274 +10,55 @@ import sys
 import tempfile
 import time
 
-
-from . import __version__
-from . import config, launcher, build_selector
-from .soc.project import refresh_hqprj_times as _refresh_hqprj_times
-from .utils import wait_process
-from .hqprj_parser import extract_filelist
-from .flow import run_flow, run_flow_bin_only, run_flow_looptdo, _check_bitstream
-from .flow import _scan_flow_hooks, flow_dir, existing_script, TCL_DIR
-from .flow import run_seed_sweep
-from .syncprj import run_sync_prj, prj_from_header
-from .ffloc import run_ffloc
-from .heatmap import run_heatmap
-from .viewer import run_floorplan, run_routing
-from .udev import run_udev
-from .netlist import run_edf2v, run_netlist_build
+from . import __version__, build_selector, config, launcher
 from .analyze import run_analyze
-from .doctor import run_doctor
-from .synopt import run_synopt
-from .pinplan import run_pinplan
-from .pincsv import run_pin2csv, run_csv2upc, run_ucf2upc
-from .pinmap import run_pinmap
 from .autosdc import run_autosdc
 from .bitinfo import run_bitinfo
-from .ipdoc import run_ipdoc
-from .gatesim import run_gatesim
-from .serv import run_serv
-from .pmic import run_pmic
-from .docdl import cmd_doc
-from .regression import run_regression
 from .device import run_device
+from .docdl import cmd_doc
+from .doctor import run_doctor
+from .encrypt import run_encrypt
+from .ffloc import run_ffloc
+from .flow import (
+    TCL_DIR,
+    _check_bitstream,
+    _scan_flow_hooks,
+    existing_script,
+    flow_dir,
+    run_flow,
+    run_flow_bin_only,
+    run_flow_looptdo,
+)
+from .gatesim import run_gatesim
+from .heatmap import run_heatmap
+from .hqip_gen import run_gen_hqip
+from .hqprj_parser import extract_filelist
+from .insight import run_insight
+from .ipdoc import run_ipdoc
 from .ipgen import run_ipgen
 from .ipmgr import list_ip_files
-from .simlib import run_simlib
-from .insight import run_insight
-from .report import run_report
-from .encrypt import run_encrypt
-from .hqip_gen import run_gen_hqip
+from .netlist import run_edf2v, run_netlist_build
 from .ooc import run_ooc
+from .pincsv import run_csv2upc, run_pin2csv, run_ucf2upc
+from .pinmap import run_pinmap
+from .pinplan import run_pinplan
+from .pmic import run_pmic
+from .regression import run_regression
+from .report import run_report
+from .serv import run_serv
+from .simlib import run_simlib
+from .soc.project import refresh_hqprj_times as _refresh_hqprj_times
+from .syncprj import prj_from_header, run_sync_prj
+from .synopt import run_synopt
+from .udev import run_udev
+from .viewer import run_floorplan, run_routing
 
 
 def show_help():
-    """Print help message."""
-    print("""Usage: hqbuddy [options]   (<file>.hqprj: open in GUI; -hqui: launch HqFPGA GUI)
+    """Print the compact main help."""
+    from .cli.help import main_help
 
-Global:
-  -h                      Show this help message
-  -hqui [args...]         Launch HqFPGA GUI (hqui), args passed through
-  -v                      Show version
-  -root                   Print HqFPGA root directory path
-  -build_sel              Interactive HqFPGA version selection
-  -cfg                    Open config.json in an editor for manual management
-
-Project:
-  -filelist [<.hqprj>] [-o <file>]     Extract FILE_SRC filelist
-  -native [syn|route|bit|status] [<.hqprj>] [-rebuild]
-                                        普通 FPGA 实现首选，默认 bit，要求 OUT_DIR=hq_run
-  -flow [<.hqprj>] [-o <file>]         通过 hqprj2tcl 在 hq_tcl 下生成脚本
-    -looptdo                            仅生成独立脚本 hq_tcl/run_looptdo.tcl（不综合、不搜索），并打印可执行命令
-    --hook STEP="script" [--hook-file f]  Inject official ::HQ.DEBUG.STEP.* debug hooks
-    -bin_only [<name>]                  Bin-only mode (synthesis -> bitgen, no intermediate files)
-  -sync_prj [<tcl>] [<.hqprj>]         Reverse-update .hqprj from a -flow TCL (edits in the TCL are
-                                        written back to the project; .hqprj defaults to the path in
-                                        the TCL header comment, .tcl to <prj_dir>/hq_tcl/run_hqprj.tcl)
-  -xpn [工程.hqprj] [-ins|-ins_x] [--opt|--run ID|--candidate ID] [-no_open]
-                                       导出布线网表到 hq_xpn/，--build 可补齐实现；--opt 使用 hq_opt 选定候选
-  -xpn2bin [文件.xpn] [--opt|--run ID|--candidate ID] [-o 文件.bin]
-                                       生成 BIN，显式 --dl 才下载；--opt 使用 hq_opt 选定候选
-  -xpn inspect|find|cell|net|trace|clock|diff|status|bin [--json]
-  -heatmap [<.xpn>] [-o <file>]        Routing heatmap: generate the rtheatmap
-                                        viewer JSON from a routed XPN and open it
-                                        (a single .xpn in cwd is used automatically;
-                                         -no_open skips the viewer launch, agent use;
-                                         -lang chs|eng, default chs)
-  -floorplan [<.xpn>] [-o <prefix>]    Floorplan viewer: generate ChipEditor inputs
-                                        (cdev/cexpn) from an XPN and open the layout
-                                        GUI (options as -heatmap; -o sets the output
-                                         prefix, placed-only XPN is fine)
-  -routing [<.xpn>] [-o <file>]        Routing viewer: generate the rtviewer routing
-                                        JSON from a routed XPN and open the routing
-                                        GUI (options as -heatmap)
-  -ffloc <clk_net> [<.xpn>] [-o <f>]   Extract SLICE FF physical locations of one
-                                        clock domain to a text file (sloc + FF slot
-                                        + net name; placement is enough)
-  -get_device [<.hqprj>]                Show device part
-  -set_device [<part>] [<.hqprj>]       Set device part (interactive if no part)
-  -get_pin_bank <pin> [-device <part>]  Show the IO bank of a pin
-                                        (device from .hqprj, or -device <part>)
-  -udev [<part>|<.hqprj>] [--arch|--iotype|--pkg]
-     [-o <dir>] [--fmt text|csv|html]   Device reports via native 'udev.*' — no
-                                        design needed: --arch tile-architecture
-                                        map (html colored map default; csv; text
-                                        native dump), --iotype IO standards,
-                                        --pkg package pins (+csv).  No target:
-                                        single .hqprj in cwd, else interactive
-                                        part picker (arrows + Enter)
-  -new_prj <name> [-device <part>]     新建工程并校验器件和官方 Tcl 读回结果
-  -prj export [<.hqprj>]               导出可提交 Git 的 hqbuddy.toml
-  -prj diff|apply [<.toml>]             对比或从配置重建本地 .hqprj
-  -prj check [<.hqprj>]                使用官方 Tcl 校验工程文件
-  -prj gitignore                        追加本地工程和构建目录的忽略规则
-  -soc <sub> [options]                 Unified SoC workflow (ARM sa5z30/sa5z50/sk7z80 + Tiny_SoC):
-                                        list/doctor/new/status/build/merge/sim/setup;
-                                        bin/fw/ocd/boardtest for Tiny_SoC
-                                        (-soc --help for details; GCC toolchain only)
-  -build [<.hqprj>] [-looptdo|-bin_only]
-                                        生成并执行 hq_tcl 脚本，适用于 hook 和综合覆盖
-    -looptdo [-n N] [-j J] [-timeout S] [-max_time S] [-max_attempts N] [-slack ps] [-hold_slack ps]
-      [-ins|-ins_x] [-dl] [--json]      在 hq_opt/ 隔离工作区运行 design.looptdo；-n 为期望合格结果数
-                                        (默认 1)，-j 默认 2，-timeout 单任务秒数，-max_time/-max_attempts 为全局上限；
-                                        输出经统一验收/排名后发布 hq_opt/summary.* 与 best/（Insight/Insight X 分开存放，
-                                        当前仅导出）
-  -pmic <sub> [options]                电源管理芯片(串口 115200):
-                                        list/status/set <ch> <volt> (-pmic 无参数看详情)
-  -doclist [keyword ...]               官网技术文档目录(DocumentTracker 缓存;关键词过滤)
-  -docget <关键词> [-o <dir>]          下载文档/附件(isilicontech.com 直链,magic 校验)
-  -edf2v <a.edif> [-o <file>]          Convert a third-party EDIF netlist to Verilog
-     [-device <part>]                   (family SEAL, for gate-level sim)
-  -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc>
-     [-o <file>] [-device <part>]       Netlist P&R + bitgen (flatten before pack;
-                                        needs .upc/.sdc, else bitgen BIT-11)
-  -add <file1> [<file2> ...] [<.hqprj>] Add files to project, GUI-spec FILE blocks
-                                        (.v/.vh/.sv/.svh->FILE_SRC .sdc->FILE_TC .upc->FILE_PC
-                                         .f expanded; FILE_TIME/FILE_TIME_CST re-laid
-                                         out and validated after every op)
-  -remove <file...> [<.hqprj>]         Remove files from the project
-  -disable <file...> [<.hqprj>]        Disable files (FILE_*_DISABLED, GUI parity)
-  -enable <file...> [<.hqprj>]         Re-enable disabled files
-  -refresh_time [<.hqprj>]             Rebuild FILE_TIME/FILE_TIME_CST entries
-  -copy_prj <src.hqprj> <dst_dir>      Copy project+sources to dst, rewrite FILE paths to $WORK_DIR$
-  -doctor [<.hqprj>] [--json]          Project health check: files/modules/timestamps/
-                                        device+license/UPC-pin precheck/insight state
-                                        (exit 1 on any FAIL)
-  -synopt [<src.hqprj>] [-set k=<value> ... | -show | -clear]
-                                       Per-project synthesis option overrides (injected
-                                       into -flow/-build to match FILE_SRC/FILE_TC/FILE_PC);
-                                       keys include rtl.set/lo.slo.set switches plus
-                                       fsm_encoding (fsm.set -encoding) and
-                                       postsyn_areaopt (postsyn.areaopt after synthesis)
-  -pinmap [<.hqprj>|<.upc>] [-match <pattern>] [-bank <b[,b..]>]
-     [-device <part>] [-o <out.html>] [-no_open]
-                                      Pin location map (HTML): the UPC pins on the
-                                        die IO rows (per-bank panels, hard tiles
-                                        such as DDRCTRL in red) and in the package;
-                                        differential N sides are drawn from the
-                                        paired site. -match filters by signal
-                                        prefix/glob, -bank keeps those banks
-  -pinplan <src.hqprj> -board <board>  Pin plan skeleton: match ports to board nets (boards/*.md)
-  -pin2csv [<.hqprj>] [-o <out.csv>]   UPC pin assignments + device package table ->
-                                        fully joined CSV (Excel pin sheet: bank /
-                                        pad/function/signal/IO attrs per pin)
-  -csv2upc <in.csv> [-o <out.upc>]     CSV back to a phycst.pin.set UPC: consumes the
-                                        [-device <part>]  -pin2csv format; balls validated against
-                                        the device when resolvable (pair of -pin2csv)
-  -ucf2upc <in.ucf> [-o <out.upc>]     Xilinx UCF pin constraints -> UPC (vendor ucf2upc;
-                                        bus bits come out as name<bit>; no design needed)
-  -autosdc <src.hqprj> [-period ns] [-o out.sdc]
-                                        Auto-generate clock constraints SDC (tc.autogen).
-                                        BROKEN on FT110126: tc.* is silently empty —
-                                        use -analyze clocks.rpt and hand-write instead
-  -fsm list|show|decode [实例] [编码]    查询状态机重编码，支持 --project 和 --json
-  -rtl [action] [<.hqprj>] [--json]   RTL 层次、参数、宏、时钟域和离线模块框图，详见 -rtl -h
-  -analyze [<.hqprj>] [-n N] [-detail] Pre-implementation design analysis: synthesize once
-                                        [-toggle_rate X] [-o <dir>]      (no P&R), write clock / fanout /
-                                        clock-domain / hierarchy / power / loop reports
-                                        to <prj_dir>/analysis/ + digest (clocks.rpt is the
-                                        -autosdc alternative on FT110126)
-  -ooc [-top <module>] [-device <part>] [-I <dir>] [-o <file.v|dir>] [<.hqprj> | <src.v>...]
-                                        Out-of-context synthesis into ONE Verilog netlist with
-                                        no IO buffer inserted: only the synthesis part of the
-                                        flow runs (design.analyze -> rtlsyn -> tdomap
-                                        -no_ioins -> nl.write). Input: one .hqprj (file list/
-                                        device/options from the project, -top defaults to
-                                        TOP_MODULE) or HDL files (-top required, -device or
-                                        the .hqprj in cwd). Output defaults to
-                                        <prj_dir|cwd>/ooc_synth/<top>_rtl.v; the IO-cell
-                                        count is compared before/after mapping (exit 1 if
-                                        any IO cell was inserted)
-  -regression [--offline] [base_dir]   One-command regression suite (--offline skips
-                                        board-dependent checks)
-  -seed_sweep [<src.hqprj>] [-n N] [-j J] [-ins|-ins_x] [-no_dl] [-dl] [--json]
-                                       统一 hq_opt 工作区的多种子扫描：综合一次存共享 UDB，再以最多 -j
-                                       个并行进程（默认 2）跑 N 个 seed（默认 3，-n 为尝试数量）；
-                                       每个 seed 独立目录 hq_opt/.work/runs/<run_id>/seed/seed<N>/，
-                                       结果原子发布到 hq_opt/summary.{json,csv} 与 best/；
-                                       仅当前批次产物通过 BIN/XPN/时序验收才被推荐，失败/部分失败非零退出。
-                                       -ins 复用已验收的 HqInsight 插桩输入（不覆盖正式调试会话），
-                                       -ins_x 复用当前验收的 Insight X 构建；两者当前仅允许导出候选。
-                                       默认静默且不打开下载器；-no_dl 保留兼容，显式 -dl 才打开下载器 GUI。
-  -set_top <name> [<.hqprj>]           Set top module name (project: arg or cwd)
-  -opt status|list|select <candidate>|clean [--dry-run] [<.hqprj>] [--run <run_id>] [--json]
-                                       查看/选择/清理 hq_opt 结果：status 摘要与 best，list 候选清单，
-                                       select 重验哈希/工程/器件后原子发布 best，clean 预览/清理历史批次
-                                       （默认保留最近 5 批，保护选中结果、活动任务和备注；--json 单对象）
-  -clean [-force|-f]                    Clean files/dirs listed in templates/clean_list.json
-
-Tools:
-  -ipgen [<.hqip>] [-lang <lang>]       Generate IP netlist via ipgen
-  -gen_hqip [<meta.xml>] [-device <part>]  Generate default .hqip (interactive IP picker if omitted)
-  -update_ip [<.hqprj>]                 Regenerate all IP netlists for project
-  -encrypt [<files...>] [-d dir] [-m m] [-po]  Encrypt HDL sources (.v/.vh/.f, default: all .v in cwd)
-  -simlib [<dir>]                       Strictly compile XiST family libraries + manifest
-  -bitinfo <file.bin> [...]             Parse XiST FPGA bitstream headers (design/device/date/size;
-  -ipdoc <ip> [--list] [--no_open]      Locate & open an IP's UG user manual from the
-  -eco plan|apply|force|query|script|probe|status|verify|diff|bin|rollback [--json]
-  -gatesim <routed.xpn> --tb <tb.v>     Gate-level timing sim
-  -serv [REPL] | -serv -f <file.tcl>   Resident hqfpga session (eval server, one connection):
-                                        state persists across commands; ASCII commands only
-                                        (Chinese content: use -f with an ANSI/GBK file): export netlist+SDF,
-                                        [--top n] [--sdf-instance p]     vlog+vsim SDF annotate (-sdfmax/min/typ),
-                                        [--time dur] [--work dir]        run + SDF error report (needs XiST lib via -simlib)
-                                        ipdepot (fuzzy name match; full index in the skill)
-                                        glob allowed; read-only, no hqfpga session)
-  -cmd [<file>]                         Launch hqfpga CLI (with TCL script, or interactive if omitted)
-  -cmd -e "<tcl>" [-q]                  Execute a single TCL command string
-                                        (-q: hide banner and Info: lines)
-  -dl                                   Open GUI downloader (recursive scan, FPGA bitstreams only, click to download; detached, non-blocking)
-  -dl [-f <file>] [args...]             Launch hqdnload downloader (passthrough)
-  -cable [args...]                      Launch cable.exe
-  -wave [工程 | 目录 | 文件.vcd ...]     HQWave 查看最近波形或多文件对照，--pick 手动选择
-
-Debug:
-  -insight [<.hqprj>]                   HqInsight online logic analyzer (status)
-  -insight -trig [<expr>]               Set trigger condition (wizard if omitted)
-                                        e.g. "sig EQ 5", "sig RANGE_C 1 10", "sig RISE",
-                                        "state EQ 4 AND data_err RISE", NOT <cond>, --negate
-                                        ops: EQ/GT/LT/NE/LE/GE, RANGE(_C/_LC/_RC) lo hi,
-                                        RISE/FALL/BOTH/X; N-condition single-op chains OK
-  -insight -capture [-force] [-timeout N] [-o prefix]
-                                        Arm trigger and capture waveform to VCD
-                                        (-force: capture immediately; default timeout 60s;
-                                        -o: output prefix, default <top>_insight → <prefix>_0_ww.vcd)
-  -insight -run [--reuse-only|--legacy] Instrument-if-stale + staged implementation:
-                                        build-manifest freshness (sources/includes/IP/device/tool/
-                                        probes/storage fingerprints), private build dir with per-stage
-                                        acceptance (synth/pack/place/route/bitgen), publish-or-rollback;
-                                        no downloader GUI. --reuse-only: strict reuse, nonzero on any
-                                        input change; --legacy: official flow wrapper fallback
-  -insight -program [--allow-violation] Download the accepted bin (hash-verified against the
-                                        build manifest; refuses on timing violation unless
-                                        --allow-violation) and record the programming stamp so
-                                        -capture can verify the board runs this build
-  -insight -sample-period <ns>          Explicitly set the sample-clock period (aligns ddf/hqins,
-                                        fixes VCD time axis; auto-synced from SDC at -run)
-  -insight -init                        Init HqInsight project (no GUI needed)
-  -insight -refresh                     Rebuild insight_ip.v + hq_import_with_bscan.v
-                                        in place, keeping probe selections and trigger
-                                        conditions (GUI save equivalent). Always
-                                        re-elaborates first, so RTL logic AND attribute
-                                        changes are reliably picked up
-  -insight_x <command> [--json]         独立跨层联合调试，使用 -insight_x --help 查看命令
-  -insight -ls [keyword]                List design signals with hierarchy (* = selected)
-  -insight -add <sig> [-clk c] [-type sample|trigger|both] [-module m]
-                                        Add a signal to the HqInsight project
-  -insight -edit <sig> [-type sample|trigger|both] [-module m]
-                                        修改已选普通信号的类型或切片
-  -insight -del <sig> [-module m]       移除指定模块中的信号
-  -status [<dir>|<.hqprj>] [--json]    只读工程状态与报告时效
-  -report [clocks|io|routing|errors] [<dir>|<.hqprj>] [-paths N]   Digest main-flow reports: Fmax/WNS/utilization/bit files
-                                        [--json] machine-readable; [--diff <dirB>] compare two
-                                        (-paths N: extract N worst paths from slack report)
-  -insight -selftest [-signal s] [-value N]
-                                        Regression selftest: arm+capture, verify samples
-                                        increment by 1 per cycle (deterministic counter design)
-  -insight -depth N [-windows W] [-level L] [-position P]
-                                        Sampling params (GUI 采样参数 dialog): write .hqins
-                                        sections. N in 256..65536; depth/windows need -run
-                                        +re-download to take effect (capture refuses on mismatch)
-""")
+    print(main_help(), end="")
 
 
 def show_version():
@@ -320,13 +101,13 @@ def _parse_args_with_output(args: list[str]) -> tuple[str | None, str | None]:
     i = 0
     while i < len(args):
         a = args[i]
-        if a == '-o':
-            if i + 1 >= len(args) or args[i + 1].startswith('-'):
+        if a == "-o":
+            if i + 1 >= len(args) or args[i + 1].startswith("-"):
                 print("Error: -o requires an output name")
                 sys.exit(1)
             output_name = args[i + 1]
             i += 2
-        elif a.startswith('-'):
+        elif a.startswith("-"):
             print(f"Error: unknown option: {a}")
             sys.exit(1)
         elif hqprj_path is None:
@@ -373,13 +154,13 @@ def _scan_flow_mode(args: list) -> tuple:
     i = 0
     while i < len(args):
         a = args[i]
-        if a == '-looptdo':
+        if a == "-looptdo":
             looptdo = True
             i += 1
-        elif a == '-bin_only':
+        elif a == "-bin_only":
             bin_only = True
             nxt = args[i + 1] if i + 1 < len(args) else None
-            if nxt and not nxt.startswith('-') and not nxt.lower().endswith('.hqprj'):
+            if nxt and not nxt.startswith("-") and not nxt.lower().endswith(".hqprj"):
                 bin_name = nxt
                 i += 2
             else:
@@ -421,8 +202,7 @@ def cmd_sync_prj(args):
     if prj_arg is None:
         prj_arg = _find_hqprj()
     if tcl_arg is None:
-        base_dir = (os.path.dirname(os.path.abspath(prj_arg))
-                    if prj_arg else os.getcwd())
+        base_dir = os.path.dirname(os.path.abspath(prj_arg)) if prj_arg else os.getcwd()
         tcl_arg = existing_script(base_dir)
     if not os.path.isfile(tcl_arg):
         print(f"Error: file not found: {tcl_arg}")
@@ -433,8 +213,7 @@ def cmd_sync_prj(args):
         if prj_arg:
             print(f"Project from TCL header: {prj_arg}")
     if prj_arg is None:
-        print("Error: no .hqprj specified, none in cwd, and the TCL header "
-              "carries no source path.")
+        print("Error: no .hqprj specified, none in cwd, and the TCL header carries no source path.")
         sys.exit(1)
     if not os.path.isfile(prj_arg):
         print(f"Error: file not found: {prj_arg}")
@@ -528,7 +307,7 @@ def cmd_clean(force: bool = False):
             print("Cancelled.")
             return
 
-        if confirm != 'y':
+        if confirm != "y":
             print("Cancelled.")
             return
 
@@ -599,7 +378,7 @@ def cmd_new_prj(args):
         sys.exit(1)
 
     name = args[0]
-    if name.startswith('-'):
+    if name.startswith("-"):
         print("Error: project name cannot start with '-'")
         sys.exit(1)
 
@@ -607,10 +386,10 @@ def cmd_new_prj(args):
     device = None
     i = 1
     while i < len(args):
-        if args[i] == '-device' and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        if args[i] == "-device" and i + 1 < len(args) and not args[i + 1].startswith("-"):
             device = args[i + 1]
             i += 2
-        elif args[i] == '-device':
+        elif args[i] == "-device":
             print("Error: -device requires a part name")
             sys.exit(1)
         else:
@@ -620,39 +399,44 @@ def cmd_new_prj(args):
     # If no device specified, launch interactive picker
     if not device:
         from .device import pick_device_interactive
+
         device = pick_device_interactive()
         if not device:
             return
 
     from .projectedit import create
+
     create(name, device)
 
 
 def cmd_project(first, args):
     from . import projectedit
+
     try:
         if first == "-new_prj":
             cmd_new_prj(args)
         elif first == "-prj":
             from .manifest import command
+
             command(args)
         else:
             action = {"-refresh_time": "refresh", "-set_top": "top"}.get(first, first[1:])
             projectedit.edit(args, action)
     except (OSError, ValueError, KeyError) as exc:
-        sys.exit(f"Error: 工程操作失败：{exc}")
+        sys.exit(f"Error: project operation failed: {exc}")
 
 
 def cmd_copy_prj(args):
     """Copy a project (sources + constraints + .hqprj) to a new directory and
     rewrite every FILE_SRC/FILE_TC/FILE_PC to $WORK_DIR$/... of the copy, so
     the copied project builds from its own files (R29: absolute-path carry-over)."""
-    if not args or len(args) > 2 or args[0].startswith('-'):
+    if not args or len(args) > 2 or args[0].startswith("-"):
         print("Usage: hqbuddy -copy_prj <src.hqprj> <dst_dir>")
         sys.exit(1)
     src_hqprj = os.path.abspath(args[0])
-    dst_dir = os.path.abspath(args[1] if len(args) == 2
-                              else os.path.splitext(os.path.basename(src_hqprj))[0] + "_copy")
+    dst_dir = os.path.abspath(
+        args[1] if len(args) == 2 else os.path.splitext(os.path.basename(src_hqprj))[0] + "_copy"
+    )
     if not os.path.isfile(src_hqprj):
         print(f"Error: file not found: {src_hqprj}")
         sys.exit(1)
@@ -664,7 +448,7 @@ def cmd_copy_prj(args):
     src_work = os.path.dirname(src_hqprj)
     new_name = os.path.basename(dst_dir)
 
-    copies = []   # (src_abs, new_rel)
+    copies = []  # (src_abs, new_rel)
     out_lines = []
     time_src, time_cst = [], []
 
@@ -677,12 +461,15 @@ def cmd_copy_prj(args):
             return raw
         try:
             inside = os.path.commonpath(
-                [os.path.normcase(path), os.path.normcase(src_work)]) == \
-                os.path.normcase(src_work)
+                [os.path.normcase(path), os.path.normcase(src_work)]
+            ) == os.path.normcase(src_work)
         except ValueError:
             inside = False  # different drives: can never be inside src_work
-        rel = (os.path.relpath(path, src_work) if inside
-               else os.path.join("_external", os.path.basename(path)))
+        rel = (
+            os.path.relpath(path, src_work)
+            if inside
+            else os.path.join("_external", os.path.basename(path))
+        )
         dst_file = os.path.join(dst_dir, rel)
         os.makedirs(os.path.dirname(dst_file), exist_ok=True)
         shutil.copyfile(path, dst_file)
@@ -718,8 +505,10 @@ def cmd_copy_prj(args):
             final.insert(final.index(last) + 1, f"FILE_TIME={t}")
     # find position after constraint entries (FILE_TC/PC block end) for FILE_TIME_CST
     if time_cst:
-        idx = max((i for i, l in enumerate(final)
-                   if l.startswith(("FILE_TC=", "FILE_PC="))), default=None)
+        idx = max(
+            (i for i, row in enumerate(final) if row.startswith(("FILE_TC=", "FILE_PC="))),
+            default=None,
+        )
         if idx is not None:
             for j, t in enumerate(time_cst):
                 final.insert(idx + 1 + j, f"FILE_TIME_CST={t}")
@@ -733,7 +522,7 @@ def cmd_copy_prj(args):
     print(f"     -> {dst_hqprj}  ({len(copies)} files)")
     for s_abs, d_abs in copies:
         print(f"     {s_abs}  ->  {d_abs}")
-    print("Tip: 运行 hqbuddy -filelist <dst.hqprj> 验证路径解析。")
+    print("Tip: run hqbuddy -filelist <dst.hqprj> to verify path resolution.")
 
 
 def cmd_build_fpga(args):
@@ -741,6 +530,7 @@ def cmd_build_fpga(args):
     looptdo, bin_only, bin_name, filtered = _scan_flow_mode(args)
     if looptdo:
         from .opt import command_looptdo_build
+
         sys.exit(command_looptdo_build(args))
     filtered, hooks, hook_file = _scan_flow_hooks(filtered)
     if bin_only and looptdo:
@@ -768,7 +558,8 @@ def cmd_build_fpga(args):
     print("")
     started = time.time()
     from .flow import _run_hqfpga
-    _run_hqfpga(version['hqfpga_path'], flow_tcl, work_dir)
+
+    _run_hqfpga(version["hqfpga_path"], flow_tcl, work_dir)
     _check_bitstream(work_dir, started)
 
 
@@ -777,7 +568,7 @@ def cmd_heatmap(args):
 
     Position-independent flags like -xpn: -no_open, -lang <chs|eng>;
     one positional .xpn (single .xpn in cwd auto-detected); -o <file>."""
-    open_viewer = '-no_open' not in args
+    open_viewer = "-no_open" not in args
     lang = "chs"
     xpn_path = None
     output_name = None
@@ -785,24 +576,24 @@ def cmd_heatmap(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == '-no_open':
+        if a == "-no_open":
             i += 1
-        elif a == '-lang':
+        elif a == "-lang":
             if i + 1 >= len(args):
                 print("Error: -lang requires a value (chs|eng)")
                 sys.exit(1)
             lang = args[i + 1].lower()
             i += 2
-        elif a == '-o':
+        elif a == "-o":
             if i + 1 >= len(args):
                 print("Error: -o requires an output name")
                 sys.exit(1)
             output_name = args[i + 1]
             i += 2
-        elif a.startswith('-o'):
+        elif a.startswith("-o"):
             output_name = a[2:]
             i += 1
-        elif a.startswith('-'):
+        elif a.startswith("-"):
             print(f"Error: unknown -heatmap option(s): {a}")
             print("  (supported: -no_open -lang <chs|eng> -o <file> [<.xpn>])")
             sys.exit(1)
@@ -813,7 +604,7 @@ def cmd_heatmap(args):
             print(f"Error: unexpected argument: {a}")
             sys.exit(1)
 
-    if lang not in ('chs', 'eng'):
+    if lang not in ("chs", "eng"):
         print(f"Error: unsupported -lang value '{lang}' (chs|eng)")
         sys.exit(1)
 
@@ -826,7 +617,7 @@ def _parse_viewer_args(args, cmd):
     Position-independent flags: -no_open, -lang <chs|eng>, -o <out>;
     one positional .xpn (single .xpn in cwd auto-detected).
     Returns (xpn_path, output, open_viewer, lang)."""
-    open_viewer = '-no_open' not in args
+    open_viewer = "-no_open" not in args
     lang = "chs"
     xpn_path = None
     output = None
@@ -834,26 +625,26 @@ def _parse_viewer_args(args, cmd):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == '-no_open':
+        if a == "-no_open":
             i += 1
-        elif a == '-lang':
+        elif a == "-lang":
             if i + 1 >= len(args):
-                print(f"Error: -lang requires a value (chs|eng)")
+                print("Error: -lang requires a value (chs|eng)")
                 sys.exit(1)
             lang = args[i + 1].lower()
             i += 2
-        elif a == '-o':
+        elif a == "-o":
             if i + 1 >= len(args):
-                print(f"Error: -o requires an output name")
+                print("Error: -o requires an output name")
                 sys.exit(1)
             output = args[i + 1]
             i += 2
-        elif a.startswith('-o'):
+        elif a.startswith("-o"):
             output = a[2:]
             i += 1
-        elif a.startswith('-'):
+        elif a.startswith("-"):
             print(f"Error: unknown {cmd} option(s): {a}")
-            print(f"  (supported: -no_open -lang <chs|eng> -o <out> [<.xpn>])")
+            print("  (supported: -no_open -lang <chs|eng> -o <out> [<.xpn>])")
             sys.exit(1)
         elif xpn_path is None:
             xpn_path = a
@@ -862,7 +653,7 @@ def _parse_viewer_args(args, cmd):
             print(f"Error: unexpected argument: {a}")
             sys.exit(1)
 
-    if lang not in ('chs', 'eng'):
+    if lang not in ("chs", "eng"):
         print(f"Error: unsupported -lang value '{lang}' (chs|eng)")
         sys.exit(1)
 
@@ -874,7 +665,7 @@ def cmd_floorplan(args):
 
     Position-independent flags like -heatmap: -no_open, -lang <chs|eng>;
     one positional .xpn; -o <prefix> for the cdev/cexpn output prefix."""
-    xpn_path, output, open_viewer, lang = _parse_viewer_args(args, '-floorplan')
+    xpn_path, output, open_viewer, lang = _parse_viewer_args(args, "-floorplan")
     run_floorplan(xpn_path, output, open_viewer=open_viewer, lang=lang)
 
 
@@ -883,7 +674,7 @@ def cmd_routing(args):
 
     Position-independent flags like -heatmap: -no_open, -lang <chs|eng>;
     one positional .xpn; -o <file>."""
-    xpn_path, output, open_viewer, lang = _parse_viewer_args(args, '-routing')
+    xpn_path, output, open_viewer, lang = _parse_viewer_args(args, "-routing")
     run_routing(xpn_path, output, open_viewer=open_viewer, lang=lang)
 
 
@@ -899,18 +690,18 @@ def cmd_ffloc(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a == '-o':
+        if a == "-o":
             if i + 1 >= len(args):
-                print(f"Error: -o requires an output name")
+                print("Error: -o requires an output name")
                 sys.exit(1)
             output_name = args[i + 1]
             i += 2
-        elif a.startswith('-o'):
+        elif a.startswith("-o"):
             output_name = a[2:]
             i += 1
-        elif a.startswith('-'):
+        elif a.startswith("-"):
             print(f"Error: unknown -ffloc option(s): {a}")
-            print(f"  (supported: -o <file> <clk_net> [<.xpn>])")
+            print("  (supported: -o <file> <clk_net> [<.xpn>])")
             sys.exit(1)
         elif clk is None:
             clk = a
@@ -944,33 +735,35 @@ def cmd_udev(args):
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ('--arch', '--iotype', '--pkg'):
+        if a in ("--arch", "--iotype", "--pkg"):
             name = a[2:]
             if name not in sections:
                 sections.append(name)
             i += 1
-        elif a == '-o':
+        elif a == "-o":
             if i + 1 >= len(args):
                 print("Error: -o requires an output directory")
                 sys.exit(1)
             out_dir = args[i + 1]
             i += 2
-        elif a.startswith('-o') and len(a) > 2:
+        elif a.startswith("-o") and len(a) > 2:
             out_dir = a[2:]
             i += 1
-        elif a == '--fmt':
+        elif a == "--fmt":
             if i + 1 >= len(args):
                 print("Error: --fmt requires a value (text|csv|html)")
                 sys.exit(1)
             fmt = args[i + 1].lower()
             i += 2
-        elif a.startswith('--fmt'):
+        elif a.startswith("--fmt"):
             fmt = a[5:].lower()
             i += 1
-        elif a.startswith('-'):
+        elif a.startswith("-"):
             print(f"Error: unknown -udev option(s): {a}")
-            print("  (supported: --arch --iotype --pkg -o <dir> "
-                  "--fmt <text|csv|html> [<part>|<.hqprj>])")
+            print(
+                "  (supported: --arch --iotype --pkg -o <dir> "
+                "--fmt <text|csv|html> [<part>|<.hqprj>])"
+            )
             sys.exit(1)
         elif target is None:
             target = a
@@ -979,11 +772,11 @@ def cmd_udev(args):
             print(f"Error: unexpected argument: {a}")
             sys.exit(1)
 
-    if fmt not in ('text', 'csv', 'html'):
+    if fmt not in ("text", "csv", "html"):
         print(f"Error: unsupported --fmt value '{fmt}' (text|csv|html)")
         sys.exit(1)
     if not sections:
-        sections = ['arch', 'iotype', 'pkg']
+        sections = ["arch", "iotype", "pkg"]
 
     run_udev(target, sections, out_dir=out_dir, arch_fmt=fmt)
 
@@ -995,16 +788,16 @@ def cmd_edf2v(args):
     device = None
     i = 0
     while i < len(args):
-        if args[i] == '-o' and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        if args[i] == "-o" and i + 1 < len(args) and not args[i + 1].startswith("-"):
             output_v = args[i + 1]
             i += 2
-        elif args[i] == '-device' and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        elif args[i] == "-device" and i + 1 < len(args) and not args[i + 1].startswith("-"):
             device = args[i + 1]
             i += 2
-        elif args[i] in ('-o', '-device'):
+        elif args[i] in ("-o", "-device"):
             print(f"Error: {args[i]} requires a value")
             sys.exit(1)
-        elif not args[i].startswith('-') and edif_path is None:
+        elif not args[i].startswith("-") and edif_path is None:
             edif_path = args[i]
             i += 1
         else:
@@ -1022,22 +815,22 @@ def cmd_netlist_build(args):
     device = None
     i = 0
     while i < len(args):
-        if args[i] in ('--upc', '-upc') and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        if args[i] in ("--upc", "-upc") and i + 1 < len(args) and not args[i + 1].startswith("-"):
             upc_path = args[i + 1]
             i += 2
-        elif args[i] in ('--sdc', '-sdc') and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        elif args[i] in ("--sdc", "-sdc") and i + 1 < len(args) and not args[i + 1].startswith("-"):
             sdc_path = args[i + 1]
             i += 2
-        elif args[i] == '-o' and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        elif args[i] == "-o" and i + 1 < len(args) and not args[i + 1].startswith("-"):
             output_bin = args[i + 1]
             i += 2
-        elif args[i] == '-device' and i + 1 < len(args) and not args[i + 1].startswith('-'):
+        elif args[i] == "-device" and i + 1 < len(args) and not args[i + 1].startswith("-"):
             device = args[i + 1]
             i += 2
-        elif args[i] in ('--upc', '-upc', '--sdc', '-sdc', '-o', '-device'):
+        elif args[i] in ("--upc", "-upc", "--sdc", "-sdc", "-o", "-device"):
             print(f"Error: {args[i]} requires a value")
             sys.exit(1)
-        elif not args[i].startswith('-') and edif_path is None:
+        elif not args[i].startswith("-") and edif_path is None:
             edif_path = args[i]
             i += 1
         else:
@@ -1054,7 +847,8 @@ def cmd_get_device(args):
 
 def cmd_set_device(args):
     """Set device part of an .hqprj (interactive picker if no part given)."""
-    from .device import pick_device_interactive, get_device
+    from .device import get_device, pick_device_interactive
+
     if not args:
         # No part/hqprj given: launch interactive device picker
         # Detect current device from auto-detected .hqprj
@@ -1075,7 +869,7 @@ def cmd_set_device(args):
     rest = args[1:]
     # If the first argument is an existing .hqprj file, treat it as the
     # project path and launch the interactive picker (no part provided).
-    if os.path.isfile(first) and first.lower().endswith('.hqprj'):
+    if os.path.isfile(first) and first.lower().endswith(".hqprj"):
         current = None
         try:
             current = get_device(first)
@@ -1095,19 +889,19 @@ def cmd_set_device(args):
 
 def cmd_get_pin_bank(args):
     """Show which IO bank a pin belongs to."""
-    from .device import get_pin_bank, get_device, _DEVICE_PART_RE
+    from .device import get_device, get_pin_bank
 
     if not args:
         print("Usage: hqbuddy -get_pin_bank <pin> [-device <part>]")
         sys.exit(1)
     pin = args[0]
-    if pin.startswith('-'):
+    if pin.startswith("-"):
         print("Error: pin name cannot start with '-'")
         sys.exit(1)
     device_part = None
     i = 1
     while i < len(args):
-        if args[i] == '-device' and i + 1 < len(args):
+        if args[i] == "-device" and i + 1 < len(args):
             device_part = args[i + 1]
             i += 2
         else:
@@ -1116,13 +910,16 @@ def cmd_get_pin_bank(args):
     if not device_part:
         if not _find_hqprj():
             print("Error: no .hqprj file found in current directory.")
-            print("Tip: pass -device <part> to query without a project "
-                  "(e.g. hqbuddy -get_pin_bank A4 -device SA5Z-30-D0-8U324C).")
+            print(
+                "Tip: pass -device <part> to query without a project "
+                "(e.g. hqbuddy -get_pin_bank A4 -device SA5Z-30-D0-8U324C)."
+            )
             sys.exit(1)
         hqprj_path = _resolve_hqprj(None)
         device_part = get_device(hqprj_path)
     if device_part:
         from .device import normalize_part
+
         device_part = normalize_part(device_part)
     get_pin_bank(device_part, pin)
 
@@ -1143,7 +940,7 @@ def cmd_build():
 def cmd_gui(args):
     """Launch hqfpga GUI (hqui)."""
     version = launcher.require_hqfpga_version()
-    launcher.launch_tool(version, 'hqui', args)
+    launcher.launch_tool(version, "hqui", args)
 
 
 def _quiet_filter_output(text: str) -> list:
@@ -1154,11 +951,11 @@ def _quiet_filter_output(text: str) -> list:
     seen_first_info = False
     for line in text.splitlines():
         if not seen_first_info:
-            if line.startswith('Info:'):
+            if line.startswith("Info:"):
                 seen_first_info = True
             else:
                 continue
-        if line.startswith('Info:'):
+        if line.startswith("Info:"):
             continue
         if line.strip():
             lines.append(line)
@@ -1169,13 +966,15 @@ def _run_hqfpga_cmd(version: dict, tool_args: list, quiet: bool) -> None:
     """Run 'hqfpga -cmd ...' for inline (-e) commands. Without -q, stream
     output as-is; with -q, capture output and print only the filtered result."""
     if not quiet:
-        launcher.launch_tool(version, 'hqfpga', tool_args)
+        launcher.launch_tool(version, "hqfpga", tool_args)
         return
-    exe_path = version['hqfpga_path']
+    exe_path = version["hqfpga_path"]
     proc = subprocess.run(
         [exe_path] + tool_args,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, errors='replace',
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
     )
     for line in _quiet_filter_output(proc.stdout):
         print(line)
@@ -1194,14 +993,17 @@ def _warn_stale_flow_tcl(tcl_path: str) -> None:
     marker = "#[hqprj2tcl] Converted from "
     if not first.startswith(marker):
         return
-    src = first[len(marker):].strip()
+    src = first[len(marker) :].strip()
     if not src or not os.path.isfile(src):
         return
     try:
         if os.path.getmtime(src) > os.path.getmtime(tcl_path):
-            print(f"Warning: {os.path.basename(tcl_path)} is older than its source project "
-                  f"{os.path.basename(src)} — regenerate with hqbuddy -flow so project "
-                  f"changes (added files/constraints) take effect.", flush=True)
+            print(
+                f"Warning: {os.path.basename(tcl_path)} is older than its source project "
+                f"{os.path.basename(src)} — regenerate with hqbuddy -flow so project "
+                f"changes (added files/constraints) take effect.",
+                flush=True,
+            )
     except OSError:
         pass
 
@@ -1214,19 +1016,19 @@ def cmd_launch_cmd(args):
     all 'Info:' lines from the output."""
     version = launcher.require_hqfpga_version()
 
-    if args and args[0] == '-e':
+    if args and args[0] == "-e":
         # Inline command: write to a temp TCL file and run it.
         # '-q' may appear anywhere after -e.
-        quiet = '-q' in args[1:]
-        command = ' '.join(a for a in args[1:] if a != '-q').strip()
+        quiet = "-q" in args[1:]
+        command = " ".join(a for a in args[1:] if a != "-q").strip()
         if not command:
             print("Error: -cmd -e requires a TCL command string")
             sys.exit(1)
-        fd, tmp = tempfile.mkstemp(suffix='.tcl', prefix='hqbuddy_cmd_')
+        fd, tmp = tempfile.mkstemp(suffix=".tcl", prefix="hqbuddy_cmd_")
         try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                f.write(command + '\n')
-            _run_hqfpga_cmd(version, ['-cmd', tmp], quiet)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(command + "\n")
+            _run_hqfpga_cmd(version, ["-cmd", tmp], quiet)
         finally:
             try:
                 os.remove(tmp)
@@ -1234,22 +1036,25 @@ def cmd_launch_cmd(args):
                 pass
         return
 
-    if args and args[0].lower().endswith('.tcl'):
+    if args and args[0].lower().endswith(".tcl"):
         path = args[0]
-        if not os.path.dirname(path) and (path.lower() == "run_hqprj.tcl" or not os.path.isfile(path)):
+        if not os.path.dirname(path) and (
+            path.lower() == "run_hqprj.tcl" or not os.path.isfile(path)
+        ):
             path = existing_script(os.getcwd(), path)
         if os.path.basename(os.path.abspath(os.path.dirname(path))).lower() == TCL_DIR:
             from .flow import _run_hqfpga
+
             path = os.path.abspath(path)
             _warn_stale_flow_tcl(path)
-            _run_hqfpga(version['hqfpga_path'], path, os.path.dirname(path), args[1:])
+            _run_hqfpga(version["hqfpga_path"], path, os.path.dirname(path), args[1:])
             return
         args = [path, *args[1:]]
-    if args and args[0].lower().endswith('.tcl') and os.path.isfile(args[0]):
+    if args and args[0].lower().endswith(".tcl") and os.path.isfile(args[0]):
         _warn_stale_flow_tcl(args[0])
 
-    tool_args = ['-cmd'] + args if args else []
-    launcher.launch_tool(version, 'hqfpga', tool_args)
+    tool_args = ["-cmd"] + args if args else []
+    launcher.launch_tool(version, "hqfpga", tool_args)
 
 
 def cmd_dl(args):
@@ -1259,24 +1064,26 @@ def cmd_dl(args):
     if args:
         # Passthrough to hqdnload (e.g. -dl -f <file>), auto-deriving
         # -family from the bitstream header when the user did not give one.
-        if '-family' not in args:
+        if "-family" not in args:
             from .downloader import derive_family_for_bit
+
             for a in args:
-                if a.lower().endswith('.bin') and os.path.isfile(a):
+                if a.lower().endswith(".bin") and os.path.isfile(a):
                     fam = derive_family_for_bit(a)
                     if fam:
                         print(f"[i] bitstream device -> -family {fam}")
-                        args = ['-family', fam] + list(args)
+                        args = ["-family", fam] + list(args)
                     break
-        launcher.launch_tool(version, 'hqdnload', list(args))
+        launcher.launch_tool(version, "hqdnload", list(args))
         return
 
     # No args: spawn the GUI downloader detached so the terminal is not blocked
-    cable = version.get('cable_path')
-    if not version.get('has_cable') or not os.path.isfile(cable):
+    cable = version.get("cable_path")
+    if not version.get("has_cable") or not os.path.isfile(cable):
         print("Error: cable.exe not found in this HqFpga installation.")
         sys.exit(1)
     from . import downloader
+
     downloader.spawn_gui_detached()
     print("Downloader GUI launched (detached).")
 
@@ -1284,11 +1091,12 @@ def cmd_dl(args):
 def cmd_dl_gui():
     """Internal entry: run the downloader GUI in-process (spawned by -dl)."""
     version = launcher.require_hqfpga_version()
-    cable = version.get('cable_path')
-    if not version.get('has_cable') or not os.path.isfile(cable):
+    cable = version.get("cable_path")
+    if not version.get("has_cable") or not os.path.isfile(cable):
         print("Error: cable.exe not found in this HqFpga installation.")
         sys.exit(1)
     from . import downloader
+
     downloader.run_gui(cable)
 
 
@@ -1300,377 +1108,362 @@ def cmd_cable(args):
     a model/board mismatch silently programs the wrong design and every
     subsequent trigger/capture reads garbage."""
     version = launcher.require_hqfpga_version()
-    if '--sealion' in args:
+    if "--sealion" in args:
         model = None
         for i, a in enumerate(args):
-            if a == '--model' and i + 1 < len(args):
+            if a == "--model" and i + 1 < len(args):
                 model = args[i + 1]
                 break
         if model:
             import re
-            cable = version.get('cable_path')
+
+            cable = version.get("cable_path")
             if not cable or not os.path.isfile(cable):
                 print("Error: cable.exe not found in this HqFpga installation.")
                 sys.exit(1)
             try:
-                r = subprocess.run([cable, '--detect_model'],
-                                   capture_output=True, text=True, errors='replace',
-                                   timeout=60)
+                r = subprocess.run(
+                    [cable, "--detect_model"],
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=60,
+                )
             except subprocess.TimeoutExpired:
-                print("Error: cable.exe --detect_model timed out (60s) - "
-                      "is the board/JTAG connected?")
+                print(
+                    "Error: cable.exe --detect_model timed out (60s) - is the board/JTAG connected?"
+                )
                 sys.exit(1)
-            m = re.search(r'Device Model\s*:\s*(\S+)', r.stdout or '')
+            m = re.search(r"Device Model\s*:\s*(\S+)", r.stdout or "")
             detected = m.group(1) if m else None
             if detected and detected != model:
-                print(f"Error: --model {model} 与板上实际型号 {detected} 不符！")
-                print(f"       用错误型号下载会把别的 bit 编进这块板（cable 不校验型号），")
-                print(f"       之后 LA 触发/抓波形会全部异常。请改用 --model {detected}。")
+                print(f"Error: --model {model} does not match the actual board model {detected}!")
+                print(
+                    "       Downloading with the wrong model programs another bitstream into this board (cable does not verify the model),"
+                )
+                print(
+                    f"       subsequent LA triggers/waveform captures will all be wrong. Use --model {detected} instead."
+                )
                 sys.exit(1)
             if detected:
-                print(f"[OK] 板上型号校验通过: {detected}")
+                print(f"[OK] board model verified: {detected}")
     from . import jtag
+
     with jtag.jtag_lock(version):
-        if any(a.split('=', 1)[0] in ('--sealion', '--svf', '--initFPGA', '--tcl', '--cmd')
-               for a in args):
+        if any(
+            a.split("=", 1)[0] in ("--sealion", "--svf", "--initFPGA", "--tcl", "--cmd")
+            for a in args
+        ):
             jtag.combined_program_record(clear=True)
-        launcher.launch_tool(version, 'cable', args)
-
-
-def cmd_config(args):
-    """Open config.json in the system editor for manual management."""
-    if args:
-        print("Usage: hqbuddy -cfg")
-        sys.exit(1)
-    cfg_path = config.get_config_path()
-
-    # Validate an existing file before opening; never touch a broken file.
-    if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, 'r', encoding='utf-8') as f:
-                config.parse_config_text(f.read())
-        except ValueError as e:
-            print(f"Error: {cfg_path} is not valid JSON: {e}")
-            print("Fix the file first; hqbuddy will not overwrite it.")
-            sys.exit(1)
-    else:
-        config.save_config(config.DEFAULT_CONFIG)
-
-    print(f"Config file: {cfg_path}")
-
-    if sys.platform == 'win32':
-        opened = _open_with_default_app(cfg_path)
-        if not opened:
-            subprocess.Popen(["notepad", cfg_path])
-    else:
-        subprocess.Popen(["xdg-open", cfg_path])
-
-
-def _open_with_default_app(path: str) -> bool:
-    """Open with the OS default association; returns False if it failed."""
-    try:
-        os.startfile(path)  # noqa: S606 - Windows only
-        return True
-    except (OSError, AttributeError):
-        return False
+        launcher.launch_tool(version, "cable", args)
 
 
 def _ensure_console_utf8():
     """Configure Windows console/stderr/stdout for UTF-8 output."""
-    if sys.platform != 'win32':
+    if sys.platform != "win32":
         return
     try:
         import ctypes
+
         ctypes.windll.kernel32.SetConsoleOutputCP(65001)
     except Exception:
         pass
     try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
 
 
-def main():
-    """Main entry point."""
-    _ensure_console_utf8()
-    args = sys.argv[1:]
-
-    # No arguments: show help (use -hqui or pass a .hqprj for the GUI)
-    if not args:
-        show_help()
-        return
+def _dispatch(args: list[str]) -> None:
+    """Dispatch parsed command lines after help interception."""
+    first = args[0]
 
     # Handle file association: first arg is a .hqprj file path
-    first = args[0]
-    if not first.startswith('-') and first.lower().endswith('.hqprj') and os.path.isfile(first):
+    if not first.startswith("-") and first.lower().endswith(".hqprj") and os.path.isfile(first):
         cmd_gui([first])
         return
 
-    # Unified SoC command family (must run before global -h/--help interception
-    # so `hqbuddy -soc <sub> --help` shows subcommand help).
-    if first == '-soc':
+    # Unified SoC command family.
+    if first == "-soc":
         from .soc.cli import soc_main
-        sys.exit(soc_main(args[1:]))
+
+        raise SystemExit(soc_main(args[1:]))
 
     # Explicit HqFPGA GUI launch
-    if first == '-hqui':
+    if first == "-hqui":
         cmd_gui(args[1:])
         return
 
-    if first in ('-xpn', '-xpn2bin', '-eco'):
+    if first in ("-xpn", "-xpn2bin", "-eco"):
         from .xpn import run
+
         run(first, args[1:])
         return
 
-    if first == '-wave':
+    if first == "-wave":
         from .wave import run
+
         run(args[1:])
         return
 
-    if first == '-insight_x':
+    if first == "-insight_x":
         from .insight_x import run
+
         run(args[1:])
         return
 
-    if first == '-fsm':
+    if first == "-fsm":
         from .fsm import run
+
         return run(args[1:])
 
-    if first == '-rtl':
+    if first == "-rtl":
         from .rtl import run
-        return run(args[1:])
 
-    # Help (anywhere: 'hqbuddy -build -h' shows help instead of
-    # treating -h as a project path)
-    if '-h' in args or '--help' in args:
-        show_help()
-        return
+        return run(args[1:])
 
     # Version
-    if first == '-v':
+    if first == "-v":
         show_version()
         return
 
     # Root path
-    if first == '-root':
-        root = launcher.resolve_hqfpga_root()
-        if root:
-            print(root)
-        else:
-            print("Error: no HqFPGA versions found.")
-            print("Tip: Use 'hqbuddy -cfg' to edit the scan roots in config.json.")
-        return
+    if first == "-root":
+        selection = launcher.resolve_selection(config.load_config())
+        version = selection.get("version")
+        if version:
+            print(version["path"])
+            return
+        print(
+            "Error: " + selection.get("message", "No HqFpga installation found."), file=sys.stderr
+        )
+        if selection.get("next"):
+            print("Next: " + selection["next"], file=sys.stderr)
+        raise SystemExit(3)
 
     # Build selector
-    if first == '-build_sel':
+    if first == "-build_sel":
         cmd_build()
         return
 
     # Clean
-    if first == '-clean':
-        force = '-force' in args or '-f' in args
+    if first == "-clean":
+        force = "-force" in args or "-f" in args
         cmd_clean(force)
         return
 
     # New project
-    if first in ("-prj", "-new_prj", "-add", "-remove", "-disable", "-enable",
-                 "-set_top", "-refresh_time"):
+    if first in (
+        "-prj",
+        "-new_prj",
+        "-add",
+        "-remove",
+        "-disable",
+        "-enable",
+        "-set_top",
+        "-refresh_time",
+    ):
         cmd_project(first, args[1:])
         return
 
     # Full FPGA implementation flow
-    if first == '-native':
+    if first == "-native":
         from .native import command
+
         command(args[1:])
         return
 
-    if first == '-build':
+    if first == "-build":
         cmd_build_fpga(args[1:])
         return
 
     # Eval-board power management chip over UART
-    if first == '-pmic':
+    if first == "-pmic":
         run_pmic(args[1:])
         return
 
     # Official website document/attachment catalog + download
-    if first in ('-doclist', '-docget'):
+    if first in ("-doclist", "-docget"):
         cmd_doc([first[1:]] + args[1:])
         return
 
     # Third-party EDIF netlist -> Verilog
-    if first == '-edf2v':
+    if first == "-edf2v":
         cmd_edf2v(args[1:])
         return
 
     # Third-party netlist P&R + bitgen
-    if first == '-netlist_build':
+    if first == "-netlist_build":
         cmd_netlist_build(args[1:])
         return
 
-
     # Copy project to a new directory (rewrite FILE paths)
-    if first == '-copy_prj':
+    if first == "-copy_prj":
         cmd_copy_prj(args[1:])
         return
 
     # Project health check
-    if first == '-doctor':
+    if first == "-doctor":
         run_doctor(args[1:])
         return
 
     # Synthesis option overrides
-    if first == '-synopt':
+    if first == "-synopt":
         run_synopt(args[1:])
         return
 
     # Pin planning helper
-    if first == '-pinplan':
+    if first == "-pinplan":
         run_pinplan(args[1:])
         return
 
     # Pin location map on the die IO rows / package (HTML)
-    if first == '-pinmap':
+    if first == "-pinmap":
         run_pinmap(args[1:])
         return
 
     # Pin table exchange: UPC <-> CSV
-    if first == '-pin2csv':
+    if first == "-pin2csv":
         run_pin2csv(args[1:])
         return
 
-    if first == '-csv2upc':
+    if first == "-csv2upc":
         run_csv2upc(args[1:])
         return
 
     # Xilinx UCF -> UPC migration (vendor ucf2upc wrapper)
-    if first == '-ucf2upc':
+    if first == "-ucf2upc":
         run_ucf2upc(args[1:])
         return
 
     # Auto-generate SDC from elaborated design
-    if first == '-autosdc':
+    if first == "-autosdc":
         run_autosdc(args[1:])
         return
 
     # Pre-implementation design analysis (synthesize once, report family)
-    if first == '-analyze':
+    if first == "-analyze":
         run_analyze(args[1:])
         return
 
     # Out-of-context synthesis: one Verilog netlist, no IO buffer inserted
-    if first == '-ooc':
+    if first == "-ooc":
         run_ooc(args[1:])
         return
 
     # Bitstream header info (pure python, no hqfpga session)
-    if first == '-bitinfo':
+    if first == "-bitinfo":
         run_bitinfo(args[1:])
         return
 
     # IP manual locator (ipdepot UG*.pdf)
-    if first == '-ipdoc':
+    if first == "-ipdoc":
         run_ipdoc(args[1:])
         return
 
     # Gate-level timing simulation (SDF annotate via ModelSim)
-    if first == '-gatesim':
+    if first == "-gatesim":
         run_gatesim(args[1:])
         return
 
     # Resident hqfpga session (eval-server channel)
-    if first == '-serv':
+    if first == "-serv":
         run_serv(args[1:])
         return
 
     # Regression suite
-    if first == '-regression':
+    if first == "-regression":
         run_regression(args[1:])
         return
 
     # Multi-seed P&R sweep (unified hq_opt workspace)
-    if first == '-seed_sweep':
+    if first == "-seed_sweep":
         from .opt import command_seed_sweep
+
         sys.exit(command_seed_sweep(args[1:]))
 
     # Unified optimization workspace inspection/selection/cleanup
-    if first == '-opt':
+    if first == "-opt":
         from .opt import command_opt
+
         sys.exit(command_opt(args[1:]))
 
-
     # Config management
-    if first == '-cfg':
-        cmd_config(args[1:])
+    if first == "-cfg":
+        from .cli.config_cmd import run_cfg
+
+        code = run_cfg(args[1:])
+        if code:
+            raise SystemExit(code)
         return
 
     # Filelist
-    if first == '-filelist':
+    if first == "-filelist":
         cmd_filelist(args[1:])
         return
 
     # Flow
-    if first == '-flow':
+    if first == "-flow":
         cmd_flow(args[1:])
         return
 
     # Reverse-update .hqprj from a -flow TCL
-    if first == '-sync_prj':
+    if first == "-sync_prj":
         cmd_sync_prj(args[1:])
         return
 
     # Routing heatmap viewer JSON from routed XPN
-    if first == '-heatmap':
+    if first == "-heatmap":
         cmd_heatmap(args[1:])
         return
 
     # ChipEditor floorplan viewer from XPN
-    if first == '-floorplan':
+    if first == "-floorplan":
         cmd_floorplan(args[1:])
         return
 
     # rtviewer routing viewer from routed XPN
-    if first == '-routing':
+    if first == "-routing":
         cmd_routing(args[1:])
         return
 
     # Clock-domain SLICE FF location extraction
-    if first == '-ffloc':
+    if first == "-ffloc":
         cmd_ffloc(args[1:])
         return
 
     # Native device reports ('udev.*), no design needed
-    if first == '-udev':
+    if first == "-udev":
         cmd_udev(args[1:])
         return
 
     # Device
-    if first == '-get_device':
+    if first == "-get_device":
         cmd_get_device(args[1:])
         return
 
-    if first == '-set_device':
+    if first == "-set_device":
         cmd_set_device(args[1:])
         return
 
-    if first == '-get_pin_bank':
+    if first == "-get_pin_bank":
         cmd_get_pin_bank(args[1:])
         return
 
     # IP generation
-    if first == '-ipgen':
+    if first == "-ipgen":
         hqip_arg = None
         lang = "chs"
         i = 1
         while i < len(args):
-            if args[i] == '-lang' and i + 1 < len(args):
+            if args[i] == "-lang" and i + 1 < len(args):
                 lang = args[i + 1]
                 i += 2
-            elif args[i] == '-lang':
+            elif args[i] == "-lang":
                 print("Error: -lang requires a value")
                 sys.exit(1)
-            elif not args[i].startswith('-') and hqip_arg is None:
+            elif not args[i].startswith("-") and hqip_arg is None:
                 hqip_arg = args[i]
                 i += 1
             else:
@@ -1679,55 +1472,55 @@ def main():
         sys.exit(run_ipgen(hqip_arg, lang))
 
     # Update all IP netlists for project
-    if first == '-update_ip':
+    if first == "-update_ip":
         cmd_update_ip(args[1:])
         return
 
     # Simlib
-    if first == '-simlib':
+    if first == "-simlib":
         cmd_simlib(args[1:])
         return
 
     # HDL encryption
-    if first == '-encrypt':
+    if first == "-encrypt":
         run_encrypt(args[1:])
         return
 
     # Generate default .hqip from IP meta XML
-    if first == '-gen_hqip':
+    if first == "-gen_hqip":
         run_gen_hqip(args[1:])
         return
 
     # Cmd
-    if first == '-cmd':
+    if first == "-cmd":
         cmd_launch_cmd(args[1:])
         return
 
     # Downloader
-    if first == '-dl':
+    if first == "-dl":
         cmd_dl(args[1:])
         return
 
     # Downloader GUI, in-process (internal: spawned detached by -dl)
-    if first == '-dl_gui':
+    if first == "-dl_gui":
         cmd_dl_gui()
         return
 
     # Cable
-    if first == '-cable':
+    if first == "-cable":
         cmd_cable(args[1:])
         return
 
     # HqInsight
-    if first == '-insight':
+    if first == "-insight":
         run_insight(args[1:])
         return
 
     # Main-flow report digest
-    if first == '-status':
-        run_report(['status', *args[1:]])
+    if first == "-status":
+        run_report(["status", *args[1:]])
         return
-    if first == '-report':
+    if first == "-report":
         run_report(args[1:])
         return
 
@@ -1736,5 +1529,31 @@ def main():
     sys.exit(1)
 
 
-if __name__ == '__main__':
-    main()
+def main():
+    """Main entry point with early help routing and config error handling."""
+    _ensure_console_utf8()
+    from .cli.help import route_help
+
+    args = sys.argv[1:]
+    try:
+        request = route_help(args)
+        if request is not None:
+            rc, text = request
+            stream = sys.stdout if rc == 0 else sys.stderr
+            stream.write(text)
+            stream.flush()
+            if rc:
+                raise SystemExit(rc)
+            return
+        _dispatch(args)
+    except config.ConfigError as exc:
+        print("Error: " + str(exc), file=sys.stderr)
+        print("Next: hqbuddy -cfg edit", file=sys.stderr)
+        raise SystemExit(4)
+    except KeyboardInterrupt:
+        print("Error: interrupted", file=sys.stderr)
+        raise SystemExit(130)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

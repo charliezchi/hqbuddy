@@ -5,6 +5,7 @@ Locates the user manual (UG*.pdf) of an IP under <HQ>/build/ipcreator/
 sup_files/ipdepot/<IP>/ and opens it.  Read-only; the index of all manuals
 lives in the hqfpga skill (references/ip_doc_index.md).
 """
+
 import fnmatch
 import glob
 import os
@@ -26,8 +27,7 @@ def _ipdepot_dir() -> str:
 
 
 def _match_ips(depot: str, pattern: str) -> list:
-    names = sorted(n for n in os.listdir(depot)
-                   if os.path.isdir(os.path.join(depot, n)))
+    names = sorted(n for n in os.listdir(depot) if os.path.isdir(os.path.join(depot, n)))
     low = pattern.lower()
     exact = [n for n in names if n.lower() == low]
     if exact:
@@ -48,8 +48,10 @@ def run_ipdoc(args: list) -> None:
         sys.exit(1)
     if not args and not listing:
         print("Usage: hqbuddy -ipdoc <ip> [--list] [--no_open]")
-        print("       定位并打开 IP 的 UG 用户手册（PDF）；--list 列出匹配的 IP 与手册；")
-        print("       全量索引见 hqfpga skill references/ip_doc_index.md（84 IP / 97 UG）。")
+        print(
+            "       Locate and open an IP's UG user manual (PDF); --list lists matching IPs and manuals;"
+        )
+        print("       full index: hqfpga skill references/ip_doc_index.md (84 IPs / 97 UGs).")
         sys.exit(1)
 
     depot = _ipdepot_dir()
@@ -57,14 +59,15 @@ def run_ipdoc(args: list) -> None:
     matches = _match_ips(depot, pattern)
     if not matches:
         print(f"Error: no IP matches '{pattern}' in ipdepot.")
-        print("Tip: hqbuddy -ipdoc --list 列出全部 IP；或用 hqbuddy -gen_hqip 的交互选择器搜索。")
+        print(
+            "Tip: hqbuddy -ipdoc --list lists all IPs; or search in the hqbuddy -gen_hqip interactive selector."
+        )
         sys.exit(1)
 
     if listing or (len(matches) > 1 and not args):
         print(f"IPs matching '{pattern}' ({len(matches)}):")
         for n in matches:
-            ugs = sorted(glob.glob(os.path.join(depot, n, "**", "UG*.pdf"),
-                                   recursive=True))
+            ugs = sorted(glob.glob(os.path.join(depot, n, "**", "UG*.pdf"), recursive=True))
             tag = f"  ({len(ugs)} UG manual)" if ugs else ""
             print(f"  {n}{tag}")
         if listing:
@@ -74,13 +77,12 @@ def run_ipdoc(args: list) -> None:
             sys.exit(1)
     name = matches[0]
     ip_dir = os.path.join(depot, name)
-    ugs = sorted(set(glob.glob(os.path.join(ip_dir, "**", "UG*.pdf"),
-                               recursive=True)))
+    ugs = sorted(set(glob.glob(os.path.join(ip_dir, "**", "UG*.pdf"), recursive=True)))
     print(f"IP: {name}")
     if not ugs:
-        aux = sorted(glob.glob(os.path.join(ip_dir, "**", "*.pdf"), recursive=True)) \
-            + sorted(glob.glob(os.path.join(ip_dir, "**", "readme*.txt"),
-                               recursive=True))
+        aux = sorted(glob.glob(os.path.join(ip_dir, "**", "*.pdf"), recursive=True)) + sorted(
+            glob.glob(os.path.join(ip_dir, "**", "readme*.txt"), recursive=True)
+        )
         print("Error: no UG manual for this IP.")
         for a in aux[:5]:
             print(f"  aux doc: {a}")
@@ -94,8 +96,10 @@ def run_ipdoc(args: list) -> None:
         os.startfile(target)  # noqa: S606 - Windows only
         print(f"[OK] opened: {os.path.basename(target)}")
         if len(ugs) > 1:
-            print(f"Note: {len(ugs)} UG manuals found — opened the first; "
-                  f"see the list above for the rest.")
+            print(
+                f"Note: {len(ugs)} UG manuals found — opened the first; "
+                f"see the list above for the rest."
+            )
     except OSError as e:
         print(f"Error: cannot open PDF: {e}")
         sys.exit(1)

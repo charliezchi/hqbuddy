@@ -5,7 +5,7 @@
 #include "CM3DS_MPS2.h"	
 #include <stdio.h>
 
-/*uart0 中断初始化*/
+/* UART0 interrupt initialization */
 void uart0_irq_init(void)
 {
 	UART_Interrupt_Config(CM3DS_MPS2_UART0, UART_RxInterrupt, ENABLE);
@@ -13,14 +13,14 @@ void uart0_irq_init(void)
 	NVIC_EnableIRQ(UART0_IRQn);
 } 
 
-/*uart0初始化*/
+/* UART0 initialization */
 void uart0_init(uint32_t BundRate)
 {
 	UART_InitTypeDef  UART_InitStructure; 
 	
 	UART_DeInit(CM3DS_MPS2_UART0);
 	
-	/*收发管脚设置*/
+	/* TX/RX pin configuration */
 	GPIO_Mode_Set(CM3DS_MPS2_GPIO0,GPIO_Pin_2,GPIO_Mode_AF);		//GPIO[2] USART0_RX Pin
 	GPIO_AF_Config( CM3DS_MPS2_GPIO0, GPIO_AF_USART0_RXD, ENABLE); 					
 	
@@ -32,17 +32,17 @@ void uart0_init(uint32_t BundRate)
 	
 	UART_Init( CM3DS_MPS2_UART0, &UART_InitStructure);	
 	
-	/*中断设置*/
+	/* Interrupt configuration */
 	uart0_irq_init();
 }
 
-/*uart1初始化*/
+/* UART1 initialization */
 void uart1_init(uint32_t BundRate)
 {
 	UART_InitTypeDef  UART_InitStructure; 
 
 	UART_DeInit(CM3DS_MPS2_UART1);
-	/*收发管脚设置*/
+	/* TX/RX pin configuration */
 	GPIO_Mode_Set(CM3DS_MPS2_GPIO0,GPIO_Pin_4,GPIO_Mode_AF);		//GPIO[4]	USART1_RX Pin
 	GPIO_AF_Config( CM3DS_MPS2_GPIO0, GPIO_AF_USART1_RXD, ENABLE); 					
 	
@@ -55,14 +55,14 @@ void uart1_init(uint32_t BundRate)
 	UART_Init( CM3DS_MPS2_UART1, &UART_InitStructure);	
 }
 
-/*UART0中断服务函数*/
+/* UART0 interrupt service routine */
 void UART0_Handler(void)
 {
 	uint8_t dat;
 	if(UART_Get_Interrupt_Status(CM3DS_MPS2_UART0,UART_RxInterrupt)==SET)
 	{
 		dat = UART_ReceiveData(CM3DS_MPS2_UART0);
-		UART_SendData(CM3DS_MPS2_UART0,dat);		//将收到的数据发送回去 
+		UART_SendData(CM3DS_MPS2_UART0,dat);		// Echo the received data back 
 		UART_Interrupt_Clear(CM3DS_MPS2_UART0, UART_RxInterrupt);//clear uart irq
 	}	
 }

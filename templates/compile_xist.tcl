@@ -14,16 +14,16 @@
 # ===================================================================================
 
 # ===================================================================================
-# 使用方法：
-# 0. 确认 Modelsim/QuestaSim 根目录的 modelsim.ini 不是只读文件
-# 1. 将 compile_xist.tcl 复制到 %HQ%\build\common\sim\verilog\XIST 文件夹下
-# 2. 在 XIST 文件夹下打开终端，推荐使用 PowerShell
-# 3. 命令行运行 vsim -c -do .\compile_xist.tcl
-# 4. 脚本会自动修改 Modelsim/QuestaSim 根目录的 modelsim.ini 中的 XiST_* 映射
+# Usage:
+# 0. Make sure modelsim.ini in the Modelsim/QuestaSim root directory is not read-only
+# 1. Copy compile_xist.tcl into %HQ%\build\common\sim\verilog\XIST
+# 2. Open a terminal in the XIST directory (PowerShell recommended)
+# 3. Run vsim -c -do .\compile_xist.tcl
+# 4. The script automatically updates the XiST_* mappings in modelsim.ini in the Modelsim/QuestaSim root directory
 # ===================================================================================
 
 # ===================================================================================
-# Description     : 自动编译智多晶 Modelsim/QuestaSim 仿真库
+# Description     : Automatically compile the XiST Modelsim/QuestaSim simulation libraries
 #
 # Author          : ZhangChi
 # Created On      : 2026/8/7
@@ -31,67 +31,67 @@
 #
 # Revision History:
 #   1.0.beta (2026/1/8)  ZhangChi
-#       - 初始版本，支持 seal/sealion 目录下 .v 文件自动编译
+#       - Initial version; automatically compiles .v files under the seal/sealion directories
 #   1.1.beta (2026/6/4)  ZhangChi
-#       - 修复库存在性检查逻辑：原 `lsearch -exact [vmap] $lib_name` 因 vmap 返回
-#         格式化文本而非 Tcl 列表，导致匹配失败并触发 ONERROR 退出。
-#         改用 `catch {vmap $lib_name}` 查询特定库，通过返回码判断库是否存在。
-#       - 更新使用方法
+#       - Fixed library existence check logic: the original `lsearch -exact [vmap] $lib_name` failed to match
+#         because vmap returns formatted text rather than a Tcl list, triggering ONERROR and exit.
+#         Now uses `catch {vmap $lib_name}` to query a specific library and determines existence by return code.
+#       - Updated usage instructions
 #   1.2.beta (2026/6/17)  ZhangChi
-#       - 缺失源目录时改为跳过而非退出，提升兼容性
+#       - Skip instead of exit when a source directory is missing, improving compatibility
 #   1.3.beta (2026/6/17)  ZhangChi
-#       - 支持 ModelSim 和 QuestaSim
-#       - 编译完成后自动更新 modelsim.ini 中的 XiST 映射
+#       - Support ModelSim and QuestaSim
+#       - Automatically update XiST mappings in modelsim.ini after compilation
 #   1.4.beta (2026/8/6)  ZhangChi
-#       - 编译源文件类型扩展为 .v / .vp
+#       - Extended compiled source file types to .v / .vp
 #   1.5.beta (2026/8/7)  ZhangChi
-#       - 增加 +define+SIM 宏定义，加速 DDRCTRL 仿真
+#       - Added the +define+SIM macro to speed up DDRCTRL simulation
 #   1.6.beta (2026/11/10) ZhangChi
-#       - 各器件家族独立编库：XiST_SEAL / XiST_SEALION / XiST_SHARK
-#       - 修复家族间同名异内容模块（如 xsLUT4）在同一库中互相覆盖的问题
-#       - 旧的单库 XiST 映射自动清除（旧库目录保留在磁盘上，可手动删除）
+#       - Independent libraries per device family: XiST_SEAL / XiST_SEALION / XiST_SHARK
+#       - Fixed same-named modules with different contents (e.g. xsLUT4) overwriting each other within one library
+#       - Old single-library XiST mapping is removed automatically (the old library directory is kept on disk and can be deleted manually)
 #   1.7.beta (2026/11/10) ZhangChi
-#       - seal/shark 家族库补编 sealion 目录的公共 UDT 原语（xsDFF_K* 等——
-#         seal 仿真目录只有 xsDFFSA_* 变体，缺公共模型会导致网表仿真缺模块）
-#       - 编译顺序：公共（sealion）在前、家族目录在后，同名模块家族版生效
+#       - seal/shark family libraries also compile shared UDT primitives from the sealion directory (xsDFF_K* etc. —
+#         the seal simulation directory only has xsDFFSA_* variants, and missing shared models cause missing modules in netlist simulation)
+#       - Compile order: shared (sealion) first, then family directories; family versions of same-named modules take effect
 #   1.8.beta (2026/11/10) ZhangChi
-#       - 单文件编译失败不再中断整库（如 shark xsMIPI_CTRL.v 含 SystemVerilog
-#         语法，按 .v 编译报错）——逐文件 catch，失败自动以 -sv 重试，仍失败
-#         才跳过并汇总计数
+#       - A single file compilation failure no longer aborts the whole library (e.g. shark xsMIPI_CTRL.v contains SystemVerilog
+#         syntax and fails to compile as .v) — catch each file, retry with -sv on failure, and only skip and
+#         summarize counts if that also fails
 #   1.9.beta (2026/11/30)
-#       - seal/shark 不再预先编译 sealion 目录，各家族库仅使用本家族源文件
-#       - 库编译不再统一增加 +define+SIM 宏
+#       - seal/shark no longer pre-compile the sealion directory; each family library uses only its own family source files
+#       - Library compilation no longer adds the +define+SIM macro uniformly
 #   1.10.beta (2026/11/30)
-#       - 恢复库编译统一增加 +define+SIM 宏
+#       - Restored adding the +define+SIM macro uniformly for library compilation
 # ===================================================================================
 
 # -----------------------------
-# 0. 出错即退出
+# 0. Exit immediately on error
 # -----------------------------
 onerror {quit -f}
 
 # -----------------------------
-# 1. 基本参数：家族目录 -> 库名（XiST_<大写家族名>）
+# 1. Basic parameters: family directory -> library name (XiST_<UPPERCASE FAMILY NAME>)
 # -----------------------------
 set families {seal sealion shark}
 
-# 各家族库仅编译本家族目录，不混入 sealion 的公共原语。
+# Each family library compiles only its own family directory, without mixing in shared sealion primitives.
 set compile_order(seal) {seal}
 set compile_order(sealion) {sealion}
 set compile_order(shark) {shark}
 
-# 脚本所在目录（XIST）
+# Directory containing this script (XIST)
 set xist_dir [pwd]
 
 # -----------------------------
-# 2. 切换到 ModelSim/QuestaSim 安装根目录
+# 2. Switch to the ModelSim/QuestaSim installation root directory
 # -----------------------------
 set ms_root [file dirname [file dirname [info nameofexecutable]]]
 cd $ms_root
 puts "Switched to ModelSim/QuestaSim root: $ms_root"
 
 # -----------------------------
-# 3. 清除旧的单库 XiST 映射（1.5 及以前的做法，已被家族分库取代）
+# 3. Remove the old single-library XiST mapping (pre-1.5 approach, replaced by per-family libraries)
 # -----------------------------
 set legacy_exists [catch {vmap XiST} legacy_msg]
 if {$legacy_exists == 0} {
@@ -100,9 +100,9 @@ if {$legacy_exists == 0} {
 }
 
 # -----------------------------
-# 4. 逐家族：存在则删除重建，创建并编译
-#    注意：任一模型编译失败都视为失败（不得静默跳过吞错）。
-#    正式入口 hqbuddy -simlib 使用等价的严格 Python/Tcl 流程并写入编库记录。
+# 4. Per family: delete and recreate if present, then create and compile
+#    Note: any model compilation failure counts as a failure (do not silently skip and swallow errors).
+#    The official entry point hqbuddy -simlib uses an equivalent strict Python/Tcl flow and writes a compile record.
 # -----------------------------
 set failed_count 0
 set failed_files {}
@@ -147,8 +147,8 @@ foreach dir $families {
         foreach vfile $vfiles {
             puts "  vlog $vfile"
             if {[catch {vlog +define+SIM -work $lib_name $vfile} err]} {
-                # FT110526 起部分模型（如 shark xsMIPI_CTRL.v）含 SystemVerilog
-                # 语法，按 .v 编译报错时改用 -sv 重试
+                # Since FT110526 some models (e.g. shark xsMIPI_CTRL.v) contain SystemVerilog
+                # syntax; if compiling as .v fails, retry with -sv
                 if {[catch {vlog +define+SIM -sv -work $lib_name $vfile} err2]} {
                     puts "SIMLIB_FAILED_FILE $vfile"
                     puts "    $err2"
@@ -170,7 +170,7 @@ if {$failed_count > 0} {
 puts "XiST family libraries compilation completed (XiST_SEAL / XiST_SEALION / XiST_SHARK)."
 
 # -----------------------------
-# 5. 更新 modelsim.ini 中的 XiST_* 映射
+# 5. Update XiST_* mappings in modelsim.ini
 # -----------------------------
 set ini_path [file join $ms_root "modelsim.ini"]
 
@@ -202,10 +202,10 @@ if {![file exists $ini_path]} {
             set content [read $in_fp]
             close $in_fp
 
-            # 移除旧的单库 XiST 映射（如存在）
+            # Remove the old single-library XiST mapping if present
             set content [regsub -line {^XiST\s*=.*$\n?} $content ""]
 
-            # 逐家族：已存在则替换，否则插入 [Library] 节头之后
+            # Per family: replace if present, otherwise insert after the [Library] section header
             foreach dir $families {
                 set lib_name "XiST_[string toupper $dir]"
                 set mapping "$lib_name = \$MODEL_TECH/../$lib_name"
@@ -217,7 +217,7 @@ if {![file exists $ini_path]} {
                     set content [regsub -line {^\[Library\]\s*$} $content "\[Library\]\n$mapping"]
                     puts "Updated modelsim.ini: $mapping"
                 } else {
-                    # 无 [Library] 节：追加到文件末尾（只在第一个家族时补节头）
+                    # No [Library] section: append to the end of the file (add the section header only for the first family)
                     if {$dir eq "seal"} {
                         set in_fp [open $ini_path a]
                         puts $in_fp ""
@@ -244,6 +244,6 @@ if {![file exists $ini_path]} {
 }
 
 # -----------------------------
-# 6. 批处理模式退出
+# 6. Batch mode exit
 # -----------------------------
 quit

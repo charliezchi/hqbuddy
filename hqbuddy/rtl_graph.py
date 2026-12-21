@@ -1,7 +1,7 @@
 """Module-local evidence. Bit IDs are scoped to one netlist module."""
+
 import re
 from collections import Counter, defaultdict, deque
-
 
 TIES = {"VCC", "GND", "HQ_VCC", "HQ_GND", "HQ_ZERO", "HQ_ONE", "HQ_DC"}
 
@@ -20,8 +20,12 @@ def anonymous_regions(cells, children, ports):
 
     for inst, cell in cells.items():
         conn = cell["connections"]
-        if (inst in children or inst.lstrip("$").split("/")[0] in children
-                or cell["type"] in TIES or cell.get("attributes", {}).get("src")):
+        if (
+            inst in children
+            or inst.lstrip("$").split("/")[0] in children
+            or cell["type"] in TIES
+            or cell.get("attributes", {}).get("src")
+        ):
             boundary_bits.update(b for bits in conn.values() for b in bits)
             continue
         parent[inst] = inst
@@ -53,14 +57,17 @@ def logic_groups(module, cells, ports):
             continue
         src = cell.get("attributes", {}).get("src", "")
         match = re.match(r"^(.+):(\d+)\.\d+", src)
-        source = match.groups() if match else (None, re.sub(r"\[\d+\]$", "", regions.get(inst, inst)))
+        source = (
+            match.groups() if match else (None, re.sub(r"\[\d+\]$", "", regions.get(inst, inst)))
+        )
         if source not in by_source:
-            uid = f"@RTL{len(groups)+1}"
+            uid = f"@RTL{len(groups) + 1}"
             while uid in children or uid in groups:
                 uid += "_"
             by_source[source] = uid
-            groups[uid] = dict(file=source[0], line=source[1] if match else None,
-                               types=Counter(), cells=[])
+            groups[uid] = dict(
+                file=source[0], line=source[1] if match else None, types=Counter(), cells=[]
+            )
         uid = owners[inst] = by_source[source]
         groups[uid]["types"][cell["type"]] += 1
         groups[uid]["cells"].append(inst)
@@ -80,7 +87,7 @@ def pin_role(kind, pin):
 def annotate(report, net, *, clocks=True):
     modules = report["modules"]
     if report["top"] not in net:
-        raise ValueError("网表中缺少顶层")
+        raise ValueError("Netlist is missing the top module")
     summaries = {}
     visiting = set()
 
@@ -96,17 +103,21 @@ def annotate(report, net, *, clocks=True):
         cells = block.get("cells", {})
         m["ports"] = {k: [v["direction"], len(v["bits"])] for k, v in ports.items()}
         if m.get("boundary"):
-            m.update(coverage="boundary", logic={}, links=[], unmapped=[],
-                     clocks=[], domains=[])
+            m.update(coverage="boundary", logic={}, links=[], unmapped=[], clocks=[], domains=[])
             visiting.remove(name)
             summaries[name] = {}
             return {}
         owners = logic_groups(m, cells, ports)
         m["coverage"] = "cells" if cells else "ports_only" if ports else "missing"
-        m["unmapped"] = [k for k, v in m["children"].items()
-                         if v in modules and cells.get(k, {}).get("type") != v]
+        m["unmapped"] = [
+            k
+            for k, v in m["children"].items()
+            if v in modules and cells.get(k, {}).get("type") != v
+        ]
         if m["unmapped"] or not cells:
-            report["warnings"].append(f"{name}：部分层次被打平、为空或未导出，连接和时钟信息可能不完整")
+            report["warnings"].append(
+                f"{name}: some hierarchy was flattened, empty, or not exported; connectivity and clock information may be incomplete"
+            )
         labels = {}
         for key, obj in block.get("netnames", {}).items():
             for bit in obj["bits"]:
@@ -125,11 +136,15 @@ def annotate(report, net, *, clocks=True):
 
         # FT121726 may fill a missing bus in either direction with zeros, even when bit
         # zero is a real input clock. Never propagate such an ambiguous alias.
-        unresolved = {pin for pin, obj in ports.items()
-                      if obj["bits"].count(0) > 1
-                      and pin not in block.get("netnames", {})}
+        unresolved = {
+            pin
+            for pin, obj in ports.items()
+            if obj["bits"].count(0) > 1 and pin not in block.get("netnames", {})
+        }
         if unresolved:
-            report["warnings"].append(f"{name}：已忽略映射不明确的端口 {sorted(unresolved)}")
+            report["warnings"].append(
+                f"{name}: ignored ports with ambiguous mapping {sorted(unresolved)}"
+            )
         for pin, obj in ports.items():
             if pin in unresolved:
                 continue
@@ -152,8 +167,12 @@ def annotate(report, net, *, clocks=True):
                 elif inst in owners:
                     # Use the signal as a virtual boundary pin, not the primitive pin.
                     for bit in bits:
-                        attach(owners[inst], labels.get(bit, f"#{bit}"),
-                               cell.get("port_directions", {}).get(pin, "?"), [bit])
+                        attach(
+                            owners[inst],
+                            labels.get(bit, f"#{bit}"),
+                            cell.get("port_directions", {}).get(pin, "?"),
+                            [bit],
+                        )
                 if not clocks or (inst in owners and owners[inst] in m["children"]):
                     continue
                 role = None if kind in modules else pin_role(kind, pin)
@@ -186,25 +205,37 @@ def annotate(report, net, *, clocks=True):
             if bit in constants:
                 continue
             roles[bit].add(role)
-            signal = dict(bit=bit, name=labels.get(bit, f"#{bit}"),
-                          endpoints=sorted(endpoints.get(bit, ())))
-            m[role+"s"].append(dict(signal, evidence=sorted(proof)))
+            signal = dict(
+                bit=bit, name=labels.get(bit, f"#{bit}"), endpoints=sorted(endpoints.get(bit, ()))
+            )
+            m[role + "s"].append(dict(signal, evidence=sorted(proof)))
             if role == "clock" and (sinks.get(bit) or descendants.get(bit)):
                 totals[bit] = len(sinks[bit]) + sum(descendants[bit].values())
-                branches = [dict(instance=k, bit=b, count=n)
-                            for (k, b), n in sorted(descendants[bit].items())]
-                m["domains"].append(dict(signal, count=totals[bit], cells=sorted(sinks[bit]),
-                                         branches=branches))
+                branches = [
+                    dict(instance=k, bit=b, count=n)
+                    for (k, b), n in sorted(descendants[bit].items())
+                ]
+                m["domains"].append(
+                    dict(signal, count=totals[bit], cells=sorted(sinks[bit]), branches=branches)
+                )
         # A bus is grouped only when the participating endpoints and roles match.
         groups = defaultdict(list)
         for bit, ends in endpoints.items():
             if len({e[0] for e in ends}) >= 2 and bit not in constants:
-                groups[labels.get(bit, f"#{bit}"), tuple(sorted(ends)),
-                       tuple(sorted(roles.get(bit, ())))].append(bit)
-        m["links"] = [dict(name=k, endpoints=e, roles=r, bits=bits)
-                      for (k, e, r), bits in groups.items()]
-        summaries[name] = {(pin, i): (roles[b], b, totals.get(b, 0)) for pin, obj in ports.items()
-                           for i, b in enumerate(obj["bits"]) if b in roles and pin not in unresolved}
+                groups[
+                    labels.get(bit, f"#{bit}"),
+                    tuple(sorted(ends)),
+                    tuple(sorted(roles.get(bit, ()))),
+                ].append(bit)
+        m["links"] = [
+            dict(name=k, endpoints=e, roles=r, bits=bits) for (k, e, r), bits in groups.items()
+        ]
+        summaries[name] = {
+            (pin, i): (roles[b], b, totals.get(b, 0))
+            for pin, obj in ports.items()
+            for i, b in enumerate(obj["bits"])
+            if b in roles and pin not in unresolved
+        }
         visiting.remove(name)
         return summaries[name]
 

@@ -6,11 +6,9 @@ from __future__ import annotations
 from typing import Optional
 
 from .. import config as config_mod
-from . import artifacts
 from . import build as build_mod
 from . import project as project_mod
 from . import runner as runner_mod
-from . import targets as targets_mod
 from . import tiny as tiny_mod
 
 
@@ -33,11 +31,15 @@ def _brief_record(rec: Optional[dict]) -> Optional[dict]:
     }
 
 
-def run_status(project: project_mod.Project, *, cfg: Optional[dict] = None,
-               root: Optional[str] = None, runner=None) -> dict:
+def run_status(
+    project: project_mod.Project,
+    *,
+    cfg: Optional[dict] = None,
+    root: Optional[str] = None,
+    runner=None,
+) -> dict:
     cfg = cfg if cfg is not None else config_mod.load_config()
     runner = runner or runner_mod.get_runner()
-    state = artifacts.load_state(project)
     raw_stages = build_mod.collect_stage_status(project, cfg=cfg, root=root, runner=runner)
     stage_order = ["fpga", "mcu"]
     if project.target_id == "tinysoc":
@@ -46,12 +48,17 @@ def run_status(project: project_mod.Project, *, cfg: Optional[dict] = None,
         stage_order.append("merge")
     stages: dict = {}
     for name in stage_order:
-        ev = raw_stages.get(name) or {"stage": name, "status": "unknown", "fresh": False,
-                                      "reason": "尚未执行"}
+        ev = raw_stages.get(name) or {
+            "stage": name,
+            "status": "unknown",
+            "fresh": False,
+            "reason": "Not run yet",
+        }
         stages[name] = {
             "stage": name,
             "capability": project.spec.capabilities.get(
-                {"embed": "mcu"}.get(name, name), "supported"),
+                {"embed": "mcu"}.get(name, name), "supported"
+            ),
             "status": ev.get("status", "unknown"),
             "fresh": bool(ev.get("fresh")),
             "reason": ev.get("reason", ""),
@@ -83,7 +90,13 @@ def run_status(project: project_mod.Project, *, cfg: Optional[dict] = None,
             next_cmd = f"hqbuddy -soc build mcu --project {root_arg}"
         elif stages["merge"]["capability"] == "supported" and not merge_ok:
             next_cmd = f"hqbuddy -soc merge --project {root_arg}"
-    hqip = tiny_mod.hqip_summary(project.hqip) if project.target_id == "tinysoc" and project.hqip and __import__("os").path.isfile(project.hqip) else None
+    hqip = (
+        tiny_mod.hqip_summary(project.hqip)
+        if project.target_id == "tinysoc"
+        and project.hqip
+        and __import__("os").path.isfile(project.hqip)
+        else None
+    )
     info = {
         "root": project.root,
         "manifest": project.manifest_path,
@@ -104,12 +117,16 @@ def run_status(project: project_mod.Project, *, cfg: Optional[dict] = None,
         "project_issues": [],
     }
     if project.legacy:
-        info["project_issues"].append("旧工程只读发现：不自动修改，旧构建脚本不会运行")
+        info["project_issues"].append(
+            "Legacy project discovered read-only: no automatic changes; legacy build scripts will not run"
+        )
     if project.data.get("gcc_supported") is False:
-        info["project_issues"].append("当前预设未适配 GCC 构建（仅 ex4_uart 已适配）")
+        info["project_issues"].append(
+            "Current preset is not adapted for GCC build (only ex4_uart is adapted)"
+        )
     if next_cmd is None:
         info["next"] = None
-        info["message"] = "工程状态正常，各阶段产物均为最新"
+        info["message"] = "Project status OK; all stage artifacts are up to date"
     else:
-        info["message"] = "已汇总工程状态"
+        info["message"] = "Project status summarized"
     return info

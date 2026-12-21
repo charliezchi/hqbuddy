@@ -1,4 +1,5 @@
 """Native HqInsight file handoff without an FPGA installation."""
+
 import json
 import xml.etree.ElementTree as ET
 
@@ -10,10 +11,18 @@ from hqbuddy import insight as ins
 @pytest.fixture
 def project(tmp_path):
     h = tmp_path / "hq_import.hqins"
-    h.write_text("[CLOCK FREQUENCY]\n0_LA:25\n\n\n[GUI EXTRA]\nkeep\n\n"
-                 "[TRIGGER MULTI-WINDOW]\n0_LA:2\n\n[ADD REGISTER]\n0_LA:YES\n",
-                 encoding="utf8")
-    return dict(hqins=str(h), hqins_dir=str(tmp_path), ddf=str(tmp_path / "top.ddf"), top="top", family="SEAL")
+    h.write_text(
+        "[CLOCK FREQUENCY]\n0_LA:25\n\n\n[GUI EXTRA]\nkeep\n\n"
+        "[TRIGGER MULTI-WINDOW]\n0_LA:2\n\n[ADD REGISTER]\n0_LA:YES\n",
+        encoding="utf8",
+    )
+    return dict(
+        hqins=str(h),
+        hqins_dir=str(tmp_path),
+        ddf=str(tmp_path / "top.ddf"),
+        top="top",
+        family="SEAL",
+    )
 
 
 def test_clock_roundtrip(project):
@@ -29,15 +38,21 @@ def test_clock_roundtrip(project):
 
 
 def test_gui_sample_only_then_add_trigger(project, monkeypatch):
-    catalog = [dict(name=n, module="top", msb=w-1, lsb=0, hier="top")
-               for n, w in [("clk", 1), ("led", 8), ("rst", 1)]]
+    catalog = [
+        dict(name=n, module="top", msb=w - 1, lsb=0, hier="top")
+        for n, w in [("clk", 1), ("led", 8), ("rst", 1)]
+    ]
     monkeypatch.setattr(ins, "_signal_catalog", lambda p: catalog)
     monkeypatch.setattr(ins, "_load_dump_json", lambda p: [])
     monkeypatch.setattr(ins, "_rebuild_instrumented", lambda *args: None)
-    signal = dict(signal_name="led", sample_type=2, raw_msb=7, raw_lsb=0,
-                  slice_msb=5, slice_lsb=3)
-    mod = dict(module_name="top", sample_list=["led"], normal_signals=[signal],
-               trigger_list=[], sample_and_trigger_list=[])
+    signal = dict(signal_name="led", sample_type=2, raw_msb=7, raw_lsb=0, slice_msb=5, slice_lsb=3)
+    mod = dict(
+        module_name="top",
+        sample_list=["led"],
+        normal_signals=[signal],
+        trigger_list=[],
+        sample_and_trigger_list=[],
+    )
     group = dict(clk_module_name="top", clk_signal_name="clk", modules_sample_data=[mod])
     info = dict(module_sample_list=[group])
     ins._rewrite_hqins_section_value(project, "SIGNAL JSON INFO", json.dumps(info))
@@ -58,9 +73,12 @@ def test_gui_sample_only_then_add_trigger(project, monkeypatch):
 
 def test_ignore_disabled_clock_constraints(tmp_path):
     sdc = tmp_path / "timing.sdc"
-    sdc.write_text("# create_clock -period 10 -name clk\n"
-                   "  create_clock -period 40 [get_ports {clk}] -name {clk}\n")
+    sdc.write_text(
+        "# create_clock -period 10 -name clk\n"
+        "  create_clock -period 40 [get_ports {clk}] -name {clk}\n"
+    )
     assert ins._extract_sdc_periods([sdc]) == {"clk": 40}
+
 
 def test_gui_save_clears_comparators_and_resets_period(project, tmp_path):
     project["hqins_dir"] = str(tmp_path)
@@ -69,9 +87,11 @@ def test_gui_save_clears_comparators_and_resets_period(project, tmp_path):
     expr = {"conditions": {"0": [{"trigger_levels": [{"edge_type": ""}]}]}}
     (folder / "trigger_expr.json").write_text(json.dumps(expr))
     ddf = tmp_path / "top.ddf"
-    ddf.write_text("<root><la_core><refclk><period>10ns</period></refclk>"
-                   "<trigger><condition><ignore>yes</ignore></condition></trigger>"
-                   "</la_core></root>")
+    ddf.write_text(
+        "<root><la_core><refclk><period>10ns</period></refclk>"
+        "<trigger><condition><ignore>yes</ignore></condition></trigger>"
+        "</la_core></root>"
+    )
     with pytest.raises(SystemExit):
         ins._prepare_native_capture(project, False)
     expr["conditions"]["0"][0]["trigger_levels"][0]["edge_type"] = "X"
@@ -82,11 +102,16 @@ def test_gui_save_clears_comparators_and_resets_period(project, tmp_path):
 
 
 def test_native_probe_roundtrip_and_module_edit(project, monkeypatch, capsys):
-    catalog = [dict(name=n, module=m, msb=hi, lsb=0, hier=path)
-               for n, m, hi, path in [
-                   ("clk", "top", 0, "top"), ("rst", "top", 0, "top"),
-                   ("rst", "leaf[1]", 0, "top/u/v"), ("bus", "leaf[1]", 7, "top/u/v"),
-                   ("err", "leaf[1]", 3, "top/u/v")]]
+    catalog = [
+        dict(name=n, module=m, msb=hi, lsb=0, hier=path)
+        for n, m, hi, path in [
+            ("clk", "top", 0, "top"),
+            ("rst", "top", 0, "top"),
+            ("rst", "leaf[1]", 0, "top/u/v"),
+            ("bus", "leaf[1]", 7, "top/u/v"),
+            ("err", "leaf[1]", 3, "top/u/v"),
+        ]
+    ]
     monkeypatch.setattr(ins, "_signal_catalog", lambda p: catalog)
     monkeypatch.setattr(ins, "_load_dump_json", lambda p: [])
     monkeypatch.setattr(ins, "_rebuild_instrumented", lambda *args: None)
@@ -121,9 +146,13 @@ def test_native_probe_roundtrip_and_module_edit(project, monkeypatch, capsys):
 def test_gui_import_and_definition_metadata(tmp_path):
     dump = tmp_path / "dump.json"
     child = dict(mod_name="leaf", inst_name="u", first_line=90)
-    modules = [{"module": dict(name="top", first_line=1, inst_mod=[child])},
-               {"module": dict(name="leaf", first_line=7, inst_mod=[]),
-                "one_unpacked_array_signals": [{"name": "mem"}]}]
+    modules = [
+        {"module": dict(name="top", first_line=1, inst_mod=[child])},
+        {
+            "module": dict(name="leaf", first_line=7, inst_mod=[]),
+            "one_unpacked_array_signals": [{"name": "mem"}],
+        },
+    ]
     dump.write_text(json.dumps(dict(modules=modules)))
     meta = ins._dump_metadata(dump)
     assert meta["expanded_module_inst"][0]["inst_list"][0]["line_num"] == 7

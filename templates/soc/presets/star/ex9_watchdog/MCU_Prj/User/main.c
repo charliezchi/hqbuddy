@@ -10,11 +10,11 @@
 #define LED3_PORT	STAR_GPIO0
 #define LED3_PIN	GPIO_Pin_1
 
-//LED开启
+//LED on
 #define LED2_ON		GPIO_SetBit(LED2_PORT,LED2_PIN)
 #define LED3_ON		GPIO_SetBit(LED3_PORT,LED3_PIN)
 
-//LED关闭
+//LED off
 #define LED2_OFF	GPIO_ResetBit(LED2_PORT,LED2_PIN)
 #define LED3_OFF	GPIO_ResetBit(LED3_PORT,LED3_PIN)
 
@@ -29,12 +29,12 @@ void delay_ms(uint16_t dly)
 
 int main(void)
 {	
-	/*LED指示灯管脚设置*/
+	/*LED indicator pin configuration*/
 	GPIO_DeInit(STAR_GPIO0);
 	GPIO_Mode_Set(LED2_PORT,LED2_PIN,GPIO_Mode_Output);
 	GPIO_Mode_Set(LED3_PORT,LED3_PIN,GPIO_Mode_Output);
 	
-	/*led控制 便于观测复位情况*/
+	/*LED control for observing reset behavior*/
 	LED2_ON;
 	LED3_ON;
 	delay_ms(1000);

@@ -38,15 +38,13 @@ def parse_probe_ref(name: str) -> dict:
 def _instance_paths(modules: list, top: str) -> dict:
     """module name -> [instance paths] (structural; array instances keep
     their [N] index inside the path segment)."""
-    top_mod = next((m for m in modules
-                    if m["module"]["name"].split("[")[0] == top), None)
+    top_mod = next((m for m in modules if m["module"]["name"].split("[")[0] == top), None)
     paths: dict = {}
 
     def walk(mod: dict, prefix: str, seen: set):
         for inst in mod["module"].get("inst_mod", []):
             path = f"{prefix}/{inst['inst_name']}" if prefix else inst["inst_name"]
-            child = next((m for m in modules
-                          if m["module"]["name"] == inst["mod_name"]), None)
+            child = next((m for m in modules if m["module"]["name"] == inst["mod_name"]), None)
             if child is None or id(child) in seen:
                 continue
             paths.setdefault(child["module"]["name"], []).append(path)
@@ -67,7 +65,7 @@ def build_probe_map(proj: dict, build_id: str | None = None) -> dict:
 
     info = insight._load_signal_info(proj)
     if info is None:
-        print("Error: .hqins 无 [SIGNAL JSON INFO]——先 -insight -init。")
+        print("Error: .hqins has no [SIGNAL JSON INFO]--run -insight -init first.")
         sys.exit(1)
     sigs = insight._collect_signals(info)
     _, la_info = insight._la_info_path(proj)
@@ -86,71 +84,86 @@ def build_probe_map(proj: dict, build_id: str | None = None) -> dict:
 
     entries = []
     order_nets = []
-    for role, key in (("sample", "s_list"), ("trigger", "t_list"),
-                      ("sample+trigger", "st_list")):
+    for role, key in (("sample", "s_list"), ("trigger", "t_list"), ("sample+trigger", "st_list")):
         for e in la.get(key, []):
             order_nets.append((e["ip_signal_name"], role, e))
 
     if not sigs:
-        print("Error: 没有任何探针登记——先 -insight -add。")
+        print("Error: no probes registered--run -insight -add first.")
         sys.exit(1)
 
     for net, role, e in order_nets:
-        sig = next((s for s in sigs if s["name"] == e["raw_signal_name"]
-                    and s["module"] == e.get("module_name")), None)
+        sig = next(
+            (
+                s
+                for s in sigs
+                if s["name"] == e["raw_signal_name"] and s["module"] == e.get("module_name")
+            ),
+            None,
+        )
         if sig is None:
-            print(f"Error: 探针 {e['raw_signal_name']} 在信号选择列表中缺失（.hqins 不一致）。")
+            print(
+                f"Error: probe {e['raw_signal_name']} is missing from the signal selection list (.hqins inconsistent)."
+            )
             sys.exit(1)
         key = (sig["module"], sig["name"])
         cat = catalog.get(key)
         insts = paths.get(sig["module"], [])
         if cat is None:
-            print(f"Error: 已登记信号在当前设计中不存在: {sig['name']}（模块 {sig['module']}）"
-                  f"——RTL 改名或删除后需 -del 旧名、重新 -add。")
+            print(
+                f"Error: registered signal does not exist in the current design: {sig['name']} (module {sig['module']})"
+                f"--after an RTL rename or delete, use -del on the old name and re-add."
+            )
             sys.exit(1)
         raw_hi, raw_lo = cat.get("range_msb", 0), cat.get("range_lsb", 0)
         hi, lo = insight._selected_range(sig)
         if hi > raw_hi or lo < raw_lo:
-            print(f"Error: 探针位片超界: {sig['name']}[{hi}:{lo}]，"
-                  f"当前设计位宽 {sig['name']}[{raw_hi}:{raw_lo}]（模块 {sig['module']}）"
-                  f"——位宽变化后需重新 -del/-add。")
+            print(
+                f"Error: probe slice out of range: {sig['name']}[{hi}:{lo}],"
+                f" current design width {sig['name']}[{raw_hi}:{raw_lo}] (module {sig['module']})"
+                f"--after a width change, use -del/-add again."
+            )
             sys.exit(1)
-        entries.append({
-            "net": net,
-            "role": role,
-            "raw": sig["name"],
-            "module": sig["module"],
-            "endpoint_signal": sig["name"],
-            "slice": [hi, lo],
-            "width": hi - lo + 1,
-            "sample_type": sig["sample_type"],
-            "clk": clk_name,
-            "instances": insts,
-            "ambiguous": len(insts) > 1,
-            "show": e.get("show_hier_name", sig["name"]),
-        })
+        entries.append(
+            {
+                "net": net,
+                "role": role,
+                "raw": sig["name"],
+                "module": sig["module"],
+                "endpoint_signal": sig["name"],
+                "slice": [hi, lo],
+                "width": hi - lo + 1,
+                "sample_type": sig["sample_type"],
+                "clk": clk_name,
+                "instances": insts,
+                "ambiguous": len(insts) > 1,
+                "show": e.get("show_hier_name", sig["name"]),
+            }
+        )
 
     # sampling clock existence: must resolve by name somewhere in the design
     if clk_name:
-        found = any(s["name"] == clk_name for m in modules
-                    for s in m.get("normal_signals", []))
+        found = any(s["name"] == clk_name for m in modules for s in m.get("normal_signals", []))
         if not found:
-            print(f"Error: 采样时钟 {clk_name} 在当前设计中不存在——"
-                  f"时钟改名后需清空探针重新登记。")
+            print(
+                f"Error: sampling clock {clk_name} does not exist in the current design--"
+                f"after a clock rename, clear probes and register them again."
+            )
             sys.exit(1)
 
     amb = [e for e in entries if e["ambiguous"]]
     if amb:
         for e in amb:
-            print(f"Warning: 探针 {e['raw']} 所在模块 {e['module']} 有 "
-                  f"{len(e['instances'])} 个实例（{'/'.join(e['instances'])}）——"
-                  "当前插桩按模块粒度，无法按实例区分（跨层次按实例选择将在 P2 交付）。")
+            print(
+                f"Warning: probe {e['raw']} in module {e['module']} has "
+                f"{len(e['instances'])} instances ({'/'.join(e['instances'])})--"
+                "instrumentation is currently per-module and cannot distinguish instances (per-instance selection across hierarchy arrives in P2)."
+            )
 
     return {
         "build_id": build_id,
         "top": proj["top"],
-        "clk": {"signal": clk_name,
-                "instances": paths.get(_clk_module(info, modules), [])},
+        "clk": {"signal": clk_name, "instances": paths.get(_clk_module(info, modules), [])},
         "probes": entries,
         "data_in_order": [e["net"] for e in entries if e["role"] != "trigger"],
         "trig_in_order": [e["net"] for e in entries if e["role"] != "sample"],

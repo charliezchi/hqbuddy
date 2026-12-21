@@ -3,10 +3,10 @@
 #include <string.h>
 
 
-#define BASE_ADDR	CM3DS_MPS2_TARGEXP0_BASE //基地址=通道基地址
+#define BASE_ADDR	CM3DS_MPS2_TARGEXP0_BASE // Base address = channel base address
 
 
-//软件延时
+// Software delay
 int delay_ms_soft(int ms)
 {
 	int i,j;
@@ -18,7 +18,7 @@ int delay_ms_soft(int ms)
 	return 0;
 }
 
-//读取FPGA侧AXIL Slave reg
+// Read the AXIL Slave register on the FPGA side
 uint32_t read_axil_reg(uint32_t addr)
 {
 	unsigned int *data;
@@ -26,14 +26,14 @@ uint32_t read_axil_reg(uint32_t addr)
 	return *data;
 }
 
-//写FPGA侧AXIL Slave reg
+// Write the AXIL Slave register on the FPGA side
 void write_axil_reg(uint32_t addr, uint32_t data)
 {
 	*(uint32_t *)(BASE_ADDR + addr) = data;
 }
 
 
-//AXIL 读写测试
+// AXIL read/write test
 void AXIL_readWrite_test()
 {
 	uint32_t data;

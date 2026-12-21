@@ -29,7 +29,7 @@ DEFAULT_DEVICE = "SA5Z-50-D0-7F484C"
 def _resolve_hqfpga() -> str:
     """Resolve hqfpga path or exit with error."""
     version = launcher.require_hqfpga_version()
-    return version['hqfpga_path']
+    return version["hqfpga_path"]
 
 
 def _tcl_path(path: str) -> str:
@@ -52,9 +52,12 @@ def _run_tcl_streamed(hqfpga_path: str, cmds: list, work_dir: str) -> list:
     lines = []
     try:
         proc = subprocess.Popen(
-            [hqfpga_path, "-cmd", tcl_path], cwd=work_dir,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, errors="replace",
+            [hqfpga_path, "-cmd", tcl_path],
+            cwd=work_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
         )
         for raw in proc.stdout:
             sys.stdout.write(raw)
@@ -73,14 +76,17 @@ def _fail_on_tcl_errors(lines: list) -> None:
     errs = [ln.strip() for ln in lines if "ERROR(" in ln]
     if errs:
         print("")
-        print(f"Error: hqfpga 输出中出现 {len(errs)} 处 ERROR（-cmd 退出码不反映 TCL 错误）:")
+        print(
+            f"Error: hqfpga output contains {len(errs)} ERROR entries (-cmd exit code does not reflect TCL errors):"
+        )
         for e in errs:
             print(f"  {e}")
         sys.exit(1)
 
 
-def run_edf2v(edif_path: str | None, output_v: str | None = None,
-              device: str | None = None) -> None:
+def run_edf2v(
+    edif_path: str | None, output_v: str | None = None, device: str | None = None
+) -> None:
     """
     Convert a third-party EDIF netlist to a Verilog netlist (nl.write -eqn).
 
@@ -120,15 +126,21 @@ def run_edf2v(edif_path: str | None, output_v: str | None = None,
 
     if not os.path.isfile(v_abs) or os.path.getsize(v_abs) == 0:
         print("")
-        print("Error: EDF→Verilog 转换失败，未产出 .v（检查输出中 ERROR）")
+        print(
+            "Error: EDF-to-Verilog conversion failed and produced no .v file (check output for ERROR)"
+        )
         sys.exit(1)
 
     print(f"[OK] Verilog netlist written: {v_abs}")
 
 
-def run_netlist_build(edif_path: str | None, upc_path: str | None = None,
-                      sdc_path: str | None = None, output_bin: str | None = None,
-                      device: str | None = None) -> None:
+def run_netlist_build(
+    edif_path: str | None,
+    upc_path: str | None = None,
+    sdc_path: str | None = None,
+    output_bin: str | None = None,
+    device: str | None = None,
+) -> None:
     """
     Run P&R + bitgen on a third-party EDIF netlist (Seal family).
 
@@ -145,15 +157,21 @@ def run_netlist_build(edif_path: str | None, upc_path: str | None = None,
     """
     if not edif_path:
         print("Error: -netlist_build requires an EDIF netlist file")
-        print("Usage: hqbuddy -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc>"
-              " [-o <out.bin>] [-device <part>]")
+        print(
+            "Usage: hqbuddy -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc>"
+            " [-o <out.bin>] [-device <part>]"
+        )
         sys.exit(1)
     if not upc_path or not sdc_path:
         print("Error: -netlist_build requires both --upc and --sdc constraints")
-        print("Usage: hqbuddy -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc>"
-              " [-o <out.bin>] [-device <part>]")
-        print("  第三方网表 bitgen 前必须有引脚约束(.upc)与时序约束(.sdc)，"
-              "缺 .upc 会报 ERROR(BIT-11)")
+        print(
+            "Usage: hqbuddy -netlist_build <a.edif> --upc <u.upc> --sdc <s.sdc>"
+            " [-o <out.bin>] [-device <part>]"
+        )
+        print(
+            "  Third-party netlists require pin constraints (.upc) and timing constraints (.sdc) before bitgen; "
+            "without .upc, ERROR(BIT-11) is reported"
+        )
         sys.exit(1)
     if not os.path.isfile(edif_path):
         print(f"Error: file not found: {edif_path}")
@@ -214,7 +232,9 @@ def run_netlist_build(edif_path: str | None, upc_path: str | None = None,
 
     if not os.path.isfile(bin_abs) or os.path.getsize(bin_abs) == 0:
         print("")
-        print("Error: 网表编译未产出 bin（bitgen 可能静默假成功：检查输出目录与输出中 ERROR）")
+        print(
+            "Error: Netlist build produced no bin (bitgen may silently fake success; check the output directory and output for ERROR)"
+        )
         sys.exit(1)
 
     size = os.path.getsize(bin_abs)

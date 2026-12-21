@@ -17,7 +17,9 @@ def test_compiler_files(tmp_path, monkeypatch):
         return f"{src}\n{header}\n{header}\n"
 
     monkeypatch.setattr(rtl, "execute", execute)
-    result = rtl.dependencies(rtl.options(["deps", "-f", str(manifest), "-top", "top", "-family", "SEAL"]))
+    result = rtl.dependencies(
+        rtl.options(["deps", "-f", str(manifest), "-top", "top", "-family", "SEAL"])
+    )
     assert result["additional"] == [header.as_posix()]
     assert result["unlisted"] == []
 

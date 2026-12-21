@@ -17,7 +17,6 @@ this module:
    failed build directory plus its logs for reproduction.
 """
 
-import glob
 import os
 import re
 import shutil
@@ -26,7 +25,6 @@ import sys
 import time
 
 from .hqprj_parser import parse_hqprj
-from .utils import wait_process
 
 # stage name -> (opening command prefixes, closing artifact requirements).
 # Report/dump commands (nl.report/xpn.write/ta.*) attach to the most recent
@@ -47,8 +45,7 @@ STAGE_OPEN = {
     "design.bitgen": "bitgen",
     "impl.bitgen": "bitgen",
 }
-PREAMBLE_PREFIXES = ("set ", "dv.setup", "ta.set", "rtl.set", "lo.set",
-                     "lo.slo.set")
+PREAMBLE_PREFIXES = ("set ", "dv.setup", "ta.set", "rtl.set", "lo.set", "lo.slo.set")
 
 STAGE_ORDER = ("synth", "pack", "place", "route", "bitgen")
 
@@ -86,9 +83,13 @@ def _first_word(cmd: str) -> str:
     return cmd.strip().split(None, 1)[0] if cmd.strip() else ""
 
 
-def build_stage_tcl(flow_tcl: str, out_path: str, bin_target_abs: str | None,
-                    route_dump: str | None = None,
-                    post_route_check: bool = False) -> tuple:
+def build_stage_tcl(
+    flow_tcl: str,
+    out_path: str,
+    bin_target_abs: str | None,
+    route_dump: str | None = None,
+    post_route_check: bool = False,
+) -> tuple:
     """Rewrite an hqprj2tcl flow TCL into a staged TCL with per-stage catch
     wrappers and @STAGE markers.  bin_target_abs: rewrite the design.bitgen
     file target to this absolute path (keeps -compress/-bin style flags).
@@ -127,32 +128,36 @@ def build_stage_tcl(flow_tcl: str, out_path: str, bin_target_abs: str | None,
 
     missing = [s for s in STAGE_ORDER if s not in stages]
     if missing:
-        print(f"Error: 生成的流程 TCL 缺少阶段命令: {', '.join(missing)}（hqprj2tcl 输出格式变化？）")
+        print(
+            f"Error: Generated flow TCL is missing stage commands: {', '.join(missing)} (hqprj2tcl output format changed?)"
+        )
         sys.exit(1)
 
     if route_dump and "route" in stages:
         stages["route"].append(f"design.save {route_dump}")
     if post_route_check and "route" in stages:
-        stages["route"].append('set hb_vla [insight.check has_vla]')
+        stages["route"].append("set hb_vla [insight.check has_vla]")
         stages["route"].append('puts "@CHECK has_vla=$hb_vla"')
-        stages["route"].append('set hb_vio [insight.check has_vio]')
+        stages["route"].append("set hb_vio [insight.check has_vio]")
         stages["route"].append('puts "@CHECK has_vio=$hb_vio"')
 
     expected = {}
-    out = ["#[hqbuddy staged flow] generated from " + os.path.basename(flow_tcl),
-           "set _hb_err \"\"", ""]
+    out = [
+        "#[hqbuddy staged flow] generated from " + os.path.basename(flow_tcl),
+        'set _hb_err ""',
+        "",
+    ]
     out += preamble
     out.append("")
     for stage in order:
-        out.append(f"puts \"@STAGE {stage} begin\"")
+        out.append(f'puts "@STAGE {stage} begin"')
         out.append("if {[catch {")
-        out.append(stages[stage][0] if len(stages[stage]) == 1
-                   else "\n".join(stages[stage]))
+        out.append(stages[stage][0] if len(stages[stage]) == 1 else "\n".join(stages[stage]))
         out.append("} _hb_err]} {")
-        out.append(f"    puts \"@STAGE {stage} FAIL: $_hb_err\"")
+        out.append(f'    puts "@STAGE {stage} FAIL: $_hb_err"')
         out.append("    exit 2")
         out.append("}")
-        out.append(f"puts \"@STAGE {stage} ok\"")
+        out.append(f'puts "@STAGE {stage} ok"')
         out.append("")
         expected[stage] = []
 
@@ -190,9 +195,9 @@ def build_stage_tcl(flow_tcl: str, out_path: str, bin_target_abs: str | None,
     return out_path, expected
 
 
-def write_derived_project(proj: dict, build_dir: str,
-                          main_mode: bool = False,
-                          file_src_override: list | None = None) -> str:
+def write_derived_project(
+    proj: dict, build_dir: str, main_mode: bool = False, file_src_override: list | None = None
+) -> str:
     """Generate the build project (hqins_impl.hqprj / build.hqprj) inside
     build_dir.
 
@@ -210,22 +215,21 @@ def write_derived_project(proj: dict, build_dir: str,
         override = [_tcl_path(f) for f in file_src_override]
     elif main_mode:
         override = None
-        src_lines = open(proj["hqprj"], "r", encoding="utf-8",
-                         errors="replace").read().splitlines()
+        src_lines = open(proj["hqprj"], "r", encoding="utf-8", errors="replace").read().splitlines()
     else:
         override = None
         netlist = os.path.join(proj["hqins_dir"], "hq_import", "hq_import_with_bscan.v")
         insight_ip = os.path.join(proj["hqins_dir"], "hq_import", "insight_ip.v")
         for f in (netlist, insight_ip):
             if not os.path.isfile(f):
-                print(f"Error: 插桩产物缺失: {f}——先 -insight -refresh 重建。")
+                print(
+                    f"Error: Instrumentation artifact missing: {f}—run -insight -refresh first to rebuild."
+                )
                 sys.exit(1)
         src_lines = []
-        for ln in open(proj["hqprj"], "r", encoding="utf-8",
-                       errors="replace").read().splitlines():
+        for ln in open(proj["hqprj"], "r", encoding="utf-8", errors="replace").read().splitlines():
             stripped = ln.strip()
-            if stripped.startswith(("FILE_SRC", "FILE_SRC_DISABLED", "FILE_TIME",
-                                    "FILE_TIME_CST")):
+            if stripped.startswith(("FILE_SRC", "FILE_SRC_DISABLED", "FILE_TIME", "FILE_TIME_CST")):
                 continue
             src_lines.append(ln)
         src_lines.append(f"FILE_SRC={_tcl_path(netlist)}")
@@ -235,9 +239,11 @@ def write_derived_project(proj: dict, build_dir: str,
 
     prj = parse_hqprj(proj["hqprj"])
     out_lines = []
-    for ln in (src_lines if not file_src_override
-               else open(proj["hqprj"], "r", encoding="utf-8",
-                         errors="replace").read().splitlines()):
+    for ln in (
+        src_lines
+        if not file_src_override
+        else open(proj["hqprj"], "r", encoding="utf-8", errors="replace").read().splitlines()
+    ):
         stripped = ln.strip()
         if stripped.startswith("BGEN_1=false"):
             out_lines.append("BGEN_1=true")
@@ -253,19 +259,20 @@ def write_derived_project(proj: dict, build_dir: str,
                 # resolve against the MAIN project dir, write absolute
                 resolved = val
                 if resolved.startswith("$WORK_DIR$"):
-                    resolved = resolved[len("$WORK_DIR$"):]
+                    resolved = resolved[len("$WORK_DIR$") :]
                 if not os.path.isabs(resolved):
                     resolved = os.path.join(proj["work_dir"], resolved)
                 out_lines.append(f"{key}={_tcl_path(resolved)}")
             continue
-        if stripped.startswith(("FILE_SRC=", "FILE_SRC_DISABLED=")) \
-                and not stripped.endswith("=NONE"):
+        if stripped.startswith(("FILE_SRC=", "FILE_SRC_DISABLED=")) and not stripped.endswith(
+            "=NONE"
+        ):
             # $WORK_DIR$/relative sources resolve against the BUILD project's
             # directory, not the main project dir — absolutize
             key, _, val = stripped.partition("=")
             resolved = val.strip()
             if resolved.startswith("$WORK_DIR$"):
-                resolved = resolved[len("$WORK_DIR$"):]
+                resolved = resolved[len("$WORK_DIR$") :]
             if not os.path.isabs(resolved):
                 resolved = os.path.join(proj["work_dir"], resolved)
             out_lines.append(f"{key}={_tcl_path(resolved)}")
@@ -276,8 +283,9 @@ def write_derived_project(proj: dict, build_dir: str,
         out_lines.append(ln)
     if override is not None:
         # replace all FILE_SRC lines with the override set
-        out_lines = [ln for ln in out_lines
-                     if not ln.startswith(("FILE_SRC=", "FILE_SRC_DISABLED="))]
+        out_lines = [
+            ln for ln in out_lines if not ln.startswith(("FILE_SRC=", "FILE_SRC_DISABLED="))
+        ]
         for f in override:
             out_lines.append(f"FILE_SRC={f}")
         out_lines.append(f"FILE_TIME={int(time.time())}")
@@ -287,20 +295,27 @@ def write_derived_project(proj: dict, build_dir: str,
                 out_lines.append(f"FILE_TIME_CST={int(os.path.getmtime(f))}")
     else:
         for f in prj["tc"] + prj["pc"]:
-            out_lines.append(f"FILE_TIME_CST={int(os.path.getmtime(f))}" if os.path.isfile(f)
-                             else "FILE_TIME_CST=0")
+            out_lines.append(
+                f"FILE_TIME_CST={int(os.path.getmtime(f))}"
+                if os.path.isfile(f)
+                else "FILE_TIME_CST=0"
+            )
 
-    path = os.path.join(build_dir, "hqins_impl.hqprj" if not main_mode
-                        else "build.hqprj")
+    path = os.path.join(build_dir, "hqins_impl.hqprj" if not main_mode else "build.hqprj")
     with open(path, "w", encoding="utf-8", newline="") as f:
         f.write("\n".join(out_lines) + "\n")
     return path
 
 
-def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
-                    require_bin: bool = True, main_mode: bool = False,
-                    post_route_check: bool = False,
-                    file_src_override: list | None = None) -> dict:
+def run_stage_build(
+    proj: dict,
+    hqfpga_exe: str,
+    build_id: str,
+    require_bin: bool = True,
+    main_mode: bool = False,
+    post_route_check: bool = False,
+    file_src_override: list | None = None,
+) -> dict:
     """Run the full staged build in a private directory.  Returns the outputs
     dict for the manifest.  Exits nonzero on any stage failure, preserving the
     previous artifacts and leaving a failed_build_<id>/ reproduction dir.
@@ -331,8 +346,13 @@ def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
         if os.path.isdir(failed):
             shutil.rmtree(failed)
         try:
-            with open(os.path.join(build_dir, "failure.txt"), "w",
-                      encoding="utf-8", errors="replace", newline="") as f:
+            with open(
+                os.path.join(build_dir, "failure.txt"),
+                "w",
+                encoding="utf-8",
+                errors="replace",
+                newline="",
+            ) as f:
                 f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  build {build_id}\n")
                 f.write(msg + "\n")
                 if tail:
@@ -342,41 +362,57 @@ def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
         except OSError:
             failed = build_dir
         print(f"Error: {msg}")
-        print(f"       失败现场已保留: {failed}")
+        print(f"       Failure state preserved at: {failed}")
         if tail:
             for ln in tail[-15:]:
                 print("  " + ln)
         print("[FAIL] staged build")
         sys.exit(1)
 
-    der_prj = write_derived_project(proj, build_dir, main_mode=main_mode,
-                                    file_src_override=file_src_override)
+    der_prj = write_derived_project(
+        proj, build_dir, main_mode=main_mode, file_src_override=file_src_override
+    )
 
     # 1. official hqprj2tcl -> standard flow TCL (cwd=build_dir, output relative)
     gen_tcl = os.path.join(build_dir, "_gen.tcl")
     with open(gen_tcl, "w", encoding="gbk") as f:
         f.write(f"hqprj2tcl {{{_tcl_path(der_prj)}}} run_hqins.tcl\nexit\n")
-    proc = subprocess.run([hqfpga_exe, "-cmd", gen_tcl], cwd=build_dir,
-                          capture_output=True, text=True, errors="replace",
-                          timeout=300)
+    proc = subprocess.run(
+        [hqfpga_exe, "-cmd", gen_tcl],
+        cwd=build_dir,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=300,
+    )
     flow_tcl = os.path.join(build_dir, "run_hqins.tcl")
     if proc.returncode != 0 or not os.path.isfile(flow_tcl):
-        _fail("hqprj2tcl 未能生成流程 TCL",
-              (proc.stdout or "").splitlines() + (proc.stderr or "").splitlines())
+        _fail(
+            "hqprj2tcl did not generate the flow TCL",
+            (proc.stdout or "").splitlines() + (proc.stderr or "").splitlines(),
+        )
 
     # 2. staged TCL (bin target inside build dir)
     prj_stem = os.path.splitext(os.path.basename(proj["hqprj"]))[0]
     bin_target = os.path.join(build_dir, f"{prj_stem}.bin")
     stage_tcl, expected = build_stage_tcl(
-        flow_tcl, os.path.join(build_dir, "build_stage.tcl"), bin_target,
+        flow_tcl,
+        os.path.join(build_dir, "build_stage.tcl"),
+        bin_target,
         route_dump=None if main_mode else "hq_temp/_step_run_route.dump",
-        post_route_check=post_route_check)
+        post_route_check=post_route_check,
+    )
     started = time.time()
     print(f"Staged build {build_id} in {os.path.basename(build_dir)} ...")
 
-    proc = subprocess.Popen([hqfpga_exe, "-cmd", stage_tcl], cwd=build_dir,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, errors="replace")
+    proc = subprocess.Popen(
+        [hqfpga_exe, "-cmd", stage_tcl],
+        cwd=build_dir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
     seen: dict = {}
     log_lines: list = []
     for ln in proc.stdout:
@@ -389,8 +425,9 @@ def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
         elif ln.strip():
             print("  " + ln)
     proc.wait()
-    with open(os.path.join(build_dir, "build.log"), "w", encoding="utf-8",
-              errors="replace", newline="") as f:
+    with open(
+        os.path.join(build_dir, "build.log"), "w", encoding="utf-8", errors="replace", newline=""
+    ) as f:
         f.write("\n".join(log_lines) + "\n")
 
     # insight.check verdicts (post_route_check mode)
@@ -402,20 +439,30 @@ def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
 
     if proc.returncode != 0:
         stage = _failed_stage(seen)
-        _fail(f"实现流程在 {stage or '未知'} 阶段失败（exit {proc.returncode}）", log_lines)
+        _fail(
+            f"Implementation flow failed in stage {stage or 'unknown'} (exit {proc.returncode})",
+            log_lines,
+        )
 
     # 3. staged artifact acceptance
-    stages_ok = [s for s in STAGE_ORDER
-                 if "ok" in seen.get(s, []) and "FAIL" not in " ".join(seen.get(s, []))]
+    stages_ok = [
+        s
+        for s in STAGE_ORDER
+        if "ok" in seen.get(s, []) and "FAIL" not in " ".join(seen.get(s, []))
+    ]
     if set(stages_ok) != set(STAGE_ORDER):
-        _fail(f"阶段标记不完整：完成 {stages_ok or '无'}（期望 {list(STAGE_ORDER)}）", log_lines)
+        _fail(
+            f"Incomplete stage markers: completed {stages_ok or 'none'} (expected {list(STAGE_ORDER)})",
+            log_lines,
+        )
 
     artifacts = {}
     for stage in STAGE_ORDER:
-        missing = [a for a in expected.get(stage, [])
-                   if not _fresh(os.path.join(build_dir, a), started)]
+        missing = [
+            a for a in expected.get(stage, []) if not _fresh(os.path.join(build_dir, a), started)
+        ]
         if missing and not (stage == "bitgen" and not require_bin):
-            _fail(f"阶段 {stage} 产物缺失: {', '.join(missing)}", log_lines)
+            _fail(f"Stage {stage} artifacts missing: {', '.join(missing)}", log_lines)
         for a in expected.get(stage, []):
             p = os.path.join(build_dir, a)
             if os.path.isfile(p):
@@ -423,28 +470,36 @@ def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
 
     bin_path = bin_target if os.path.isfile(bin_target) else None
     if require_bin and not bin_path:
-        _fail(f"bitgen 阶段通过但未找到预期位流: {bin_target}", log_lines)
+        _fail(f"bitgen stage passed but expected bitstream not found: {bin_target}", log_lines)
 
     # bitstream identity check: a zero-exit run that left a stale/garbage bin
     # behind must not be published as a success.  The header design/device
     # must match this project (fake bin => rejected here).
     if bin_path:
         from .downloader import read_bitstream_header
+
         die = parse_hqprj(proj["hqprj"])["die"]
         try:
             hdr = read_bitstream_header(bin_path)
         except Exception:
             hdr = None
         if not hdr or not hdr.get("design"):
-            _fail(f"位流头无法解析（{bin_path}）——疑似损坏或伪造产物，拒绝发布", log_lines)
+            _fail(
+                f"Bitstream header cannot be parsed ({bin_path})—likely corrupt or forged artifact; refusing to publish",
+                log_lines,
+            )
         # the header records the TOP MODULE (not the project file name)
         if hdr["design"] != proj["top"]:
-            _fail(f"位流头 design={hdr['design']} != 工程顶层 {proj['top']}——"
-                  "旧产物混入，拒绝发布", log_lines)
-        if hdr.get("device") and die and die not in hdr["device"] \
-                and hdr["device"] not in die:
-            _fail(f"位流头 device={hdr['device']} 与工程器件 {die} 不符——拒绝发布",
-                  log_lines)
+            _fail(
+                f"Bitstream header design={hdr['design']} != project top {proj['top']}—"
+                "old artifact mixed in; refusing to publish",
+                log_lines,
+            )
+        if hdr.get("device") and die and die not in hdr["device"] and hdr["device"] not in die:
+            _fail(
+                f"Bitstream header device={hdr['device']} does not match project device {die}—refusing to publish",
+                log_lines,
+            )
 
     # 4. timing + resource verdict (parsed in the build dir, stored in manifest)
     timing = _collect_timing(build_dir, proj["top"])
@@ -461,27 +516,28 @@ def run_stage_build(proj: dict, hqfpga_exe: str, build_id: str,
         try:
             os.rename(impl_dir, prev)
         except OSError as e:
-            _fail(f"无法归档旧实现目录 hqins_impl: {e}", log_lines)
+            _fail(f"Cannot archive old implementation directory hqins_impl: {e}", log_lines)
     try:
         os.rename(build_dir, impl_dir)
     except OSError as e:
         if os.path.isdir(prev) and not os.path.isdir(impl_dir):
             os.rename(prev, impl_dir)  # roll back
-        _fail(f"无法发布实现目录: {e}", log_lines)
+        _fail(f"Cannot publish implementation directory: {e}", log_lines)
 
-    impl_bin = os.path.join(impl_dir, os.path.basename(bin_path)) \
-        if bin_path else None
-    return {"build_id": build_id,
-            "bin": impl_bin.replace(os.sep, "/") if impl_bin else None,
-            "bin_sha256": bin_sha,
-            "dir": impl_dir.replace(os.sep, "/"),
-            "stages": {s: "ok" for s in STAGE_ORDER},
-            "timing": timing,
-            "vla_check": vla_check,
-            "elapsed_s": round(time.time() - started, 1),
-            "derived_prj": os.path.join(
-                impl_dir,
-                "build.hqprj" if main_mode else "hqins_impl.hqprj").replace(os.sep, "/")}
+    impl_bin = os.path.join(impl_dir, os.path.basename(bin_path)) if bin_path else None
+    return {
+        "build_id": build_id,
+        "bin": impl_bin.replace(os.sep, "/") if impl_bin else None,
+        "bin_sha256": bin_sha,
+        "dir": impl_dir.replace(os.sep, "/"),
+        "stages": {s: "ok" for s in STAGE_ORDER},
+        "timing": timing,
+        "vla_check": vla_check,
+        "elapsed_s": round(time.time() - started, 1),
+        "derived_prj": os.path.join(
+            impl_dir, "build.hqprj" if main_mode else "hqins_impl.hqprj"
+        ).replace(os.sep, "/"),
+    }
 
 
 def _failed_stage(seen: dict) -> str | None:
@@ -497,6 +553,7 @@ def _fresh(path: str, since: float) -> bool:
 
 def _sha(path: str) -> str | None:
     import hashlib
+
     try:
         h = hashlib.sha256()
         with open(path, "rb") as f:
@@ -509,6 +566,7 @@ def _sha(path: str) -> str | None:
 
 def _collect_timing(work: str, top: str | None) -> dict:
     from .report import _parse_fmax, _parse_util, _parse_wns
+
     timing: dict = {"sdc_loaded": True, "src": None}
     w = _parse_wns(work, top)
     if w:
@@ -531,12 +589,16 @@ def _print_timing(timing: dict) -> None:
     setup = timing.get("wns_setup_ps")
     hold = timing.get("wns_hold_ps")
     if setup is None and hold is None:
-        print("[WARN] 时序状态未知（未解析到 slack 报告）——实现成功但未验证时序。")
+        print(
+            "[WARN] Timing status unknown (no slack report parsed)—implementation succeeded but timing was not verified."
+        )
         return
     checks = [timing.get("setup_met"), timing.get("hold_met")]
     tag = "VIOLATED" if False in checks else "MET" if all(checks) else "UNKNOWN"
-    print(f"Timing [{tag}]: setup WNS {setup} ps, hold WNS {hold} ps "
-          f"({timing.get('paths', '?')} paths, {timing.get('src') or '?'})")
+    print(
+        f"Timing [{tag}]: setup WNS {setup} ps, hold WNS {hold} ps "
+        f"({timing.get('paths', '?')} paths, {timing.get('src') or '?'})"
+    )
     if timing.get("fmax"):
         print(f"        Fmax: {timing['fmax']}")
     rows = timing.get("util") or {}

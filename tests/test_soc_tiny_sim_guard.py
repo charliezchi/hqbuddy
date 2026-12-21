@@ -9,14 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from hqbuddy.soc import artifacts, project as project_mod
+from hqbuddy.soc import artifacts
+from hqbuddy.soc import project as project_mod
 from hqbuddy.soc import tiny as tiny_mod
 from hqbuddy.soc.errors import SocError
-
 
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
 
 def make_tiny_project(tmp_path: Path, *, device="SA5Z-30-D1-8U213C") -> Path:
     root = tmp_path / "proj"
@@ -24,22 +25,33 @@ def make_tiny_project(tmp_path: Path, *, device="SA5Z-30-D1-8U213C") -> Path:
     ip = hq / "ipcore_dir" / "Tiny_SoC"
     ip.mkdir(parents=True)
     (root / "MCU_Prj" / "build").mkdir(parents=True)
-    (root / "soc.json").write_text(json.dumps({
-        "schema": 1, "target": "tinysoc", "preset": "ex4_uart",
-        "fpga": "FPGA_Prj/hq_prj/proj.hqprj", "mcu": "MCU_Prj",
-        "device": device, "ram_size": 65536,
-        "hqip": "FPGA_Prj/hq_prj/ipcore_dir/Tiny_SoC/xsIP_Tiny_SoC.hqip",
-    }), encoding="utf-8")
+    (root / "soc.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "target": "tinysoc",
+                "preset": "ex4_uart",
+                "fpga": "FPGA_Prj/hq_prj/proj.hqprj",
+                "mcu": "MCU_Prj",
+                "device": device,
+                "ram_size": 65536,
+                "hqip": "FPGA_Prj/hq_prj/ipcore_dir/Tiny_SoC/xsIP_Tiny_SoC.hqip",
+            }
+        ),
+        encoding="utf-8",
+    )
     (hq / "proj.hqprj").write_text(
         "PROJ_NAME=proj\nFAMILY=SEAL\nDIE=SA5Z-30-D1\nPACKAGES=U213\n"
-        "SPEEDS=8\nCONDITION=C\nTOP_MODULE=xsIP_Tiny_SoC\n", encoding="utf-8")
+        "SPEEDS=8\nCONDITION=C\nTOP_MODULE=xsIP_Tiny_SoC\n",
+        encoding="utf-8",
+    )
     (ip / "xsIP_Tiny_SoC.hqip").write_text(
         "device=%s\nINPUT_PARAMS.RAM_SIZE=65536\noutput_module=xsIP_Tiny_SoC\n"
         "INPUT_PARAMS.BIN0_PATH=\nINPUT_PARAMS.BIN1_PATH=\n"
         "INPUT_PARAMS.BIN2_PATH=\nINPUT_PARAMS.BIN3_PATH=\n" % device,
-        encoding="utf-8")
-    (ip / "xsIP_Tiny_SoC.v").write_text("module xsIP_Tiny_SoC(); endmodule\n",
-                                        encoding="utf-8")
+        encoding="utf-8",
+    )
+    (ip / "xsIP_Tiny_SoC.v").write_text("module xsIP_Tiny_SoC(); endmodule\n", encoding="utf-8")
     (root / "MCU_Prj" / "build" / "fw.bin").write_bytes(b"\x01\x02\x03\x04")
     return root
 
@@ -55,25 +67,39 @@ def fake_modelsim_checks(ms_root: Path) -> list:
         p = bin_dir / (t + ".exe")
         p.write_bytes(b"fake")
         tools[t] = str(p)
-    ms = {"ok": True, "status": "ok", "source": "path", "path": str(ms_root),
-          "exe": tools["vsim"], "bin_dir": str(bin_dir), "version": "2020.4",
-          "tools": tools}
-    return [{"id": "modelsim", "name": "ModelSim", "ok": True,
-             "required": True, "modelsim": ms}]
+    ms = {
+        "ok": True,
+        "status": "ok",
+        "source": "path",
+        "path": str(ms_root),
+        "exe": tools["vsim"],
+        "bin_dir": str(bin_dir),
+        "version": "2020.4",
+        "tools": tools,
+    }
+    return [{"id": "modelsim", "name": "ModelSim", "ok": True, "required": True, "modelsim": ms}]
 
 
-def patch_sim_env(monkeypatch, tmp_path: Path, ms_root: Path, *,
-                  embed_status="ok"):
-    monkeypatch.setattr(tiny_mod.preflight, "require_checks",
-                        lambda *a, **k: fake_modelsim_checks(ms_root))
+def patch_sim_env(monkeypatch, tmp_path: Path, ms_root: Path, *, embed_status="ok"):
+    monkeypatch.setattr(
+        tiny_mod.preflight, "require_checks", lambda *a, **k: fake_modelsim_checks(ms_root)
+    )
     hq_exe = tmp_path / "fake_hqfpga.exe"
     hq_exe.write_bytes(b"fake")
-    monkeypatch.setattr(tiny_mod.tools_mod, "hqfpga_component",
-                        lambda *a, **k: {"ok": True, "exe": str(hq_exe)})
+    monkeypatch.setattr(
+        tiny_mod.tools_mod, "hqfpga_component", lambda *a, **k: {"ok": True, "exe": str(hq_exe)}
+    )
     if embed_status is not None:
-        monkeypatch.setattr(tiny_mod.artifacts, "evaluate_stage",
-                            lambda *a, **k: {"last_success": {}, "status": embed_status, "fresh": True,
-                                             "reason": ""})
+        monkeypatch.setattr(
+            tiny_mod.artifacts,
+            "evaluate_stage",
+            lambda *a, **k: {
+                "last_success": {},
+                "status": embed_status,
+                "fresh": True,
+                "reason": "",
+            },
+        )
 
 
 class SimFakeRunner:
@@ -85,9 +111,15 @@ class SimFakeRunner:
     - vsim: rc 0 (or overridden), writes UART protocol markers to the log
     """
 
-    def __init__(self, *, uart_lines=("UART RX decoded: 0x48", "UART RX decoded: 0x69"),
-                 plain_content="module plain(); endmodule\n",
-                 vsim_rc=0, vsim_timed_out=False, extra_text=""):
+    def __init__(
+        self,
+        *,
+        uart_lines=("UART RX decoded: 0x48", "UART RX decoded: 0x69"),
+        plain_content="module plain(); endmodule\n",
+        vsim_rc=0,
+        vsim_timed_out=False,
+        extra_text="",
+    ):
         self.uart_lines = list(uart_lines)
         self.plain_content = plain_content
         self.vsim_rc = vsim_rc
@@ -113,8 +145,7 @@ class SimFakeRunner:
             hqip = next((a for a in argv if a.endswith(".hqip")), None)
             if hqip:
                 net = Path(hqip).with_suffix(".v")
-                net.write_text("module xsIP_Tiny_SoC(); endmodule\n// rebuilt\n",
-                               encoding="utf-8")
+                net.write_text("module xsIP_Tiny_SoC(); endmodule\n// rebuilt\n", encoding="utf-8")
             rc, to = 0, False
             text = "ipgen ok\n"
         elif name == "vlib":
@@ -129,8 +160,10 @@ class SimFakeRunner:
         if log_path:
             Path(log_path).parent.mkdir(parents=True, exist_ok=True)
             Path(log_path).write_text(text, encoding="utf-8")
+
         class R:
             pass
+
         r = R()
         r.returncode = rc
         r.stdout = text
@@ -146,13 +179,15 @@ def digest_tree(root: Path) -> dict:
     for p in sorted(root.rglob("*")):
         if p.is_file():
             out[str(p.relative_to(root)).replace("\\", "/")] = hashlib.sha256(
-                p.read_bytes()).hexdigest()
+                p.read_bytes()
+            ).hexdigest()
     return out
 
 
 # ---------------------------------------------------------------------------
 # R2-01 work-dir protection
 # ---------------------------------------------------------------------------
+
 
 def _prepare_user_work(work: Path):
     (work / "work").mkdir(parents=True)
@@ -165,16 +200,29 @@ def _prepare_user_work(work: Path):
 
 def test_sim_run_isolated_under_work_root(tmp_path, monkeypatch):
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
+    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root)
     work = tmp_path / "userwork"
     before = _prepare_user_work(work)
 
-    r1 = tiny_mod.sim_tinysoc(project, mode="smoke", work=str(work),
-                              time_str="1ms", timeout=60, cfg={}, runner=SimFakeRunner())
-    r2 = tiny_mod.sim_tinysoc(project, mode="smoke", work=str(work),
-                              time_str="1ms", timeout=60, cfg={}, runner=SimFakeRunner())
+    r1 = tiny_mod.sim_tinysoc(
+        project,
+        mode="smoke",
+        work=str(work),
+        time_str="1ms",
+        timeout=60,
+        cfg={},
+        runner=SimFakeRunner(),
+    )
+    r2 = tiny_mod.sim_tinysoc(
+        project,
+        mode="smoke",
+        work=str(work),
+        time_str="1ms",
+        timeout=60,
+        cfg={},
+        runner=SimFakeRunner(),
+    )
     # each run created its own isolated dir under the root, then cleaned it
     assert r1["ok"] and r2["ok"]
     assert Path(r1["log"]).parent != Path(r2["log"]).parent
@@ -188,36 +236,46 @@ def test_sim_run_isolated_under_work_root(tmp_path, monkeypatch):
 def test_default_temp_run_dir_cleaned(tmp_path, monkeypatch):
     """Without --work the mkdtemp run dir must also be cleaned on success."""
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
+    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root)
-    r = tiny_mod.sim_tinysoc(project, mode="smoke", time_str="1ms", timeout=60,
-                             cfg={}, runner=SimFakeRunner())
+    r = tiny_mod.sim_tinysoc(
+        project, mode="smoke", time_str="1ms", timeout=60, cfg={}, runner=SimFakeRunner()
+    )
     assert r["ok"]
     assert Path(r["log"]).is_file()
 
 
 def test_sim_failure_and_timeout_preserve_user_tree(tmp_path, monkeypatch):
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
+    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root)
     work = tmp_path / "userwork"
     before = _prepare_user_work(work)
 
     with pytest.raises(SocError) as ei:
-        tiny_mod.sim_tinysoc(project, mode="smoke", work=str(work), time_str="1ms",
-                             timeout=60, cfg={},
-                             runner=SimFakeRunner(vsim_rc=1,
-                                                  extra_text="** Error: boom\n"))
+        tiny_mod.sim_tinysoc(
+            project,
+            mode="smoke",
+            work=str(work),
+            time_str="1ms",
+            timeout=60,
+            cfg={},
+            runner=SimFakeRunner(vsim_rc=1, extra_text="** Error: boom\n"),
+        )
     assert ei.value.code == "TOOL_FAILED"
     assert "boom" in Path(ei.value.log).read_text()
     assert digest_tree(work) == before
 
     with pytest.raises(SocError) as ei:
-        tiny_mod.sim_tinysoc(project, mode="smoke", work=str(work), time_str="1ms",
-                             timeout=60, cfg={},
-                             runner=SimFakeRunner(vsim_timed_out=True))
+        tiny_mod.sim_tinysoc(
+            project,
+            mode="smoke",
+            work=str(work),
+            time_str="1ms",
+            timeout=60,
+            cfg={},
+            runner=SimFakeRunner(vsim_timed_out=True),
+        )
     assert ei.value.code == "TIMEOUT" and ei.value.exit_code == 6
     assert Path(ei.value.log).is_file()
     assert digest_tree(work) == before
@@ -226,8 +284,7 @@ def test_sim_failure_and_timeout_preserve_user_tree(tmp_path, monkeypatch):
 
 def test_sim_concurrent_runs_same_work_root(tmp_path, monkeypatch):
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
+    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root)
     work = tmp_path / "userwork"
     before = _prepare_user_work(work)
@@ -235,9 +292,15 @@ def test_sim_concurrent_runs_same_work_root(tmp_path, monkeypatch):
 
     def run_one():
         try:
-            tiny_mod.sim_tinysoc(project, mode="smoke", work=str(work),
-                                 time_str="1ms", timeout=120, cfg={},
-                                 runner=SimFakeRunner())
+            tiny_mod.sim_tinysoc(
+                project,
+                mode="smoke",
+                work=str(work),
+                time_str="1ms",
+                timeout=120,
+                cfg={},
+                runner=SimFakeRunner(),
+            )
         except Exception as exc:  # pragma: no cover
             errors.append(exc)
 
@@ -254,8 +317,6 @@ def test_user_work_lib_content_never_deleted(tmp_path, monkeypatch):
     """Directly verify the guard: even if a stale 'work' dir appears inside the
     run dir namespace boundary, the user's own work library is not touched."""
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root)
     work = tmp_path / "userwork"
     _prepare_user_work(work)
@@ -267,6 +328,7 @@ def test_user_work_lib_content_never_deleted(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 # R2-08 firmware / product consistency
 # ---------------------------------------------------------------------------
+
 
 def test_cmd_fw_records_firmware_digest_and_detects_change(tmp_path, monkeypatch):
     ms_root = tmp_path / "ms"
@@ -284,11 +346,17 @@ def test_cmd_fw_records_firmware_digest_and_detects_change(tmp_path, monkeypatch
                 hqip = next((a for a in argv if a.endswith(".hqip")), None)
                 if hqip:
                     Path(hqip).with_suffix(".v").write_text(
-                        "module xsIP_Tiny_SoC(); endmodule\n// rebuilt\n",
-                        encoding="utf-8")
+                        "module xsIP_Tiny_SoC(); endmodule\n// rebuilt\n", encoding="utf-8"
+                    )
+
             class R:
-                returncode = 0; stdout = "ok"; stderr = ""; output = "ok"
-                timed_out = False; log_path = kw.get("log_path")
+                returncode = 0
+                stdout = "ok"
+                stderr = ""
+                output = "ok"
+                timed_out = False
+                log_path = kw.get("log_path")
+
             return R()
 
     # fw A
@@ -304,19 +372,24 @@ def test_cmd_fw_records_firmware_digest_and_detects_change(tmp_path, monkeypatch
     assert rec["fw_sha256"] == hashlib.sha256(b"A-FW-IMAGE").hexdigest()
     # modify an MCU source (the embed input): recorded digest must go stale,
     # so firmware sim refuses the old netlist until -soc fw runs again
-    (root / "MCU_Prj" / "main.c").write_text("/* modified firmware source */\n",
-                                             encoding="utf-8")
+    (root / "MCU_Prj" / "main.c").write_text("/* modified firmware source */\n", encoding="utf-8")
     digest_now = tiny_mod._embed_digest(project)
     ev = artifacts.evaluate_stage(project, "embed", None, digest_now)
     assert ev["status"] == "stale"
+
     # ipgen failure must restore the previous netlist (no half-written output)
     class FailRunner:
         def run(self, argv, **kw):
             class R:
-                returncode = 1; stdout = "ipgen error"; stderr = "ipgen error"
-                output = "ipgen error"; timed_out = False
+                returncode = 1
+                stdout = "ipgen error"
+                stderr = "ipgen error"
+                output = "ipgen error"
+                timed_out = False
                 log_path = kw.get("log_path")
+
             return R()
+
     fw2 = root / "fwC.bin"
     fw2.write_bytes(b"C-FW")
     with pytest.raises(SocError) as ei:
@@ -328,13 +401,18 @@ def test_cmd_fw_records_firmware_digest_and_detects_change(tmp_path, monkeypatch
 
 def test_firmware_sim_refused_when_embed_stale(tmp_path, monkeypatch):
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
+    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root, embed_status="stale")
     with pytest.raises(SocError) as ei:
-        tiny_mod.sim_tinysoc(project, mode="firmware", expect="Hi",
-                             time_str="1ms", timeout=60, cfg={},
-                             runner=SimFakeRunner())
+        tiny_mod.sim_tinysoc(
+            project,
+            mode="firmware",
+            expect="Hi",
+            time_str="1ms",
+            timeout=60,
+            cfg={},
+            runner=SimFakeRunner(),
+        )
     assert ei.value.code == "ARTIFACT_STALE"
 
 
@@ -342,14 +420,19 @@ def test_custom_tb_plain_text_cannot_forge_expect(tmp_path, monkeypatch):
     """Expected text printed as plain log text (no UART protocol markers) must
     NOT produce firmware_verified=True."""
     ms_root = tmp_path / "ms"
-    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)),
-                                       required=True)
+    project = project_mod.find_project(explicit=str(make_tiny_project(tmp_path)), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root)
     forged = "TB printed: expect='Hi'\n"  # plain text forgery, no decoded bytes
     with pytest.raises(SocError) as ei:
-        tiny_mod.sim_tinysoc(project, mode="firmware", expect="Hi", time_str="1ms",
-                             timeout=60, cfg={},
-                             runner=SimFakeRunner(extra_text=forged, uart_lines=[]))
+        tiny_mod.sim_tinysoc(
+            project,
+            mode="firmware",
+            expect="Hi",
+            time_str="1ms",
+            timeout=60,
+            cfg={},
+            runner=SimFakeRunner(extra_text=forged, uart_lines=[]),
+        )
     assert ei.value.code == "UART_MISMATCH"
 
 
@@ -358,8 +441,10 @@ def test_explicit_fw_embed_updates_lanes(tmp_path, monkeypatch):
     root = make_tiny_project(tmp_path)
     project = project_mod.find_project(explicit=str(root), required=True)
     patch_sim_env(monkeypatch, tmp_path, ms_root, embed_status=None)
-    fwA = root / "A.bin"; fwA.write_bytes(b"AAAA")
-    fwB = root / "B.bin"; fwB.write_bytes(b"BBBB")
+    fwA = root / "A.bin"
+    fwA.write_bytes(b"AAAA")
+    fwB = root / "B.bin"
+    fwB.write_bytes(b"BBBB")
 
     class IpgenRunner:
         def run(self, argv, **kw):
@@ -368,11 +453,17 @@ def test_explicit_fw_embed_updates_lanes(tmp_path, monkeypatch):
                 hqip = next((a for a in argv if a.endswith(".hqip")), None)
                 if hqip:
                     Path(hqip).with_suffix(".v").write_text(
-                        "module xsIP_Tiny_SoC(); endmodule\n// rebuilt\n",
-                        encoding="utf-8")
+                        "module xsIP_Tiny_SoC(); endmodule\n// rebuilt\n", encoding="utf-8"
+                    )
+
             class R:
-                returncode = 0; stdout = "ok"; stderr = ""; output = "ok"
-                timed_out = False; log_path = kw.get("log_path")
+                returncode = 0
+                stdout = "ok"
+                stderr = ""
+                output = "ok"
+                timed_out = False
+                log_path = kw.get("log_path")
+
             return R()
 
     r = tiny_mod.cmd_fw(project, str(fwA), ram_size=None, cfg={}, runner=IpgenRunner())
@@ -383,14 +474,16 @@ def test_explicit_fw_embed_updates_lanes(tmp_path, monkeypatch):
     rec = artifacts.load_state(project)["stages"]["embed"]["last_success"]
     assert rec["fw_sha256"] == hashlib.sha256(b"BBBB").hexdigest()
 
-    result = tiny_mod.sim_tinysoc(project, mode="firmware", expect="Hi", cfg={},
-                                  runner=SimFakeRunner())
+    result = tiny_mod.sim_tinysoc(
+        project, mode="firmware", expect="Hi", cfg={}, runner=SimFakeRunner()
+    )
     assert result["firmware_evidence"]["fw_sha256"] == rec["fw_sha256"]
     assert Path(result["log"]).is_file()
     custom = root / "custom.v"
     custom.write_text("// untrusted transcript source")
-    custom_result = tiny_mod.sim_tinysoc(project, mode="firmware", expect="Hi", cfg={},
-                                         tb_path=str(custom), runner=SimFakeRunner())
+    custom_result = tiny_mod.sim_tinysoc(
+        project, mode="firmware", expect="Hi", cfg={}, tb_path=str(custom), runner=SimFakeRunner()
+    )
     assert custom_result["expect_matched"] and not custom_result["firmware_verified"]
     fwB.write_bytes(b"CCCC")
     assert tiny_mod.embed_status(project)["status"] == "stale"
@@ -398,6 +491,7 @@ def test_explicit_fw_embed_updates_lanes(tmp_path, monkeypatch):
 
 def test_build_all_embedding_and_sim_share_evidence(tmp_path, monkeypatch):
     from types import SimpleNamespace
+
     root = make_tiny_project(tmp_path)
     project = project_mod.find_project(explicit=str(root), required=True)
     patch_sim_env(monkeypatch, tmp_path, tmp_path / "ms", embed_status=None)
@@ -408,37 +502,46 @@ def test_build_all_embedding_and_sim_share_evidence(tmp_path, monkeypatch):
             return SimpleNamespace(returncode=0, timed_out=False, output="ok")
 
     result = tiny_mod.build_mod._tinysoc_embed(project, checks=[], cfg={}, runner=Ipgen())
-    sim = tiny_mod.sim_tinysoc(project, mode="firmware", expect="Hi", cfg={},
-                               runner=SimFakeRunner())
+    sim = tiny_mod.sim_tinysoc(
+        project, mode="firmware", expect="Hi", cfg={}, runner=SimFakeRunner()
+    )
     assert sim["firmware_verified"]
     assert sim["firmware_evidence"]["netlist_sha256"] == result["sha256"]
     for path in [project.hqip, project.mcu_bin_path(), result["netlist"], *result["lanes"]]:
         file = Path(path)
         original = file.read_bytes()
-        file.write_bytes(original.replace(b"65536", b"32768") if path == project.hqip
-                         else original + b"changed")
+        file.write_bytes(
+            original.replace(b"65536", b"32768") if path == project.hqip else original + b"changed"
+        )
         with pytest.raises(SocError) as err:
-            tiny_mod.sim_tinysoc(project, mode="firmware", expect="Hi", cfg={},
-                                 runner=SimFakeRunner())
+            tiny_mod.sim_tinysoc(
+                project, mode="firmware", expect="Hi", cfg={}, runner=SimFakeRunner()
+            )
         assert err.value.code == "ARTIFACT_STALE"
         file.write_bytes(original)
     assert tiny_mod.embed_status(project)["fresh"]
 
 
-@pytest.mark.parametrize("device,family", [("SA5Z-30-D1-8U213C", "seal"),
-                                           ("SL2S-25E-8U213C", "sealion")])
+@pytest.mark.parametrize(
+    "device,family", [("SA5Z-30-D1-8U213C", "seal"), ("SL2S-25E-8U213C", "sealion")]
+)
 def test_preflight_library_matches_device(tmp_path, monkeypatch, device, family):
     project = project_mod.find_project(
-        explicit=str(make_tiny_project(tmp_path, device=device)), required=True)
+        explicit=str(make_tiny_project(tmp_path, device=device)), required=True
+    )
     pf = tiny_mod.preflight
-    monkeypatch.setattr(pf.simenv_mod, "resolve_modelsim",
-                        lambda *a, **k: {"ok": True, "path": str(tmp_path)})
-    monkeypatch.setattr(pf.tools_mod, "hqfpga_component",
-                        lambda *a, **k: {"ok": True, "hqfpga_root": str(tmp_path)})
+    monkeypatch.setattr(
+        pf.simenv_mod, "resolve_modelsim", lambda *a, **k: {"ok": True, "path": str(tmp_path)}
+    )
+    monkeypatch.setattr(
+        pf.tools_mod, "hqfpga_component", lambda *a, **k: {"ok": True, "hqfpga_root": str(tmp_path)}
+    )
     seen = []
+
     def lookup(root, fam):
         seen.append(fam)
         return {"ok": False}
+
     monkeypatch.setattr(pf.simenv_mod, "model_info", lookup)
     monkeypatch.setattr(pf.simenv_mod, "resolve_simlib", lookup)
     checks = pf.collect_checks(project, "firmware", cfg={})

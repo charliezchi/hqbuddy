@@ -12,8 +12,7 @@ import os
 import sys
 
 from . import launcher
-from .viewer import (find_viewer_exe, launch_viewer, locate_xpn, run_xpn_tcl,
-                     tcl_path, warn_unrouted)
+from .viewer import find_viewer_exe, launch_viewer, locate_xpn, run_xpn_tcl, tcl_path, warn_unrouted
 
 
 def _print_summary(json_abs: str) -> None:
@@ -28,19 +27,29 @@ def _print_summary(json_abs: str) -> None:
     wires = d.get("wiredata", [[]])
     cells = [v for row in wires[0] for v in row] if wires and wires[0] else []
     nz = sum(1 for v in cells if v)
-    print(f"Device : {dev.get('adiename', '?')}"
-          f" ({dev.get('acol', '?')}x{dev.get('arow', '?')},"
-          f" {len(dev.get('data', []))} tiles)")
+    print(
+        f"Device : {dev.get('adiename', '?')}"
+        f" ({dev.get('acol', '?')}x{dev.get('arow', '?')},"
+        f" {len(dev.get('data', []))} tiles)"
+    )
     if cells:
-        print(f"Usage  : {nz}/{len(cells)} wire-usage cells nonzero"
-              f" (sum {sum(cells)}, max {max(cells)})")
+        print(
+            f"Usage  : {nz}/{len(cells)} wire-usage cells nonzero"
+            f" (sum {sum(cells)}, max {max(cells)})"
+        )
         if nz == 0:
-            print("Warning: all-zero usage — the XPN carried no routing"
-                  " (placed-only?), the heatmap will be empty.")
+            print(
+                "Warning: all-zero usage — the XPN carried no routing"
+                " (placed-only?), the heatmap will be empty."
+            )
 
 
-def run_heatmap(xpn_path: str | None, output_name: str | None = None,
-                open_viewer: bool = True, lang: str = "chs") -> None:
+def run_heatmap(
+    xpn_path: str | None,
+    output_name: str | None = None,
+    open_viewer: bool = True,
+    lang: str = "chs",
+) -> None:
     """
     Generate the routing-heatmap viewer JSON from a routed XPN and open it.
 
@@ -57,8 +66,8 @@ def run_heatmap(xpn_path: str | None, output_name: str | None = None,
 
     if output_name:
         json_abs = os.path.abspath(
-            output_name if output_name.lower().endswith(".json")
-            else output_name + ".json")
+            output_name if output_name.lower().endswith(".json") else output_name + ".json"
+        )
     else:
         json_abs = os.path.splitext(xpn_abs)[0] + "_heatmap.json"
     os.makedirs(os.path.dirname(json_abs), exist_ok=True)
@@ -66,15 +75,19 @@ def run_heatmap(xpn_path: str | None, output_name: str | None = None,
     warn_unrouted(xpn_abs, "the heatmap will be all-zero")
     version = launcher.require_hqfpga_version()
 
-    run_xpn_tcl(version, xpn_abs,
-                [f"'rt.genResourceUsage -filename {tcl_path(json_abs)}"],
-                os.path.dirname(json_abs), "heatmap")
+    run_xpn_tcl(
+        version,
+        xpn_abs,
+        [f"'rt.genResourceUsage -filename {tcl_path(json_abs)}"],
+        os.path.dirname(json_abs),
+        "heatmap",
+    )
 
     print("")
     if not os.path.isfile(json_abs):
         print(f"Error: heatmap JSON was not generated: {json_abs}")
-        print(f"  xpn.read likely failed — check the hqfpga output above")
-        print(f"  (input must be a text-format routed .xpn, not .cexpn/.edif).")
+        print("  xpn.read likely failed — check the hqfpga output above")
+        print("  (input must be a text-format routed .xpn, not .cexpn/.edif).")
         sys.exit(1)
 
     print(f"Heatmap JSON ready: {json_abs}")
@@ -82,6 +95,8 @@ def run_heatmap(xpn_path: str | None, output_name: str | None = None,
 
     if open_viewer:
         print("")
-        launch_viewer(find_viewer_exe(version, "rtheatmap", "rtheatmap.exe"),
-                      ["-w", json_abs, "-l", lang],
-                      f"routing heatmap viewer ({lang})")
+        launch_viewer(
+            find_viewer_exe(version, "rtheatmap", "rtheatmap.exe"),
+            ["-w", json_abs, "-l", lang],
+            f"routing heatmap viewer ({lang})",
+        )

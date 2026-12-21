@@ -12,14 +12,14 @@
 typedef struct
 {
 	
-	uint16_t	SPI_ClkPreDiv;			//SPI时钟预分频系数，必须是2~254的偶数
-	uint16_t	SPI_SCR;				//Serial clock rate，决定SPI时钟速率的因子系数，有效值0~255
-	uint16_t	SPI_ClkPolarityPhase;	//SPI时钟极性及相位，取值参考 SPI_CLK_PL_PH_Type 的定义
-	uint16_t	SPI_DataSize;  			//Data Size Select, 取值参考SPI_Data_Size_Type 的定义
-	uint16_t  	SPI_TxRxTransmitMode; 	//TXRXSIMULT 收发传输模式，取值参考SPI_TxRxTransmit_Mode 的定义
-	uint16_t	SPI_DataWidth;			//data width, 取值参考SPI_DataWidth_Type 的定义 
-	uint16_t	SPI_Mode;				//Master or slave mode,  取值参考SPI_Mode_Type 的定义
-	uint16_t	SPI_LoopBackMode;		//回环模式或正常串口运行，取值参考SPI_LoopBackMode_Type 的定义
+	uint16_t	SPI_ClkPreDiv;			//SPI clock prescaler; must be an even number from 2 to 254
+	uint16_t	SPI_SCR;				//Serial clock rate; factor that determines the SPI clock rate, valid values 0 to 255
+	uint16_t	SPI_ClkPolarityPhase;	//SPI clock polarity and phase; refer to the SPI_CLK_PL_PH_Type definition for allowed values
+	uint16_t	SPI_DataSize;  			//Data Size Select; refer to the SPI_Data_Size_Type definition for allowed values
+	uint16_t  	SPI_TxRxTransmitMode; 	//TXRXSIMULT transmit/receive mode; refer to the SPI_TxRxTransmit_Mode definition for allowed values
+	uint16_t	SPI_DataWidth;			//Data width; refer to the SPI_DataWidth_Type definition for allowed values 
+	uint16_t	SPI_Mode;				//Master or slave mode; refer to the SPI_Mode_Type definition for allowed values
+	uint16_t	SPI_LoopBackMode;		//Loopback mode or normal serial operation; refer to the SPI_LoopBackMode_Type definition for allowed values
 		
 }SPI_InitTypeDef; 
 
@@ -90,8 +90,8 @@ typedef struct
 /** @defgroup SPI_TxRxTransmit_Mode 
   * @{
   */
-#define SPI_TxRxTransmit_TimeSharing			(0x0ul<<6)				//分时收发				
-#define SPI_TxRxTransmit_Simultaneous			(0x1ul<<6)				//同时收发	
+#define SPI_TxRxTransmit_TimeSharing			(0x0ul<<6)				//Time-shared transmit/receive				
+#define SPI_TxRxTransmit_Simultaneous			(0x1ul<<6)				//Simultaneous transmit/receive	
 #define IS_SPI_TxRxTransmit_Mode(Mode)		(((Mode) ==  SPI_TxRxTransmit_TimeSharing) || \
 																						 ((Mode) ==  SPI_TxRxTransmit_Simultaneous))
 
@@ -102,7 +102,7 @@ typedef struct
 /** @defgroup SPI_DataWidth_Type
   * @{
   */ 
-#define SPI_DataWidth_Standard				(0x0ul<<4)			//标准SPI						
+#define SPI_DataWidth_Standard				(0x0ul<<4)			//Standard SPI						
 #define SPI_DataWidth_Dual					(0x1ul<<4)			//Dual SPI
 #define SPI_DataWidth_Quad					(0x2ul<<4)			//Quad SPI
 #define IS_SPI_DataWidth(Width)				(((Width) ==  SPI_DataWidth_Standard) || \

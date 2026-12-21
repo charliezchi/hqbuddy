@@ -11,6 +11,7 @@ lifetime and the link cannot be shared across processes — so there is no
 cross-invocation daemon.  Non-ASCII over the TCP channel hangs the server;
 batch files (read by hqfpga in ANSI) are the way to pass Chinese content.
 """
+
 import os
 import re
 import socket
@@ -28,9 +29,11 @@ def _spawn_session(cwd: str | None = None) -> tuple:
     version = launcher.require_hqfpga_version()
     logs_dir = launcher.side_log_dir()
     hq = subprocess.Popen(
-        [version["hqfpga_path"], "-guisrv", "1", "-outdir", logs_dir,
-         "-log", "guisrv.log"],
-        cwd=cwd or logs_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        [version["hqfpga_path"], "-guisrv", "1", "-outdir", logs_dir, "-log", "guisrv.log"],
+        cwd=cwd or logs_dir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
 
     port = None
 
@@ -45,6 +48,7 @@ def _spawn_session(cwd: str | None = None) -> tuple:
             # drain everything else (a full stdout pipe stalls the engine)
 
     import threading
+
     th = threading.Thread(target=reader, daemon=True)
     th.start()
     t0 = time.time()
@@ -52,7 +56,7 @@ def _spawn_session(cwd: str | None = None) -> tuple:
         time.sleep(0.1)
     if port is None:
         hq.kill()
-        print("Error: 未在 15s 内等到 Server Port（hqfpga 启动失败?）。")
+        print("Error: Did not receive Server Port within 15s (hqfpga failed to start?).")
         sys.exit(1)
     sock = socket.create_connection(("127.0.0.1", port), timeout=10)
     sock.settimeout(None)
@@ -72,7 +76,6 @@ def _exchange(sock, command: str, timeout: float = 600) -> tuple[str, bool]:
         data += chunk
     text = data.decode("gbk", errors="replace").strip("\r\n")
     return text, "@@Ucmd_Done" in text
-
 
 
 def run_batch(args: list) -> None:
@@ -103,7 +106,7 @@ def run_batch(args: list) -> None:
 def run_repl(args: list) -> None:
     """hqbuddy -serv: interactive session (stdin loop, Ctrl-C/D to exit)."""
     hq, sock, port = _spawn_session(None)
-    print(f"[session] pid={hq.pid} port={port} — TCL 逐行执行，exit/Ctrl-C 退出")
+    print(f"[session] pid={hq.pid} port={port} — executing TCL line by line; exit/Ctrl-C to quit")
     buf = ""
     try:
         while True:
@@ -142,6 +145,8 @@ def run_serv(args: list) -> None:
     if not args:
         run_repl([])
         return
-    print("Usage: hqbuddy -serv [交互 REPL]  |  hqbuddy -serv -f <file.tcl> [-cwd <dir>]")
-    print("       单次调用常驻会话（eval server 单连接生命周期，跨进程常驻不可行——FT110126 实测）。")
+    print("Usage: hqbuddy -serv [interactive REPL]  |  hqbuddy -serv -f <file.tcl> [-cwd <dir>]")
+    print(
+        "       Single-invocation resident session (eval server connection lifetime; cross-process daemon not feasible—verified on FT110126)."
+    )
     sys.exit(1)

@@ -9,7 +9,7 @@ One command from a routed XPN to an SDF-annotated ModelSim run:
 The TB must instantiate the DUT plus xsGSR/xsPWR (see skill
 references/modelsim.md); SystemVerilog TBs need a .sv suffix.
 """
-import glob
+
 import os
 import re
 import shutil
@@ -32,7 +32,7 @@ def _xist_lib_flags(xpn: str, family: str | None) -> str:
     if family:
         fam = family.lower()
         if fam not in libs:
-            print(f"Error: unknown --family {family}（可选 seal|sealion|shark）")
+            print(f"Error: unknown --family {family} (available: seal|sealion|shark)")
             sys.exit(1)
         return f"-L {libs[fam]}"
     txt = open(xpn, encoding="utf-8", errors="replace").read()
@@ -42,20 +42,30 @@ def _xist_lib_flags(xpn: str, family: str | None) -> str:
         if fam and fam.lower() in libs:
             print(f"[i] XiST sim library: {libs[fam.lower()]} (device {m.group(1)})")
             return f"-L {libs[fam.lower()]}"
-    print("Warning: 无法从 XPN 识别器件家族，回退三库搜索序 seal→sealion→shark")
-    print("         （同名模型优先取靠后家族）；可用 --family seal|sealion|shark 显式指定。")
+    print(
+        "Warning: cannot identify the device family from the XPN; falling back to library search order seal->sealion->shark"
+    )
+    print(
+        "         (later families win on name conflicts); pass --family seal|sealion|shark to specify explicitly."
+    )
     return "-L XiST_SEAL -L XiST_SEALION -L XiST_SHARK"
 
 
 def _usage() -> None:
     print("Usage: hqbuddy -gatesim <routed.xpn> --tb <tb.v|tb.sv> [options]")
-    print("  --top <name>          DUT 模块名（缺省从 XPN/SDF 的 DESIGN 字段取）")
-    print("  --sdf-instance <path> SDF 注解实例路径（如 /tb/dut；缺省注解顶层）")
-    print("  --sdfmax|--sdfmin|--sdftyp  SDF 延迟档位（缺省 sdfmax）")
-    print("  --time <dur>          run 时长（缺省 25us）")
-    print("  --work <dir>          工作目录（缺省 <xpn 目录>/gatesim/，重跑清空重建）")
-    print("  --family <fam>        XiST 仿真库家族 seal|sealion|shark（缺省从 XPN 器件自动识别）")
-    print("  --no_run              只导出网表+SDF 并生成 do 文件，不启动 vsim")
+    print("  --top <name>          DUT module name (defaults to DESIGN in XPN/SDF)")
+    print("  --sdf-instance <path> SDF annotation instance path (e.g. /tb/dut; defaults to top)")
+    print("  --sdfmax|--sdfmin|--sdftyp  SDF delay mode (default sdfmax)")
+    print("  --time <dur>          run duration (default 25us)")
+    print(
+        "  --work <dir>          work directory (default <xpn dir>/gatesim/, cleared and recreated on rerun)"
+    )
+    print(
+        "  --family <fam>        XiST sim library family seal|sealion|shark (default auto-detected from XPN device)"
+    )
+    print(
+        "  --no_run              only export netlist+SDF and generate the do file; do not start vsim"
+    )
     sys.exit(1)
 
 
@@ -63,21 +73,29 @@ def _export_netlist_sdf(xpn: str, work: str) -> tuple:
     version = launcher.require_hqfpga_version()
     xpn_tcl = os.path.abspath(xpn).replace("\\", "/")
     v_tcl = os.path.join(work, "gs_net.v").replace("\\", "/")
-    tcl = (f"xpn.read {{{xpn_tcl}}}\n"
-           f"nl.write {{{v_tcl}}} -loc -sdf\n"
-           f'puts "@@GS-DONE@@"\n')
+    tcl = f'xpn.read {{{xpn_tcl}}}\nnl.write {{{v_tcl}}} -loc -sdf\nputs "@@GS-DONE@@"\n'
     import tempfile
-    tf = tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False,
-                                     encoding="gbk")
+
+    tf = tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False, encoding="gbk")
     tf.write(tcl)
     tf.close()
     try:
         proc = subprocess.run(
-            [version["hqfpga_path"], "-outdir", launcher.side_log_dir(),
-             "-log", "hqfpga.log", "-cmd", tf.name],
-            cwd=work, capture_output=True, timeout=900)
+            [
+                version["hqfpga_path"],
+                "-outdir",
+                launcher.side_log_dir(),
+                "-log",
+                "hqfpga.log",
+                "-cmd",
+                tf.name,
+            ],
+            cwd=work,
+            capture_output=True,
+            timeout=900,
+        )
     except subprocess.TimeoutExpired:
-        print("Error: 网表/SDF 导出超时（900s）。")
+        print("Error: netlist/SDF export timed out (900s).")
         sys.exit(1)
     finally:
         try:
@@ -88,8 +106,10 @@ def _export_netlist_sdf(xpn: str, work: str) -> tuple:
     v = os.path.join(work, "gs_net.v")
     sdf = os.path.join(work, "gs_net.sdf")
     if "@@GS-DONE@@" not in out or not os.path.isfile(v) or not os.path.isfile(sdf):
-        print(f"Error: 网表/SDF 导出失败（exit {proc.returncode}）。尾部：\n" +
-              "\n".join(out.splitlines()[-6:]))
+        print(
+            f"Error: netlist/SDF export failed (exit {proc.returncode}). Tail:\n"
+            + "\n".join(out.splitlines()[-6:])
+        )
         sys.exit(1)
     return v, sdf
 
@@ -175,8 +195,8 @@ def run_gatesim(args: list) -> None:
 
     vsim_path = _check_vsim()
     if not vsim_path and not no_run:
-        print("Error: vsim not found in PATH（先装 ModelSim/QuestaSim 并加 PATH，")
-        print("      或先跑 hqbuddy -simlib 编译原语库）。")
+        print("Error: vsim not found in PATH (install ModelSim/QuestaSim and add it to PATH,")
+        print("      or run hqbuddy -simlib to compile the primitive libraries first).")
         sys.exit(1)
 
     if not work:
@@ -197,12 +217,13 @@ def run_gatesim(args: list) -> None:
         inst = _tb_dut_instance(tb_abs, design)
         if inst:
             sdf_instance = f"/{inst}"
-            print(f"[i] SDF instance auto-detected: {sdf_instance} "
-                  f"(override with --sdf-instance)")
-    sdf_spec = (f"{sdf_instance}={sdf}" if sdf_instance else sdf)
+            print(f"[i] SDF instance auto-detected: {sdf_instance} (override with --sdf-instance)")
+    sdf_spec = f"{sdf_instance}={sdf}" if sdf_instance else sdf
     if not sdf_instance:
-        print("Warning: 未提供 --sdf-instance 且 TB 中未找到 DUT 实例——"
-              "SDF 将注解到顶层，多半失败。")
+        print(
+            "Warning: no --sdf-instance given and no DUT instance found in the TB--"
+            "SDF will annotate the top level and will likely fail."
+        )
 
     lib_flags = _xist_lib_flags(xpn, family)
 
@@ -211,8 +232,7 @@ def run_gatesim(args: list) -> None:
         "vlib work",
         f"vlog +define+SIM -work work {{{v.replace(os.sep, '/')}}}",
         f"vlog -work work {{{tb_abs.replace(os.sep, '/')}}}",
-        (f"vsim -t 1ps {lib_flags} -{sdf_mode} {{{sdf_spec}}} "
-         f"-voptargs=+acc work.tb"),
+        (f"vsim -t 1ps {lib_flags} -{sdf_mode} {{{sdf_spec}}} -voptargs=+acc work.tb"),
         f"run {run_time}",
         "quit",
     ]
@@ -221,21 +241,23 @@ def run_gatesim(args: list) -> None:
         f.write("\n".join(do_lines) + "\n")
     print(f"[OK] do file: {do_path}")
     if no_run:
-        print("Next: vsim -c -do run_gatesim.do（--work 目录下）")
+        print("Next: vsim -c -do run_gatesim.do (in the --work directory)")
         return
 
     print("")
-    print(f"Running: vsim -c -do run_gatesim.do")
+    print("Running: vsim -c -do run_gatesim.do")
     log_path = os.path.join(work, "gatesim.log")
     try:
-        proc = subprocess.Popen([vsim_path, "-c", "-do", do_path], cwd=work,
-                                stdout=open(log_path, "w", encoding="utf-8",
-                                            errors="replace"),
-                                stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(
+            [vsim_path, "-c", "-do", do_path],
+            cwd=work,
+            stdout=open(log_path, "w", encoding="utf-8", errors="replace"),
+            stderr=subprocess.STDOUT,
+        )
         proc.wait(timeout=3600)
     except subprocess.TimeoutExpired:
         proc.kill()
-        print("Error: vsim 仿真超时（3600s）——已终止。")
+        print("Error: vsim simulation timed out (3600s)--terminated.")
         sys.exit(1)
     finally:
         try:
@@ -247,10 +269,14 @@ def run_gatesim(args: list) -> None:
 
     log = open(log_path, encoding="utf-8", errors="replace").read()
     sdf_errs = re.findall(r"(\d+)\s+SDF error", log, re.I)
-    annot = re.findall(r" SDF annotated (\d+) instance", log, re.I) or \
-        re.findall(r"annotated (\d+)", log, re.I)
-    hard = [l for l in log.splitlines()
-            if ("Error:" in l or "Error-" in l or "Error loading design" in l)][:5]
+    annot = re.findall(r" SDF annotated (\d+) instance", log, re.I) or re.findall(
+        r"annotated (\d+)", log, re.I
+    )
+    hard = [
+        ln
+        for ln in log.splitlines()
+        if ("Error:" in ln or "Error-" in ln or "Error loading design" in ln)
+    ][:5]
     displays = re.findall(r"GATESIM-\S+", log)
     rpt = os.path.join(work, "gatesim.rpt")
     with open(rpt, "w", encoding="utf-8") as f:
@@ -261,17 +287,19 @@ def run_gatesim(args: list) -> None:
         f.write(f"tb     : {tb_abs}\n")
         f.write(f"sdf errors lines: {sdf_errs or '-'}\n")
         f.write(f"annotated: {annot or '-'}\n")
-        for l in hard:
-            f.write(l + "\n")
-    print(f"[i] SDF error counts: {sdf_errs or '(vsim 输出无 SDF error 统计行，人工看 log)'}")
+        for ln in hard:
+            f.write(ln + "\n")
+    print(
+        f"[i] SDF error counts: {sdf_errs or '(no SDF error summary line in vsim output; inspect log manually)'}"
+    )
     if annot:
         print(f"[i] SDF annotated: {annot[0]} instances")
     if displays:
         print(f"[i] TB displays: {' '.join(displays)}")
     if hard:
-        print("Error: vsim 输出含 Error 行：")
-        for l in hard:
-            print(f"  {l}")
+        print("Error: vsim output contains Error lines:")
+        for ln in hard:
+            print(f"  {ln}")
         print(f"Log: {log_path}\nRpt: {rpt}")
         sys.exit(1)
     print(f"[OK] gatesim done — log: {log_path}\n     rpt: {rpt}")

@@ -5,7 +5,7 @@
 
 /**
   *
-  * @brief: 将Watchdog初始化为默认配置。
+  * @brief: Initialize the Watchdog to its default configuration.
   * 
   * @retVal: void
   */
@@ -18,9 +18,9 @@ void WatchDog_DeInit(void)
 
 /**
   *
-  * @brief: 设置WatchDog的计数器值。
+  * @brief: Set the WatchDog counter value.
   *
-  * @param: counter,要设置的计数器值。
+  * @param: counter, counter value to set.
   * 
   * @retVal: void
   */
@@ -32,10 +32,10 @@ void WatchDog_Set_Counter(uint32_t counter)
 
 /**
   *
-  * @brief: 读取WatchDog计数器当前值。
+  * @brief: Read the current WatchDog counter value.
   *
   * 
-  * @retVal:读取到的WatchDog计数器当前值。
+  * @retVal: Current WatchDog counter value read.
   */
 uint32_t WatchDog_Get_CurrentCounter(void)
 {
@@ -44,12 +44,12 @@ uint32_t WatchDog_Get_CurrentCounter(void)
 
 /**
   *
-  * @brief: WatchDog控制寄存器设置。
+  * @brief: Configure the WatchDog control register.
   *
-  * @param: rsten,是否使能WatchDog复位输出；使能时，不喂狗就会进行系统复位；
-  *					可设置的值包括：WDG_RST_Output_Enable - 使能;WDG_RST_Output_Disable - 不使能。
-  * @param: conuter_int_en,是否使能WatchDog计数器和中断；需使能WatchDog计数器WatchDog才会工作；
-  *					可设置的值包括：WDG_CNT_INT_Enable -使能；WDG_CNT_INT_Disable -不使能。
+  * @param: rsten, whether to enable WatchDog reset output; when enabled, failure to service the watchdog causes a system reset;
+  *					Valid values: WDG_RST_Output_Enable - enable; WDG_RST_Output_Disable - disable.
+  * @param: conuter_int_en, whether to enable the WatchDog counter and interrupt; the WatchDog counter must be enabled for WatchDog to operate;
+  *					Valid values: WDG_CNT_INT_Enable - enable; WDG_CNT_INT_Disable - disable.
   * 
   * @retVal: void
   */
@@ -71,7 +71,7 @@ void WatchDog_Config(int rsten, int conuter_int_en)
 
 /**
   *
-  * @brief: 清除WatchDog中断。
+  * @brief: Clear the WatchDog interrupt.
   * 
   * @retVal: void
   */
@@ -84,7 +84,7 @@ void WatchDog_Interrupt_Clear(void)
 
 /**
   *
-  * @brief: 锁定WatchDog，禁止对WatchDog寄存器的写访问。
+  * @brief: Lock the WatchDog, disallowing write access to WatchDog registers.
   * 
   * @retVal: void
   */
@@ -95,7 +95,7 @@ void WatchDog_Lock(void)
 
 /**
   *
-  * @brief: 解锁WatchDog，允许对WatchDog寄存器的写访问。
+  * @brief: Unlock the WatchDog, allowing write access to WatchDog registers.
   * 
   * @retVal: void
   */
@@ -107,10 +107,10 @@ void WatchDog_Unlock(void)
 
 /**
   *
-  * @brief: 获取WatchDog中断状态。
+  * @brief: Get the WatchDog interrupt status.
   *
   * 
-  * @retVal: 获取到的状态，SET - 发生了WatchDog中断；RESET - 未发生WatchDog中断。
+  * @retVal: Status; SET - WatchDog interrupt occurred; RESET - WatchDog interrupt did not occur.
   */      
 ITStatus WatchDog_InterruptStatus_Get(void)
 {
