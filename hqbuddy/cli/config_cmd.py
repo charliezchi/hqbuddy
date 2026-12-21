@@ -370,7 +370,16 @@ def _add_action(raw: str, cfg_path: str, json_mode: bool) -> int:
 
     selection_result = _selection_result(new_cfg)
     warnings = list(selection_result.get("warnings") or [])
-    valid_found = any(item.get("valid") for item in selection_result.get("candidates", []))
+    root_prefix = _path_key(root_to_add).rstrip("\\/") + os.sep
+    valid_found = bool(direct_install)
+    if not valid_found:
+        for item in selection_result.get("candidates", []):
+            if not item.get("valid"):
+                continue
+            candidate_key = _path_key(item.get("path") or "")
+            if candidate_key.startswith(root_prefix):
+                valid_found = True
+                break
     if direct_install:
         prefix = "Detected HqFpga installation at %s; registered parent root: %s" % (
             direct_install,

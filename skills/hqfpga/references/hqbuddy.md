@@ -1,4 +1,4 @@
-<!-- 来源：hqbuddy 仓库 README 与公开参考蒸馏（hqbuddy 用法参考）。对齐版本：hqbuddy 3.76.2 -->
+<!-- 来源：hqbuddy 仓库 README 与公开参考蒸馏（hqbuddy 用法参考）。对齐版本：hqbuddy 3.76.3 -->
 
 # hqbuddy 用法参考
 
