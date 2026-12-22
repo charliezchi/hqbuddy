@@ -145,7 +145,7 @@ hqbuddy -insight -capture -o hqins_run/hq_import/run1   :: 自定义输出前缀
 排查步骤：
 
 1. `-capture -force` 抓一段，数目标信号的翻转次数（读 VCD 数 value changes，或看摘要里是否恒值）。
-2. 波形里恒值 → 换一个"寄存器型"的触发信号（FSM state、计数器、带打拍的标志位），或重新综合时对该信号加 `(* keep *)` / `dont_touch` 属性后重跑 `-run`。
+2. 波形里恒值 → 换一个"寄存器型"的触发信号（FSM state、计数器、带打拍的标志位）后重跑 `-run`。
 3. 波形里在翻转但触发了 → 判读问题，见下节。
 
 ## 波形判读（避免把正常现象误报为失败）
