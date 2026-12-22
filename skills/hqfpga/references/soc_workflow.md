@@ -116,13 +116,13 @@ SK7Z 工程布局为 `FPGA_Prj/<name>.hqprj`（`rtl/`、`constraint/`、`ipcore_
 
 ## 5. STAR 加密模型仿真与预载限制
 
-- 仅允许所选 HqFpga 官方安装树 `build/common/sim/verilog/XIST/shark/xsSTAR.vp`（加密 P1735 模型）与 `hqbuddy -simlib` 严格编译的 `XiST_SHARK` 库（或从同版本官方包复制到独立工作目录的完整预编译库）；禁止查找/读取/回退明文核心、`--core-rtl` 为未知参数、工程内同名模型/工作库单元被拒绝。
+- 仅允许所选 HqFpga 官方安装树 `build/common/sim/verilog/XIST/shark/xsSTAR.vp`（加密 P1735 模型）与 `hqbuddy -simlib` 严格编译的 `XiST_SHARK` 库；禁止查找/读取/回退明文核心、`--core-rtl` 为未知参数、工程内同名模型/工作库单元被拒绝。
 - 仿真在独立临时目录复制包装器并仅对单实例做精确适配：`STAR u_star (` → `xsSTAR u_star (`，按模型公开端口补齐 `DONE_GWE=1`、`SRAMTEST=0`、`power_enable/power_enable1..3=1`；保持原有连接、参数、注释与其他实例不变；重复实例/端口冲突/未知签名/已适配幂等均有校验；原包装器摘要保持不变。
 - 内置 TB：40 ns（25 MHz）时钟，复位 200 ns 后释放，例化 `xsGSR/xsPWR`，`uart_trace.txt` 记录带时间戳的 TX 四态变化，`SIM_DONE` 记录结束；默认 `201us`、`--time` 带单位正值、`--timeout` 正整数秒；`+notimingchecks` 仅用于本功能 smoke 并明确 `timing_checked=false`。逐步检查 `vlib/vlog/vopt/vsim` 退出码与 transcript Error/Fatal（即使退出码 0 也失败），保留并分类警告。smoke 仅报告 `smoke_pass=true, firmware_verified=false`，要求复位已释放、时钟边沿>0、达到指定时间、本次结束标记有效且终点 TX 为 0/1。自定义 `--tb` 必须遵循 `tb_star` 顶层与 `uart_trace.txt`/`SIM_DONE` 监测协议。
 - `--mode firmware` 首先校验原始 BIN（拒绝文本 HEX、空/越界、MSP 对齐与 IRAM 范围、Thumb 复位向量与代码范围），UART 解码器按真实波特率（默认读包装器 `UART0_BR`，115200）从波形边沿在起始/数据/停止位中心采样 8N1，拒绝 X/Z、坏停止位、不完整帧，期望文本必须连续匹配解码字节而非日志文本。官方加密模型通用的 IROM `0x0/2MiB` 与 `IRAM 0x20000000/128KiB` 预载/映射仍无公开接口可证明，因此有效固件命令返回 `code=PRELOAD_UNAVAILABLE`（exit 3，`next` 指向 smoke），**不会降级为 smoke 成功**；正向固件执行仍标记为 BLOCKED，待厂商提供公开受支持的内存初始化接口与 IROM `0x0/2MiB`、IRAM `0x20000000/128KiB` 映射/读回说明。
 - 模型能力报告：`preload_capability` 的 `public_sram_bist` 仅当 `xsSTAR.vp` SHA-256 精确匹配已核验值 `dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364` 时为 `available=true`，限定公开 BIST 引脚（`DATARAM_BIST`、`BIST_CLK_CIB`、`RAM_CEBM`、`RAM_WEBM`、`RAM_AM`、`RAM_DM`、`RAM_BWEBM`、`RAM_Q`）对片内 16 KiB SRAM0 的专用测试环境探针；未知/缺失/不可读/内容变化必须为 `false`。已验证的 CPU SRAM 探针还需将 Q-channel/retention 输入置为非激活高电平并配置公开 SRAM 启动向量；这只是专用环境实验，不开放 CLI 任意 BIN，也不适用于其他模型版本。
 - 仿真宏/检查边界：`hqbuddy -soc sim --mode smoke` 的 `+notimingchecks` 仅限既有功能 smoke，真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型时序/协议检查。精确核验模型的功能仿真可按模型头文件在 `+define+SIM` 外使用 `+define+TSMC_CM_UNIT_DELAY`，避免零延迟 RTL 与内部 SRAM 模型 1 ps hold 检查的伪失败；该功能宏仅限该精确模型功能验证，不泛化到其他版本，不能替代 SDF/时序签核。
-- 使用独立的 `modelsim.ini` 映射工作库和所需预编译库。通过公开 BIST 读取结果前，确保固件已执行 `DSB/ISB`。分别核对装载镜像、CPU 签名和外部总线事务。
+- 通过公开 BIST 读取结果前，确保固件已执行 `DSB/ISB`。分别核对装载镜像、CPU 签名和外部总线事务。
 
 ## 6. 修改与常见操作
 

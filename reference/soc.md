@@ -73,7 +73,6 @@ hqbuddy -soc boardtest --loopback --device SA5T-100-D0A2 --download  :: 下载�
 - `preload_capability` 保留既有字段并附加 `public_sram_bist`：`available`、`model_sha256`、`verified_model_sha256`、`scope`。只有官方安装树 `xsSTAR.vp` 的 SHA-256 精确等于已核验值 `dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364` 时才令 `public_sram_bist.available=true`；未知、缺失、不可读或内容变化均返回 `false`（缺失/不可读的 `model_sha256` 为空），不抛出误报。顶层 `available` 始终为 `false`、`code=PRELOAD_UNAVAILABLE`，通用 `--mode firmware` 保持 exit 3 且绝不降级为 smoke。
 - 该精确版本的能力范围仅限专用测试环境通过公开 BIST 引脚 `DATARAM_BIST`、`BIST_CLK_CIB`、`RAM_CEBM`、`RAM_WEBM`、`RAM_AM`、`RAM_DM`、`RAM_BWEBM`、`RAM_Q` 对片内 16 KiB SRAM0 做写读/回读并执行 SRAM 固件探针；经验证的 CPU 接管还需要将公开 Q-channel/retention 输入置为非激活高电平，并用公开参数配置 SRAM 启动向量。它不等于通用 IROM `0x0` 预载、UART 固件仿真或 CLI 任意 BIN 加载能力，也不适用于其他模型哈希。
 - 仿真注意：标准 `hqbuddy -soc sim --mode smoke` 继续使用 `+notimingchecks` 并明确标记 `timing_checked=false`，这只是既有功能冒烟路径；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部存储器/模型检查。对于上述精确核验模型的功能验证，官方 `+define+SIM` 外可按模型头文件使用 `+define+TSMC_CM_UNIT_DELAY` 功能仿真宏，避免零延迟 RTL 与内部 TSMC SRAM 模型 1 ps hold 检查产生伪失败；该宏仅限此精确模型的功能仿真，不泛化到其他版本，不关闭外部校验，也不能替代 SDF/时序签核。
-- 使用私有库时，将完整预编译库复制到独立工作目录。用本地 `modelsim.ini` 仅映射 `work` 和所需库，避免修改安装目录或全局配置。
 - 真实 CPU SRAM 固件的注意事项：使用 `volatile` 访问与检查模式，禁用会绕过实际访存的缓存优化，结束前用 `DSB/ISB` 刷新写缓冲后再复位/读回签名；BIST 镜像写入/回读须显式核对零差异，校准完成、AXI 事务、签名和外部模型零错误均应独立断言，不能以 `vsim` 正常退出代替。
 
 **3.74.0 迁移表（旧入口已删除，均按未知命令非零退出，无别名）**：

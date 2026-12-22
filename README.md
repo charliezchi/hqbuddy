@@ -87,7 +87,7 @@ hqbuddy -heatmap -no_open demo.xpn      :: 另有 -floorplan / -routing / -ffloc
 
 - 仿真库与门级仿真：`hqbuddy -simlib` 按 SEAL/SEALION/SHARK 严格编译 XiST 库；`hqbuddy -gatesim <routed.xpn> --tb <tb.v>`；波形用 `hqbuddy -wave`。
 - 加密 STAR 模型能力：`preload_capability` 仅在模型 SHA-256 精确匹配已核验版本时报告片内 16 KiB SRAM0 的公开 BIST 探针能力（`public_sram_bist`，专用测试环境使用）；未知、缺失、不可读或内容变化的模型一律为不可用，通用 `--mode firmware` 仍返回 `PRELOAD_UNAVAILABLE`/exit 3，不开放任意 BIN 加载，也不自动降级 smoke。
-- 仿真注意事项：`hqbuddy -soc sim --mode smoke` 默认使用 `+notimingchecks` 且明确报告 `timing_checked=false`；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型校验（已核验模型的功能宏范围与私有库隔离见 `reference/soc.md`、`skills/hqfpga/references/modelsim.md`）。
+- 仿真注意事项：`hqbuddy -soc sim --mode smoke` 默认使用 `+notimingchecks` 且明确报告 `timing_checked=false`；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型校验（已核验模型的功能宏适用范围见 `reference/soc.md`、`skills/hqfpga/references/modelsim.md`）。
 - 在线调试：`hqbuddy -insight ...`（初始化、选信号、触发、抓波、插桩实现）与 `hqbuddy -insight_x <status|ls|plan|build|program|read|write|release|trig|capture>`。
 - 底层执行：`hqbuddy -cmd <script.tcl>`、`hqbuddy -cmd -e "<tcl>" [-q]`、`hqbuddy -serv [-f file.tcl]`；下载器 `-dl`、线缆 `-cable`（涉及硬件操作，按提示确认）。
 
