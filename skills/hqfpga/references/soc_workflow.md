@@ -122,7 +122,7 @@ SK7Z 工程布局为 `FPGA_Prj/<name>.hqprj`（`rtl/`、`constraint/`、`ipcore_
 - `--mode firmware` 首先校验原始 BIN（拒绝文本 HEX、空/越界、MSP 对齐与 IRAM 范围、Thumb 复位向量与代码范围），UART 解码器按真实波特率（默认读包装器 `UART0_BR`，115200）从波形边沿在起始/数据/停止位中心采样 8N1，拒绝 X/Z、坏停止位、不完整帧，期望文本必须连续匹配解码字节而非日志文本。官方加密模型通用的 IROM `0x0/2MiB` 与 `IRAM 0x20000000/128KiB` 预载/映射仍无公开接口可证明，因此有效固件命令返回 `code=PRELOAD_UNAVAILABLE`（exit 3，`next` 指向 smoke），**不会降级为 smoke 成功**；正向固件执行仍标记为 BLOCKED，待厂商提供公开受支持的内存初始化接口与 IROM `0x0/2MiB`、IRAM `0x20000000/128KiB` 映射/读回说明。
 - 模型能力报告：`preload_capability` 的 `public_sram_bist` 仅当 `xsSTAR.vp` SHA-256 精确匹配已核验值 `dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364` 时为 `available=true`，限定公开 BIST 引脚（`DATARAM_BIST`、`BIST_CLK_CIB`、`RAM_CEBM`、`RAM_WEBM`、`RAM_AM`、`RAM_DM`、`RAM_BWEBM`、`RAM_Q`）对片内 16 KiB SRAM0 的专用测试环境探针；未知/缺失/不可读/内容变化必须为 `false`。已验证的 CPU SRAM 探针还需将 Q-channel/retention 输入置为非激活高电平并配置公开 SRAM 启动向量；这只是专用环境实验，不开放 CLI 任意 BIN，也不适用于其他模型版本。
 - 仿真宏/检查边界：`hqbuddy -soc sim --mode smoke` 的 `+notimingchecks` 仅限既有功能 smoke，真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型时序/协议检查。精确核验模型的功能仿真可按模型头文件在 `+define+SIM` 外使用 `+define+TSMC_CM_UNIT_DELAY`，避免零延迟 RTL 与内部 SRAM 模型 1 ps hold 检查的伪失败；该功能宏仅限该精确模型功能验证，不泛化到其他版本，不能替代 SDF/时序签核。
-- 同名原语冲突与私有库隔离：手工把 `shark` 目录全部文件（含受保护的 `xsMIPI_CTRL.v`）用 `-sv`/通配混编到同一私有库可能触发 `vlib-2070` 覆盖独立 `xsDFFSA_K1R1`，导致 GSR 释放后 FF 为 X；核对 `vlog` 覆盖告警、`vdir` 实际单元与 `Loading` 行。复制预编译库到独立目录时使用只映射 `work` 与所需库的私有 `modelsim.ini`（无全局 `others`），不改安装树/全局映射。真实 SRAM 固件用 `volatile`、关闭缓存绕过、结果写后 `DSB/ISB`，并独立核对 BIST 零差异、校准、AXI 事务、签名与外部模型零错误。
+- 使用独立的 `modelsim.ini` 映射工作库和所需预编译库。通过公开 BIST 读取结果前，确保固件已执行 `DSB/ISB`。分别核对装载镜像、CPU 签名和外部总线事务。
 
 ## 6. 修改与常见操作
 

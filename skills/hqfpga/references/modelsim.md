@@ -62,10 +62,9 @@ xsPWR xsPWR_INST (.PUR(1'b1));
 - 用 PLL 输出时钟驱动的逻辑，TB 必须等 LOCK 拉高**且**输出时钟已稳定运行后再激励；最稳妥是 `run -all` + TB 内 `$finish`
 - 仿真早期（<11µs）看到 PLL 输出不动是正常现象，不是模型坏了
 
-## 2.2 私有库隔离、同名原语冲突与加密 STAR 模型功能宏
+## 2.2 私有库隔离与加密 STAR 模型功能宏
 
 - **私有库副本**：如果使用随包或已核验的预编译原语库（例如完整 `XiST_SHARK` 目录），把整个库目录复制到全新工作目录，并生成只含 `work` 与该库映射的私有 `modelsim.ini`（**不写 `others`、不继承全局映射**），再用 `vsim -L XiST_SHARK`。保留原始库文件哈希记录，不要覆盖安装树、全局 `modelsim.ini` 或其他工程的库。
-- **同名原语冲突**：手工把 `shark` 目录所有文件（包括受保护的 `xsMIPI_CTRL.v`）用 `-sv`/通配方式编译到同一个库，可能出现 `vlib-2070`：受保护设计单元把先编译的独立 `xsDFFSA_K1R1` 覆盖成另一实现，导致 GSR 释放后寄存器输出 X 或网表仿真异常。`vlog` 成功不代表库内容正确：检查编译日志中的覆盖告警、`vdir` 的实际单元来源和仿真 `Loading` 行；不要把不需要的同名受保护模型混入私有库，优先使用严格按家族编译的 `hqbuddy -simlib` 库或同版本完整预编译库。
 - **加密 STAR 模型的时序/功能宏边界**：标准 `hqbuddy -soc sim --mode smoke` 使用 `+notimingchecks` 并明确报告 `timing_checked=false`，仅用于既有功能 smoke。真实固件/功能验收不要加 `+notimingchecks`，也不要关闭外部存储器或模型的校验。对于 `public_sram_bist.verified_model_sha256` 所标识的精确 `xsSTAR.vp` 版本，功能仿真可在官方 `+define+SIM` 外按模型头文件使用 `+define+TSMC_CM_UNIT_DELAY`，以避免零延迟 RTL 与内部 TSMC SRAM 模型 1 ps hold 检查产生伪失败；该宏仅适用于该精确模型的功能仿真，**不要泛化到其他模型版本，也不是 SDF/时序签核**，外部时序/协议检查应保持启用。
 - **真实 CPU SRAM 探针注意**：若用公开 BIST 引脚装载片内 SRAM 固件，请在专用测试环境中显式校验 BIST 镜像写读零差异、CPU 签名与外部事务。固件用 `volatile` 访问、避免缓存绕过，并在结果写后执行 `DSB/ISB` 再复位/读回，防止写缓冲尚未提交造成假失败；不要把 `vsim` 正常退出或单纯日志打印当作通过。
 

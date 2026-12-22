@@ -98,7 +98,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -gen_hqip [<meta.xml>] [-device <part>] [--ip <name>] [--set k=v ...]` — 生成 IP 默认配置 `.hqip`（无参时交互式 IP 选择器；`--ip Tiny_SoC` 按名字非交互选择，`--set` 直接覆盖 [General] 键值，如 `--set INPUT_PARAMS.RAM_SIZE=65536`）
 - `hqbuddy -ipgen [<.hqip>] [-lang <lang>]` — 生成 IP 网表（经 ipdepot `_ipgen_.desc` 定位 ipgen 程序）
 - `hqbuddy -update_ip [<.hqprj>]` — 工程内所有 .hqip 全部重新 ipgen
-- `hqbuddy -simlib [<dir>]` — 严格编译 XiST 仿真库到 ModelSim/QuestaSim（按器件家族分库：**XiST_SEAL / XiST_SEALION / XiST_SHARK**，同名原语各家族内容不同；各家族库仅编译本家族目录，库编译统一增加 `SIM` 宏；个别 SV 语法模型自动以 -sv 重试，**任一失败即非零退出且不替换旧库**；3.74.0 起在干净临时目录/本地 modelsim.ini 编译，成功后原子发布并写 `XiST_simlib.json` 记录、更新映射。门级仿真 `-L XiST_<家族>`：SL2S-25E→XiST_SEALION、SA5Z→XiST_SEAL、SK7Z→XiST_SHARK；`-soc doctor`/`-soc sim` 会校验记录与当前官方模型摘要。私有库副本需隔离映射且检查 `vlib-2070` 同名覆盖/`vdir` 来源，详见 [modelsim.md](modelsim.md)）
+- `hqbuddy -simlib [<dir>]` — 严格编译 XiST 仿真库到 ModelSim/QuestaSim（按器件家族分库：**XiST_SEAL / XiST_SEALION / XiST_SHARK**，同名原语各家族内容不同；各家族库仅编译本家族目录，库编译统一增加 `SIM` 宏；个别 SV 语法模型自动以 -sv 重试，**任一失败即非零退出且不替换旧库**；3.74.0 起在干净临时目录/本地 modelsim.ini 编译，成功后原子发布并写 `XiST_simlib.json` 记录、更新映射。门级仿真 `-L XiST_<家族>`：SL2S-25E→XiST_SEALION、SA5Z→XiST_SEAL、SK7Z→XiST_SHARK；`-soc doctor`/`-soc sim` 会校验记录与当前官方模型摘要）
 
 ## 第三方综合
 
