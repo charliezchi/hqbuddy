@@ -411,6 +411,126 @@ def test_a18_firmware_validation_and_preload_unavailable(tmp_path, monkeypatch):
     assert ei.value.code == "BAD_ARGUMENT"
 
 
+def test_public_sram_bist_capability_is_hash_gated(tmp_path, monkeypatch):
+    model = tmp_path / "xsSTAR.vp"
+    model.write_bytes(b"fake-model")
+    actual_hash = hashlib.sha256(b"fake-model").hexdigest()
+    cap = sim_arm.sram_bist_capability(str(model))
+    assert cap["available"] is False
+    assert cap["verified_model_sha256"] == sim_arm.VERIFIED_BIST_MODEL_SHA256
+    assert cap["model_sha256"] == actual_hash
+    assert "16 KiB SRAM0" in cap["scope"]
+    assert "dedicated harness" in cap["scope"]
+
+    missing = sim_arm.sram_bist_capability(str(tmp_path / "missing.vp"))
+    assert missing["available"] is False and missing["model_sha256"] == ""
+    directory = tmp_path / "model_dir"
+    directory.mkdir()
+    assert sim_arm.sram_bist_capability(str(directory))["available"] is False
+
+    real_open = open
+
+    def deny_model(path, *args, **kwargs):
+        if os.fspath(path) == str(model):
+            raise PermissionError(13, "denied")
+        return real_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch_ctx:
+        patch_ctx.setattr("builtins.open", deny_model)
+        assert sim_arm._file_sha256(str(model)) == ""
+        unreadable = sim_arm.sram_bist_capability(str(model))
+        assert unreadable["available"] is False and unreadable["model_sha256"] == ""
+
+    monkeypatch.setattr(sim_arm, "_file_sha256", lambda path: sim_arm.VERIFIED_BIST_MODEL_SHA256)
+    cap = sim_arm.sram_bist_capability(str(model))
+    assert cap["available"] is True
+    assert cap["model_sha256"] == sim_arm.VERIFIED_BIST_MODEL_SHA256
+    assert "does not provide" in cap["scope"]
+    # Generic firmware mode remains deliberately gated despite the scoped BIST experiment.
+    assert sim_arm.PRELOAD_EXPERIMENT["status"] == "unavailable"
+    assert "SRAM0" in sim_arm.PRELOAD_EXPERIMENT["summary"]
+
+
+def test_preload_capability_reports_scoped_bist_without_generic_preload(tmp_path, monkeypatch):
+    hq_root = tmp_path / "hq"
+    model = hq_root / "build/common/sim/verilog/XIST/shark/xsSTAR.vp"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"fake-model")
+    monkeypatch.setattr(sim_arm.tools_mod, "resolve_hqfpga", lambda cfg: {"path": str(hq_root)})
+
+    changed = sim_arm.preload_capability(cfg={})
+    assert changed["available"] is False
+    assert changed["code"] == "PRELOAD_UNAVAILABLE"
+    assert changed["public_sram_bist"]["available"] is False
+    assert "SRAM0" not in changed["message"]
+    assert changed["experiment"]["status"] == "unavailable"
+
+    model.unlink()
+    missing = sim_arm.preload_capability(cfg={})
+    assert missing["available"] is False
+    assert missing["public_sram_bist"]["available"] is False
+    assert missing["model"] == "" and missing["public_sram_bist"]["model_sha256"] == ""
+
+    model.write_bytes(b"fake-model")
+    monkeypatch.setattr(sim_arm, "_file_sha256", lambda path: sim_arm.VERIFIED_BIST_MODEL_SHA256)
+    verified = sim_arm.preload_capability(cfg={})
+    assert verified["available"] is False
+    assert verified["code"] == "PRELOAD_UNAVAILABLE"
+    assert verified["public_sram_bist"]["available"] is True
+    assert verified["public_sram_bist"]["verified_model_sha256"] == (
+        sim_arm.VERIFIED_BIST_MODEL_SHA256
+    )
+    assert "16 KiB SRAM0" in verified["public_sram_bist"]["scope"]
+    assert "generic IROM" in verified["message"] and "SRAM0" in verified["message"]
+    assert verified["experiment"]["status"] == "unavailable"
+
+
+def test_verified_bist_does_not_enable_firmware_or_downgrade_smoke(tmp_path, monkeypatch):
+    project = make_sk7z_project(tmp_path)
+    fake_ms, fake_model, fake_hq = fake_modelsim_env(tmp_path)
+    patch_sim_deps(monkeypatch, tmp_path, fake_ms, fake_model, fake_hq)
+    model = fake_hq / "build/common/sim/verilog/XIST/shark/xsSTAR.vp"
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_bytes(b"fake-model")
+    monkeypatch.setattr(sim_arm.tools_mod, "resolve_hqfpga", lambda cfg: {"path": str(fake_hq)})
+    monkeypatch.setattr(sim_arm, "_file_sha256", lambda path: sim_arm.VERIFIED_BIST_MODEL_SHA256)
+    image = bytearray(b"\x00" * 0x200)
+    image[0:4] = (0x20020000).to_bytes(4, "little")
+    image[4:8] = (0x101).to_bytes(4, "little")
+    fw = tmp_path / "fw.bin"
+    fw.write_bytes(bytes(image))
+
+    fr = FakeSimRunner()
+    with pytest.raises(SocError) as ei:
+        sim_arm.run_star_sim(
+            project,
+            mode="firmware",
+            fw_path=str(fw),
+            expect="UART demo ready",
+            time_str="20ms",
+            timeout=30,
+            cfg={},
+            runner=fr,
+        )
+    assert ei.value.exit_code == 3 and ei.value.code == "PRELOAD_UNAVAILABLE"
+    assert ei.value.details["preload"]["public_sram_bist"]["available"] is True
+    assert "SRAM0" in ei.value.message
+    assert fr.calls == []
+
+    smoke_runner = FakeSimRunner(logs={"vsim": VSIM_OK})
+    res = sim_arm.run_star_sim(
+        project,
+        mode="smoke",
+        time_str="201us",
+        timeout=30,
+        cfg={},
+        runner=smoke_runner,
+    )
+    assert res["ok"] is True and res["smoke_pass"] is True
+    assert res["firmware_verified"] is False and res["timing_checked"] is False
+    assert any("+notimingchecks" in call["argv"] for call in smoke_runner.calls)
+
+
 def test_safe_extract_zip_handles_long_toolchain_paths(tmp_path):
     import zipfile
 

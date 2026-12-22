@@ -430,13 +430,15 @@ def validate_firmware(raw: bytes, spec, *, path: str = "fw.bin") -> dict:
 # Preload capability (R10)
 # ---------------------------------------------------------------------------
 
+VERIFIED_BIST_MODEL_SHA256 = "dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364"
+
 PRELOAD_EXPERIMENT = {
     "model": "build/common/sim/verilog/XIST/shark/xsSTAR.vp",
     "model_revision": "0.1 (2026-11-26 rev 0.1, header of official encrypted model)",
-    "model_sha256": "dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364",
-    "environment": "hqbuddy 3.74.0 + HqFpga 3.1.1 FT122026 + ModelSim SE-64 2020.4",
+    "model_sha256": VERIFIED_BIST_MODEL_SHA256,
+    "environment": "hqbuddy 4.0.3 + HqFpga 3.1.1 FT122026 + ModelSim SE-64 2020.4",
     "status": "unavailable",
-    "summary": "The current encrypted model provides no verifiable public firmware preload interface",
+    "summary": "No verifiable generic IROM firmware preload interface; exact model hash exposes a public BIST SRAM0 probe path only in a dedicated harness",
     "checks": [
         {
             "name": "encrypted model compile/load",
@@ -460,13 +462,14 @@ PRELOAD_EXPERIMENT = {
         },
         {
             "name": "model interface review",
-            "result": "Parameters are all configuration items; SRAMTEST[79:0]/SRAMRDATA[31:0] are test ports with an undocumented address/data protocol; "
-            "no documented mem load/$readmemh hook or IROM/IRAM preload entry was found",
+            "result": "Parameters are configuration items; public BIST pins DATARAM_BIST/BIST_CLK_CIB/RAM_CEBM/RAM_WEBM/RAM_AM/RAM_DM/RAM_BWEBM/RAM_Q allow internal 16 KiB SRAM0 write/read and SRAM-linked probe execution for the exact verified model hash in a dedicated harness; generic IROM 0x0 preload and UART firmware flow remain unverified/unsupported",
         },
     ],
     "conclusion": (
-        "Firmware preload cannot be performed and read back without assuming internal hierarchy or bypassing P1735 protection; "
-        "in this environment firmware mode returns PRELOAD_UNAVAILABLE (exit 3) by design."
+        "Generic IROM firmware preload and UART execution remain unsupported without a dedicated harness, "
+        "so firmware mode returns PRELOAD_UNAVAILABLE (exit 3) by design. "
+        "The exact model revision exposes public BIST access only to internal SRAM0; that scoped probe path "
+        "does not open arbitrary BIN loading in the CLI."
     ),
     "vendor_request": [
         "Publicly supported memory initialization method (e.g. $readmemh/mem load hook, parameter, or public port protocol)",
@@ -475,14 +478,43 @@ PRELOAD_EXPERIMENT = {
     ],
 }
 
+SRAM_BIST_SCOPE = (
+    "Exact verified official model revision exposes public BIST pins for internal 16 KiB SRAM0 "
+    "write/read and SRAM-linked probe execution in a dedicated harness; it does not provide "
+    "generic IROM/UART firmware preload in the CLI."
+)
+
+
+def _file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+    except OSError:
+        return ""
+    return digest.hexdigest()
+
+
+def sram_bist_capability(model_path: str) -> dict:
+    """Report the verified, model-hash-gated public BIST SRAM0 experiment."""
+    sha = _file_sha256(model_path) if model_path and os.path.isfile(model_path) else ""
+    return {
+        "available": sha == VERIFIED_BIST_MODEL_SHA256,
+        "model_sha256": sha,
+        "verified_model_sha256": VERIFIED_BIST_MODEL_SHA256,
+        "scope": SRAM_BIST_SCOPE,
+    }
+
 
 def preload_capability(*, cfg=None, root=None, runner=None) -> dict:
-    """Report verified availability of a public firmware preload interface.
+    """Report verified availability of a public generic firmware preload interface.
 
     The actual capability probe is implemented by our controlled experiments
-    against the official encrypted model; until a verifiable interface is
-    demonstrated this returns PRELOAD_UNAVAILABLE instead of pretending to
-    load firmware.
+    against the official encrypted model; until a verifiable generic preload
+    interface is demonstrated this returns PRELOAD_UNAVAILABLE instead of
+    pretending to load firmware. The separately verified public BIST SRAM0
+    experiment is reported but does not open CLI firmware execution.
     """
     cfg = cfg or config_mod.load_config()
     v = tools_mod.resolve_hqfpga(cfg)
@@ -491,15 +523,24 @@ def preload_capability(*, cfg=None, root=None, runner=None) -> dict:
         model = os.path.join(
             v["path"], "build", "common", "sim", "verilog", "XIST", "shark", "xsSTAR.vp"
         )
+    model_ok = os.path.isfile(model)
+    bist = sram_bist_capability(model if model_ok else "")
+    message = "The current model provides no verifiable generic IROM firmware preload interface"
+    if bist.get("available"):
+        message += (
+            "; the verified model revision exposes public BIST access only to internal "
+            "16 KiB SRAM0 in a dedicated harness, not CLI firmware execution"
+        )
     return {
         "available": False,
         "code": "PRELOAD_UNAVAILABLE",
-        "message": "The current model provides no verifiable preload interface",
-        "model": model if os.path.isfile(model) else "",
+        "message": message,
+        "model": model if model_ok else "",
         "fix": (
-            "Model smoke tests and existing firmware validation continue per docs; firmware execution requires the vendor to provide a public memory initialization interface/address map, "
+            "Model smoke tests and existing firmware validation continue per docs; firmware execution requires the vendor to provide a public generic memory initialization interface/address map, "
             "or a model version supporting a public preload interface"
         ),
+        "public_sram_bist": bist,
         "experiment": PRELOAD_EXPERIMENT,
     }
 
@@ -731,7 +772,8 @@ def run_star_sim(
         if not pre.get("available"):
             raise SocError(
                 pre.get("code") or "PRELOAD_UNAVAILABLE",
-                pre.get("message") or "The current model provides no verifiable preload interface",
+                pre.get("message")
+                or "The current model provides no verifiable generic IROM firmware preload interface",
                 stage="preload",
                 target="sk7z80",
                 mode="firmware",

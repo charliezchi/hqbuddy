@@ -9,7 +9,7 @@ hqbuddy 3.74.0 起所有 SoC 功能统一走 `hqbuddy -soc <subcommand>`；普�
 |---|---|---|---|
 | `sa5z30` | SA5Z-30 / Cortex-M3 / cm3 | SEAL | 内置预设 19 个（`ex4_uart` 已适配 GCC）；`build fpga\|mcu\|all`；`merge`（板型 `SA30K`） |
 | `sa5z50` | SA5Z-50 / Cortex-M33 STAR / star | SEAL | 内置预设 20 个（`ex4_uart` 已适配 GCC）；`build fpga\|mcu\|all`；`merge`（板型 `SA50K`） |
-| `sk7z80` | SK7Z-80 / Cortex-M33 STAR | SHARK | 从所选 HqFpga 安装的 `SK7Z-80_XIST_STAR_demo_*.zip` 导入（或 `--demo`）；`ex4_uart` 已适配 GCC；`build mcu`；加密 `xsSTAR.vp` 模型 `sim --mode smoke`。FPGA 实现/合并/下载未开放返回 `UNSUPPORTED`；不继承 SA50K 参数 |
+| `sk7z80` | SK7Z-80 / Cortex-M33 STAR | SHARK | 从所选 HqFpga 安装的 `SK7Z-80_XIST_STAR_demo_*.zip` 导入（或 `--demo`）；`ex4_uart` 已适配 GCC；`build mcu`；加密 `xsSTAR.vp` 模型 `sim --mode smoke`；通用 IROM/UART 固件预载仍受 `PRELOAD_UNAVAILABLE` 门控，仅精确匹配已核验 SHA-256 的模型在能力报告中提供片内 16 KiB SRAM0 的 `public_sram_bist` 探针能力（不开放 CLI 任意 BIN）。FPGA 实现/合并/下载未开放返回 `UNSUPPORTED`；不继承 SA50K 参数 |
 | `tinysoc` | 智多晶 RISC-V 软核（Seal 5000 全系 + SL2S-22E/25E/SL2S-25E/SL2D-25E） | SEALION/SEAL | `new`、`build mcu\|all`、`bin`、`fw`、`sim`、`ocd`、`boardtest`；不使用 ARM cable 合并 |
 
 > 注意：SA5Z-50 与 SK7Z-80 都是 Cortex-M33 STAR，但属于不同器件系列/封装/位流与板型，**不得互相推断或复用**；两者通过同一目标能力表按完整 DIE 前缀（`SA5Z-50` / `SK7Z-80`）绑定不同目标，Tiny_SoC 按清单与 IP 类型判别。
@@ -116,10 +116,13 @@ SK7Z 工程布局为 `FPGA_Prj/<name>.hqprj`（`rtl/`、`constraint/`、`ipcore_
 
 ## 5. STAR 加密模型仿真与预载限制
 
-- 仅允许所选 HqFpga 官方安装树 `build/common/sim/verilog/XIST/shark/xsSTAR.vp`（加密 P1735 模型）与 `hqbuddy -simlib` 严格编译的 `XiST_SHARK` 库；禁止查找/读取/回退明文核心、`--core-rtl` 为未知参数、工程内同名模型/工作库单元被拒绝。
+- 仅允许所选 HqFpga 官方安装树 `build/common/sim/verilog/XIST/shark/xsSTAR.vp`（加密 P1735 模型）与 `hqbuddy -simlib` 严格编译的 `XiST_SHARK` 库（或从同版本官方包复制到独立工作目录的完整预编译库）；禁止查找/读取/回退明文核心、`--core-rtl` 为未知参数、工程内同名模型/工作库单元被拒绝。
 - 仿真在独立临时目录复制包装器并仅对单实例做精确适配：`STAR u_star (` → `xsSTAR u_star (`，按模型公开端口补齐 `DONE_GWE=1`、`SRAMTEST=0`、`power_enable/power_enable1..3=1`；保持原有连接、参数、注释与其他实例不变；重复实例/端口冲突/未知签名/已适配幂等均有校验；原包装器摘要保持不变。
-- 内置 TB：40 ns（25 MHz）时钟，复位 200 ns 后释放，例化 `xsGSR/xsPWR`，`uart_trace.txt` 记录带时间戳的 TX 四态变化，`SIM_DONE` 记录结束；默认 `201us`、`--time` 带单位正值、`--timeout` 正整数秒；`+notimingchecks` 仅用于本功能仿真并明确 `timing_checked=false`。逐步检查 `vlib/vlog/vopt/vsim` 退出码与 transcript Error/Fatal（即使退出码 0 也失败），保留并分类警告。smoke 仅报告 `smoke_pass=true, firmware_verified=false`，要求复位已释放、时钟边沿>0、达到指定时间、本次结束标记有效且终点 TX 为 0/1。自定义 `--tb` 必须遵循 `tb_star` 顶层与 `uart_trace.txt`/`SIM_DONE` 监测协议。
-- `--mode firmware` 首先校验原始 BIN（拒绝文本 HEX、空/越界、MSP 对齐与 IRAM 范围、Thumb 复位向量与代码范围），UART 解码器按真实波特率（默认读包装器 `UART0_BR`，115200）从波形边沿在起始/数据/停止位中心采样 8N1，拒绝 X/Z、坏停止位、不完整帧，期望文本必须连续匹配解码字节而非日志文本。当前官方加密模型经实测（`find instances` 仅见模块端口 133 个信号；`mem list`/`mem list -r` 无可访问 memory 对象；无公开预载钩子/映射）无法证明预载接口，因此有效固件命令返回 `code=PRELOAD_UNAVAILABLE`（exit 3，`next` 指向 smoke），**不会降级为 smoke 成功**；D03/D04 正向固件执行在验收报告中标记 BLOCKED，待厂商提供公开受支持的内存初始化接口与 IROM `0x0/2MiB`、IRAM `0x20000000/128KiB` 映射/读回说明。
+- 内置 TB：40 ns（25 MHz）时钟，复位 200 ns 后释放，例化 `xsGSR/xsPWR`，`uart_trace.txt` 记录带时间戳的 TX 四态变化，`SIM_DONE` 记录结束；默认 `201us`、`--time` 带单位正值、`--timeout` 正整数秒；`+notimingchecks` 仅用于本功能 smoke 并明确 `timing_checked=false`。逐步检查 `vlib/vlog/vopt/vsim` 退出码与 transcript Error/Fatal（即使退出码 0 也失败），保留并分类警告。smoke 仅报告 `smoke_pass=true, firmware_verified=false`，要求复位已释放、时钟边沿>0、达到指定时间、本次结束标记有效且终点 TX 为 0/1。自定义 `--tb` 必须遵循 `tb_star` 顶层与 `uart_trace.txt`/`SIM_DONE` 监测协议。
+- `--mode firmware` 首先校验原始 BIN（拒绝文本 HEX、空/越界、MSP 对齐与 IRAM 范围、Thumb 复位向量与代码范围），UART 解码器按真实波特率（默认读包装器 `UART0_BR`，115200）从波形边沿在起始/数据/停止位中心采样 8N1，拒绝 X/Z、坏停止位、不完整帧，期望文本必须连续匹配解码字节而非日志文本。官方加密模型通用的 IROM `0x0/2MiB` 与 `IRAM 0x20000000/128KiB` 预载/映射仍无公开接口可证明，因此有效固件命令返回 `code=PRELOAD_UNAVAILABLE`（exit 3，`next` 指向 smoke），**不会降级为 smoke 成功**；正向固件执行仍标记为 BLOCKED，待厂商提供公开受支持的内存初始化接口与 IROM `0x0/2MiB`、IRAM `0x20000000/128KiB` 映射/读回说明。
+- 模型能力报告：`preload_capability` 的 `public_sram_bist` 仅当 `xsSTAR.vp` SHA-256 精确匹配已核验值 `dd419666b2a3918d9122739f9af1465e51c1d3a0db9fc74aa19010c499924364` 时为 `available=true`，限定公开 BIST 引脚（`DATARAM_BIST`、`BIST_CLK_CIB`、`RAM_CEBM`、`RAM_WEBM`、`RAM_AM`、`RAM_DM`、`RAM_BWEBM`、`RAM_Q`）对片内 16 KiB SRAM0 的专用测试环境探针；未知/缺失/不可读/内容变化必须为 `false`。已验证的 CPU SRAM 探针还需将 Q-channel/retention 输入置为非激活高电平并配置公开 SRAM 启动向量；这只是专用环境实验，不开放 CLI 任意 BIN，也不适用于其他模型版本。
+- 仿真宏/检查边界：`hqbuddy -soc sim --mode smoke` 的 `+notimingchecks` 仅限既有功能 smoke，真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型时序/协议检查。精确核验模型的功能仿真可按模型头文件在 `+define+SIM` 外使用 `+define+TSMC_CM_UNIT_DELAY`，避免零延迟 RTL 与内部 SRAM 模型 1 ps hold 检查的伪失败；该功能宏仅限该精确模型功能验证，不泛化到其他版本，不能替代 SDF/时序签核。
+- 同名原语冲突与私有库隔离：手工把 `shark` 目录全部文件（含受保护的 `xsMIPI_CTRL.v`）用 `-sv`/通配混编到同一私有库可能触发 `vlib-2070` 覆盖独立 `xsDFFSA_K1R1`，导致 GSR 释放后 FF 为 X；核对 `vlog` 覆盖告警、`vdir` 实际单元与 `Loading` 行。复制预编译库到独立目录时使用只映射 `work` 与所需库的私有 `modelsim.ini`（无全局 `others`），不改安装树/全局映射。真实 SRAM 固件用 `volatile`、关闭缓存绕过、结果写后 `DSB/ISB`，并独立核对 BIST 零差异、校准、AXI 事务、签名与外部模型零错误。
 
 ## 6. 修改与常见操作
 

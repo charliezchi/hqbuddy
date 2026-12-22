@@ -142,8 +142,17 @@ def build_parser() -> _Parser:
 
     p = sub.add_parser("sim", help="encrypted STAR model / Tiny_SoC netlist simulation")
     _add_common(p, project=True)
-    p.add_argument("--mode", choices=("smoke", "firmware"), default="smoke")
-    p.add_argument("--fw", dest="fw_file", help="firmware-mode firmware BIN (raw 80K BIN)")
+    p.add_argument(
+        "--mode",
+        choices=("smoke", "firmware"),
+        default="smoke",
+        help="smoke (default) or firmware; ARM firmware stays gated by preload capability",
+    )
+    p.add_argument(
+        "--fw",
+        dest="fw_file",
+        help="firmware-mode firmware BIN (raw 80K BIN; ARM mode stays capability-gated)",
+    )
     p.add_argument("--expect", help="expected UART text for firmware mode (non-empty)")
     p.add_argument(
         "--tb", dest="tb_file", help="custom TB (must follow the agreed monitoring protocol)"
