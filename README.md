@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.0.3
+4.1.0
 
 ## 快速开始
 
@@ -68,8 +68,21 @@ hqbuddy -doctor demo.hqprj              :: 工程体检（文件/模块/时间�
 hqbuddy -report demo.hqprj              :: 报告摘要；-report errors 定位错误
 ```
 
-工程文件编辑：`-add/-remove/-disable/-enable/-set_top/-refresh_time/-copy_prj/-sync_prj/-synopt`；器件与管脚：`-get_device/-set_device/-get_pin_bank/-udev/-pinmap/-pinplan/-pin2csv/-csv2upc/-ucf2upc`；RTL 查询：`-rtl tree|params|deps|resources|macros|inactive|clocks|domains|view|all`、`-fsm list|show|decode`。完整参数与限制见
+工程文件编辑：`-add/-remove/-disable/-enable/-set_top/-refresh_time/-copy_prj/-sync_prj/-synopt`；器件与管脚：`-get_device/-set_device/-get_pin_bank/-udev/-ddrcheck/-pinmap/-pinplan/-pin2csv/-csv2upc/-ucf2upc`；RTL 查询：`-rtl tree|params|deps|resources|macros|inactive|clocks|domains|view|all`、`-fsm list|show|decode`。完整参数与限制见
 [reference/project.md](reference/project.md)、[reference/implementation.md](reference/implementation.md)、[reference/rtl-and-reports.md](reference/rtl-and-reports.md)。
+
+### DDR 数据分组检查
+
+```powershell
+hqbuddy -ddrcheck -template
+hqbuddy -ddrcheck board.csv -device SA5T-200-D0-7H676CI -o report -export_upc
+```
+
+`-template` 在当前目录生成 UTF-8 模板 `ddr_template.csv`。每行一个引脚，必填 `Signal,Pin`（原理图网络名、封装球号），可选 `Bank,Port`（原理图 Bank、RTL 端口名）。也支持 `Signal_or_Pin_Function,FPGA_Pin,IO_Bank`。每份表对应一个接口，按连续八位从 0 分组，例如 `DDR_D0` 至 `DDR_D7`、`DDR_DM0`、`DDR_DQS0P`、`DDR_DQS0N`。也支持 `em_ddr_dq[0]` 等总线写法。两端均需列出，未标极性的 DQS 视作正端。
+
+仅支持上述器件，依赖本机 HQFPGA。按官方 Pinlist 的 Memory Byte Group（Byte Lane）编号检查组内 Bank、物理分组、差分配对、极性及冲突。地址、控制等其他信号仅检查球号和 Bank。请对照颗粒端确认网络名和分组。本检查不覆盖电气、时序或 IP 的全部限制。
+
+默认在输入文件旁的 `<文件名>_ddrcheck` 目录生成 `ddr_check.html/.json/.csv`，可用 `-o` 指定目录。缺失、冲突或无法识别的信号会阻止导出。通过且端口有效时可在 HTML 复制或下载位置约束，`-export_upc` 另写 `ddr_pins.upc`，不覆盖已有 UPC。端口默认取 Signal，含斜杠等别名需填写 Port。跳过 DQS 和时钟负端、VREF、ODT_REF。返回码 0 表示成功，1 表示检查或导出失败，2 表示参数错误。
 
 ### XPN、ECO 与查看器
 

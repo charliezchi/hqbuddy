@@ -678,6 +678,23 @@ COMMANDS: list[dict[str, Any]] = [
         provider_args=["-eco"],
     ),
     _cmd(
+        "-ddrcheck",
+        "analysis",
+        "Verify DDR Memory Byte Groups (Byte Lanes) from a pin CSV.",
+        "hqbuddy -ddrcheck <board.csv> -device SA5T-200-D0-7H676CI [-export_upc] [-o <dir>]",
+        options=[
+            "-template  Create ddr_template.csv without device access. Signal and Pin required, Bank and Port optional.",
+            "-device <part>  SA5T-200-D0-7H676CI only. Supply D0-D7, DM0, DQS0P and DQS0N per byte, starting at zero.",
+            "-o <dir>  Report or template directory. Reports default to <input stem>_ddrcheck.",
+            "-export_upc  Write positions after PASS. Port defaults to Signal. Negative pins and references are omitted. Existing UPC files are preserved.",
+        ],
+        examples=["hqbuddy -ddrcheck -template","hqbuddy -ddrcheck board.csv -device SA5T-200-D0-7H676CI -export_upc"],
+        needs_install="partial",
+        writes="HTML, CSV, JSON and optional position-only UPC",
+        exit_codes="0,1,2",
+        handler="hqbuddy.ddrreport:run_ddrcheck",
+    ),
+    _cmd(
         "-pinmap",
         "analysis",
         "Render an interactive HTML pin location map from UPC constraints.",
