@@ -33,7 +33,7 @@
 | `-pin2csv [<.hqprj>] [-o <out.csv>]` | UPC→CSV 管脚表：UPC 按 TCL 求值（条件分支取实际值）+ 器件封装表 join，全量管脚 CSV（utf-8-sig，Excel 直接编辑）；输出缺省 `<工程名>_pins.csv`（已存在则报错，`-o` 覆盖） |
 | `-csv2upc <in.csv> [-o <out.upc>] [-device <part>\|<.hqprj>]` | CSV→UPC 管脚表：消费 `-pin2csv` 表头格式（Signal Name + Pin Name 列，其余非常规列回写为 `-attr`）；器件可解析时先校验全部球名；输出缺省与 CSV 同目录同名 `.upc` |
 | `-ucf2upc <in.ucf> [-o <out.upc>]` | Xilinx UCF 管脚约束转 UPC（厂商 ucf2upc 封装，FT110126 实测可用；无需设计；总线位输出为 名称<位> 形式需人工核对；输出已存在则报错，`-o` 覆盖；`IOSTANDARD=` 自动规范化为厂商模板要求的 `IO_TYPE=`，否则流程报 PHY-CST-084 并失败） |
-| `-ddrcheck <board.csv> -device SA5T-200-D0-7H676CI [-o dir] [-export_upc]` | Check DDR Memory Byte Groups and write HTML, CSV and JSON. Use `-ddrcheck -template` for a blank template. Position-only UPC requires PASS and valid ports. |
+| `-ddrcheck <board.csv> -device SA5T-200-D0-7H676CI [-o dir] [-export_upc]` | Check DDR Memory Byte Groups and write HTML, PDF (local Edge, Chrome or Chromium), CSV and JSON. Use `-ddrcheck -template` for a blank template. Position-only UPC requires PASS and valid ports. |
 | `-udev [<part>\|<.hqprj>] [--arch\|--iotype\|--pkg]` | 原生器件报告：tile 架构图（`--fmt html\|csv\|text`，默认 html 着色地图）/ IO 类型表 / 封装管脚（+CSV）；无需设计，目标缺省先探测 `.hqprj` 再进交互选择 |
 | `-pinmap [<.hqprj>\|<.upc>] [-match <pattern>] [-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]` | 管脚位置图（HTML）：UPC 管脚画到芯片 IO 行（按 bank 明细、DDRCTRL 等硬核红色）和封装球图上；差分 N 端按配对 site 补出；`-match` 按信号前缀/通配符筛选，`-bank` 只画指定 bank；输出缺省 `<工程名>_pinmap.html` |
 | `-prj export [<.hqprj>]` / `-prj check [<.hqprj>]` | 导出 Git 工程配置 / 使用官方 Tcl 校验本地工程 |
