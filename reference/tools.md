@@ -15,7 +15,7 @@ hqbuddy -gen_hqip <meta.xml>               :: 直接指定 xml 生成
 
 ### 生成 IP 网表
 
-根据 `.hqip` 文件（INI 格式）中的 `meta_file` 定位对应的 ipgen 工具并生成 IP 网表。省略路径时自动使用当前目录下找到的第一个 `.hqip`。
+根据 `.hqip` 文件（INI 格式）中的 `meta_file` 定位对应的 ipgen 工具并生成 IP 网表。省略路径时自动使用当前目录下找到的第一个 `.hqip`。生成前会先用当前工具链的 `ipcr_chkmeta.exe` 校验 `.hqip` 与 meta XML 是否匹配（同 GUI 加载时的 `check_ini` 检查，失败对应 `Load-IP-E05` 等报错）；校验不通过会直接报错退出、不启动后端生成。`-update_ip` 同样执行该预检。
 
 ```bat
 hqbuddy -ipgen                                      # 自动检测 .hqip

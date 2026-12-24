@@ -39,6 +39,21 @@ def _parse_meta_file(hqip_path: str) -> str:
     sys.exit(1)
 
 
+def _parse_ip_device(hqip_path: str) -> str | None:
+    """Extract device= from the [IP] section of a .hqip file, if present."""
+    section = ""
+    with open(hqip_path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                section = stripped
+            elif section == "[IP]" and stripped.startswith("device="):
+                device = stripped[len("device=") :].strip()
+                if device:
+                    return device
+    return None
+
+
 def _extract_xml_relative(meta_file: str) -> str:
     """Extract the path portion after the first '/build/' segment."""
     normalized = meta_file.replace("\\", "/")
@@ -135,6 +150,7 @@ def _run_ipgen_cmd(
 
     print(f"Launching: {' '.join(cmd)}")
     print("")
+    sys.stdout.flush()
 
     proc = subprocess.Popen(cmd, cwd=cwd)
     try:
@@ -152,6 +168,67 @@ def _run_ipgen_cmd(
         print("")
         print(f"Error: ipgen exited with code {proc.returncode}")
     return proc.returncode
+
+
+def _run_ipcr_precheck(hqfpga_root: str, xml_path: str, hqip: str) -> int:
+    """Validate .hqip against meta XML with ipcr_chkmeta before running the generator.
+
+    IP Creator GUI runs MetaInfo.check_ini when loading an IP and reports
+    Load-IP-E05 on mismatch. Some ipgen backends (notably ipgen_ddrc) do not run
+    this check themselves and succeed on invalid .hqip files. Run the official
+    checker here so invalid configurations fail fast before generation.
+    """
+    ipcreator_dir = os.path.join(hqfpga_root, "build", "ipcreator")
+    names = (
+        ["ipcr_chkmeta.exe", "ipcr_chkmeta"]
+        if os.name == "nt"
+        else ["ipcr_chkmeta", "ipcr_chkmeta.exe"]
+    )
+    chk_exe = next(
+        (
+            os.path.join(ipcreator_dir, n)
+            for n in names
+            if os.path.isfile(os.path.join(ipcreator_dir, n))
+        ),
+        None,
+    )
+    if chk_exe is None:
+        print(
+            f"Warning: ipcr_chkmeta not found in {ipcreator_dir}; "
+            "skipping pre-generation meta check."
+        )
+        return 0
+
+    env = os.environ.copy()
+    device = _parse_ip_device(hqip)
+    if device:
+        env["IP_DEVICE"] = device
+        env.setdefault("PROJ_DEVICE", device)
+
+    proc = subprocess.run(
+        [chk_exe, xml_path, "-ini", hqip, "-lang", "eng"],
+        cwd=os.path.dirname(hqip),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    output = proc.stdout or ""
+    errors = [ln.strip() for ln in output.splitlines() if ln.strip().startswith("ERROR(")]
+    if proc.returncode != 0 or errors:
+        print(
+            f"Error: .hqip configuration does not match meta XML "
+            f"(GUI loading would fail with an error such as Load-IP-E05): {hqip}"
+        )
+        detail = "\n".join(errors) if errors else output.strip()
+        if detail:
+            print(detail)
+        return proc.returncode if proc.returncode != 0 else 1
+
+    print(f"Pre-generation meta check passed (ipcr_chkmeta): {hqip}")
+    sys.stdout.flush()
+    return 0
 
 
 def run_ipgen(hqip_path: str | None = None, lang: str = "chs") -> int:
@@ -176,6 +253,12 @@ def run_ipgen(hqip_path: str | None = None, lang: str = "chs") -> int:
 
     # Resolve local XML
     xml_path = _resolve_local_xml(hqfpga_root, xml_rel)
+
+    # Validate .hqip against meta XML before spending time on backend synthesis
+    precheck_rc = _run_ipcr_precheck(hqfpga_root, xml_path, hqip_abs)
+    if precheck_rc != 0:
+        return precheck_rc
+
     xml_dir = os.path.dirname(xml_path)
 
     # Resolve ipgen executable from _ipgen_.desc

@@ -451,7 +451,7 @@ COMMANDS: list[dict[str, Any]] = [
     _cmd(
         "-ipgen",
         "implement",
-        "Generate an IP netlist from a .hqip configuration.",
+        "Generate an IP netlist from a .hqip configuration (checks meta XML match with ipcr_chkmeta first).",
         "hqbuddy -ipgen [<.hqip>] [-lang chs|eng]",
         options=["-lang <lang>  Generated-language preference passed to the vendor generator"],
         examples=["hqbuddy -ipgen my_ip.hqip"],

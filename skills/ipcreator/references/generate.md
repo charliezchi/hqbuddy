@@ -38,7 +38,7 @@ hqbuddy -ipgen $hqip -lang eng
 # 按描述文件追加 -hq_exe $hqExe 或 -opts <OPTS 中的各参数>
 ```
 
-- **普通、无额外参数**：用 `hqbuddy -ipgen <实例.hqip>`。它从 `meta_file` 截取 `/build/` 后的路径，映射到当前 HqFpga 安装，并以实例目录为子进程工作目录。临时库 XML 或外部 XML 用上面的直接调用。
+- **普通、无额外参数**：用 `hqbuddy -ipgen <实例.hqip>`。它从 `meta_file` 截取 `/build/` 后的路径，映射到当前 HqFpga 安装，先运行当前工具链的 `ipcr_chkmeta` 预检 `.hqip` 与 XML 是否匹配（不通过则退出非零、不启动后端），再以实例目录为子进程工作目录执行生成。临时库 XML 或外部 XML 用上面的直接调用。
 - **普通、有 `OPTS`**：`ipcreator.exe -gen <实例.hqip> -lang eng -hq_exe <路径>` 会按描述转发 `-opts`，也可直接调用后端并传入。源码版 hqbuddy 3.46.2 的 `-ipgen` 不转发 `OPTS`。
 - **`INDEPENDENT=YES`**：用 `ipcreator.exe -gen <实例.hqip> -lang eng`，按需加 `-hq_exe`。它调用 `INDEPENDENT_EXE -gen <实例.hqip>` 并转发 `INDEPENDENT_EXE_OPTS`。首次配置用其 GUI 或后端支持的专用入口获取原生配置，再走重生成。直接使用独立程序时以其参数和产物约定为准。
 - IP Creator 的普通 `gen_ip()` 还会根据 XML 生成适用的实例模板。hqbuddy 直接执行后端，附件是否产出由该后端决定。检查实际输出和日志，必要时从原生入口生成。
