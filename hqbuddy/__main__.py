@@ -726,11 +726,13 @@ def cmd_udev(args):
 
     Positional: part or .hqprj (omitted: single .hqprj in cwd, else
     interactive part picker).  Flags: --arch/--iotype/--pkg (default all),
-    -o <dir>, --fmt text|csv|html (arch rendering, html default)."""
+    -o <dir>, --fmt text|csv|html (arch rendering, html default),
+    --json (emit one summary JSON object on stdout; report files are still written)."""
     sections = []
     out_dir = None
     fmt = "html"
     target = None
+    as_json = False
 
     i = 0
     while i < len(args):
@@ -739,6 +741,9 @@ def cmd_udev(args):
             name = a[2:]
             if name not in sections:
                 sections.append(name)
+            i += 1
+        elif a == "--json":
+            as_json = True
             i += 1
         elif a == "-o":
             if i + 1 >= len(args):
@@ -762,7 +767,7 @@ def cmd_udev(args):
             print(f"Error: unknown -udev option(s): {a}")
             print(
                 "  (supported: --arch --iotype --pkg -o <dir> "
-                "--fmt <text|csv|html> [<part>|<.hqprj>])"
+                "--fmt <text|csv|html> --json [<part>|<.hqprj>])"
             )
             sys.exit(1)
         elif target is None:
@@ -778,7 +783,9 @@ def cmd_udev(args):
     if not sections:
         sections = ["arch", "iotype", "pkg"]
 
-    run_udev(target, sections, out_dir=out_dir, arch_fmt=fmt)
+    result = run_udev(target, sections, out_dir=out_dir, arch_fmt=fmt, as_json=as_json)
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def cmd_edf2v(args):
@@ -888,40 +895,89 @@ def cmd_set_device(args):
 
 
 def cmd_get_pin_bank(args):
-    """Show which IO bank a pin belongs to."""
-    from .device import get_device, get_pin_bank
+    """Show which IO bank one or more package pins belong to (batch, optional JSON)."""
+    from .device import get_device, get_pin_banks
 
-    if not args:
-        print("Usage: hqbuddy -get_pin_bank <pin> [-device <part>]")
-        sys.exit(1)
-    pin = args[0]
-    if pin.startswith("-"):
-        print("Error: pin name cannot start with '-'")
-        sys.exit(1)
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
     device_part = None
-    i = 1
+    pins = []
+    i = 0
     while i < len(args):
-        if args[i] == "-device" and i + 1 < len(args):
+        if args[i] == "-device":
+            if i + 1 >= len(args):
+                print("Error: -device requires a part name")
+                sys.exit(1)
             device_part = args[i + 1]
             i += 2
-        else:
+        elif args[i].startswith("-"):
             print(f"Error: unknown -get_pin_bank argument: {args[i]}")
             sys.exit(1)
+        else:
+            pins.append(args[i])
+            i += 1
+    if not pins:
+        msg = "Usage: hqbuddy -get_pin_bank <pin> [<pin> ...] [-device <part>] [--json]"
+        if as_json:
+            print(json.dumps({"device": device_part, "error": msg}, ensure_ascii=False))
+        else:
+            print(msg)
+        sys.exit(1)
     if not device_part:
         if not _find_hqprj():
-            print("Error: no .hqprj file found in current directory.")
-            print(
-                "Tip: pass -device <part> to query without a project "
-                "(e.g. hqbuddy -get_pin_bank A4 -device SA5Z-30-D0-8U324C)."
+            msg = (
+                "Error: no .hqprj file found in current directory; "
+                "pass -device <part> (e.g. hqbuddy -get_pin_bank A4 -device SA5Z-30-D0-8U324C)."
             )
+            if as_json:
+                print(json.dumps({"device": None, "error": msg}, ensure_ascii=False))
+            else:
+                print(msg)
             sys.exit(1)
         hqprj_path = _resolve_hqprj(None)
         device_part = get_device(hqprj_path)
-    if device_part:
-        from .device import normalize_part
+    from .device import normalize_part
 
-        device_part = normalize_part(device_part)
-    get_pin_bank(device_part, pin)
+    device_part = normalize_part(device_part) if device_part else None
+    try:
+        if as_json:
+            import contextlib
+            import io
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                banks = get_pin_banks(device_part, pins) if device_part else {}
+        else:
+            banks = get_pin_banks(device_part, pins) if device_part else {}
+    except SystemExit:
+        msg = "pin bank query failed (HqFPGA not configured or dv.setup failed)"
+        if as_json:
+            print(json.dumps({"device": device_part, "error": msg}, ensure_ascii=False))
+        else:
+            print(f"Error: {msg}")
+        sys.exit(1)
+    except (ValueError, RuntimeError) as exc:
+        if as_json:
+            print(json.dumps({"device": device_part, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"Error: {exc}")
+        sys.exit(1)
+
+    if as_json:
+        print(json.dumps({"device": device_part, "banks": banks}, ensure_ascii=False, indent=2))
+    else:
+        missing = [p for p, b in banks.items() if not b]
+        for p in missing:
+            print(
+                f"Error: no bank reported for pin {p} (check the pin name against the device package)."
+            )
+        if not missing:
+            if len(pins) == 1:
+                print(f"Bank: {banks[pins[0]]}")
+            else:
+                for p in pins:
+                    print(f"{p}: {banks[p]}")
+    if any(not b for b in banks.values()):
+        sys.exit(1)
 
 
 def cmd_simlib(args):

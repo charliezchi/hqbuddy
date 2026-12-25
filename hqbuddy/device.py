@@ -383,3 +383,65 @@ def get_pin_bank(device_part: str, pin: str) -> None:
         )
         sys.exit(1)
     print(f"Bank: {bank}")
+
+
+def get_pin_banks(device_part: str, pins: list[str]) -> dict[str, str | None]:
+    """Query IO banks for multiple package pins in one hqfpga session.
+
+    Returns {pin: bank_or_None} in the order of first appearance of each pin.
+    Raises ValueError for invalid device or pin tokens and RuntimeError when
+    hqfpga fails or times out. Read-only.
+    """
+    import subprocess
+    import tempfile
+
+    from . import launcher
+
+    uniq_pins = list(dict.fromkeys(pins))
+    if not uniq_pins:
+        raise ValueError("at least one pin is required")
+    if not _DEVICE_PART_RE.match(device_part):
+        raise ValueError(f"invalid device part: {device_part}")
+    family = get_family_for_device(device_part)
+    if not family or not re.fullmatch(r"[A-Za-z0-9]+", family):
+        raise ValueError(f"cannot determine family for device: {device_part}")
+    for p in uniq_pins:
+        if not re.fullmatch(r"[A-Za-z0-9]+", p):
+            raise ValueError(f"invalid package pin token: {p}")
+
+    version = launcher.require_hqfpga_version()
+    hqfpga_exe = version["hqfpga_path"]
+    tcl_pins = " ".join(uniq_pins)
+    tcl = (
+        f"dv.setup {family} {device_part}\n"
+        f'foreach p {{{tcl_pins}}} {{ puts "BANK_ITEM $p [dv.get_pin_bank $p]" }}\n'
+        "exit\n"
+    )
+    with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False, encoding="gbk") as f:
+        f.write(tcl)
+        tcl_path = f.name
+    try:
+        proc = subprocess.run(
+            launcher.side_session_cmd(hqfpga_exe, tcl_path),
+            cwd=os.getcwd(),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("hqfpga.exe timed out (300s)--the tool may have hung") from exc
+    finally:
+        try:
+            os.unlink(tcl_path)
+        except OSError:
+            pass
+    if proc.returncode != 0:
+        raise RuntimeError(f"hqfpga.exe failed (code {proc.returncode})")
+    found: dict[str, str | None] = {}
+    for line in (proc.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith("BANK_ITEM "):
+            name, _, bank = line[len("BANK_ITEM ") :].partition(" ")
+            found[name] = bank.strip() or None
+    return {p: found.get(p) for p in uniq_pins}

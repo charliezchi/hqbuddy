@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.1.2
+4.1.3
 
 ## 快速开始
 
@@ -150,6 +150,7 @@ hqbuddy <command> -h        :: 同上；嵌套子命令用 -soc build --help、-
 ## 3.x 升级注意事项
 
 - **界面语言**：代码、注释、帮助、CLI 提示、错误、日志与 JSON `message` 已全部英文化；依赖旧中文输出文本匹配的脚本请改用退出码、JSON `code` 或英文文本。用户数据、Unicode 路径、外部厂商中文日志仍原样兼容。
+- **管脚预检与查询（4.1.3）**：`-doctor` 的 UPC 引脚预检改为按 TCL 求值（兼容 `set/if` 分支），新增撞球号（FAIL）、同一信号多球号约束（FAIL）、时钟互补脚被其他非时钟信号占用（FAIL，`PHY-CHK-029`）检查，并对顶层 IO 端口未写显式 `pin.set` 的情况给出 `WARN` 提醒 `BIT-11`（WARN 不改退出码；参数化位宽端口不猜测）。`-get_pin_bank` 支持多球位单会话批量查询与 `--json`；`-udev` 新增 `--json`（报告文件照常写入 `-o` 目录，stdout 只输出单个汇总 JSON）。
 - **`-cfg` 行为变化**：不再默认打开编辑器（旧行为等价于显式执行 `-cfg edit`）；新增 `show/scan/add/remove/use/auto` 与 `--json`，并采用上述 `0/2/3/4` 退出码。
 - **`-root` 失败退出码**：从旧版返回 0 改为非零（缺安装/固定失效为 3，配置损坏为 4），stdout 为空，错误与 `Next:` 写入 stderr。
 - **固定版本不回退**：旧 `selected_build` 在失效或同名多路径不再静默切换到最新版；使用 `hqbuddy -cfg show`、`hqbuddy -cfg use "<path>"` 或 `hqbuddy -cfg auto` 修复。

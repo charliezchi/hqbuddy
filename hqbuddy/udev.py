@@ -12,7 +12,9 @@ throwaway hqfpga session and post-processes the output:
            spreadsheet filtering.
 """
 
+import csv
 import glob
+import io
 import os
 import re
 import subprocess
@@ -277,8 +279,12 @@ def _pkg_csv(pkg_text: str) -> str:
 
 
 def run_udev(
-    target: str | None, sections: list, out_dir: str | None = None, arch_fmt: str = "html"
-) -> None:
+    target: str | None,
+    sections: list,
+    out_dir: str | None = None,
+    arch_fmt: str = "html",
+    as_json: bool = False,
+) -> dict:
     """
     Generate native device reports ('udev.*), no design netlist required.
 
@@ -288,6 +294,10 @@ def run_udev(
         sections: Subset of ('arch', 'iotype', 'pkg').
         out_dir: Output directory (default cwd).
         arch_fmt: 'html' (colored tile map), 'csv', or 'text' (native dump).
+        as_json: Suppress human console output and return the structured summary.
+
+    Returns the summary dict (device, family, sections, absolute file paths,
+    arch_counts when arch is selected, and pkg_pins rows when pkg is selected).
     """
     part = _resolve_part(target)
     if not part:
@@ -302,16 +312,19 @@ def run_udev(
     os.makedirs(out_dir, exist_ok=True)
     base = os.path.join(out_dir, part)
 
-    print(f"Device: {part} (family {family})")
+    if not as_json:
+        print(f"Device: {part} (family {family})")
     sections_out = _run_hqfpga_sections(family, part, sections, base)
 
     written = []
+    result: dict = {"device": part, "family": family, "sections": list(sections_out.keys())}
     if "arch" in sections_out:
         p = base + "_arch.txt"
         open(p, "w", encoding="utf-8").write(sections_out["arch"].strip("\n") + "\n")
         written.append(p)
         text = sections_out["arch"]
         tile_grid, site_grid = _parse_grids(text)
+        result["arch_counts"] = {k: int(v) for k, v in _parse_counts(text)}
         if arch_fmt == "html":
             p = base + "_arch.html"
             open(p, "w", encoding="utf-8").write(
@@ -330,16 +343,31 @@ def run_udev(
         p = base + "_iotype.txt"
         open(p, "w", encoding="utf-8").write(sections_out["iotype"].strip("\n") + "\n")
         written.append(p)
-        # Echo the table to the terminal as well (immediate output in addition to the file)
-        print("")
-        print(sections_out["iotype"])
+        if not as_json:
+            # Echo the table to the terminal as well (immediate output in addition to the file)
+            print("")
+            print(sections_out["iotype"])
     if "pkg" in sections_out:
         # <base>_pkg.txt was written natively via 'udev.pkg.report -file
         written.append(base + "_pkg.txt")
         p = base + "_pkg.csv"
-        open(p, "w", encoding="utf-8").write(_pkg_csv(sections_out["pkg"]))
+        csv_text = _pkg_csv(sections_out["pkg"])
+        open(p, "w", encoding="utf-8").write(csv_text)
         written.append(p)
+        result["pkg_pins"] = [
+            {
+                "pin": row.get("IO", ""),
+                "site": row.get("site", ""),
+                "tile": row.get("tile", ""),
+                "bank": row.get("bank", ""),
+                "desc": row.get("desc", ""),
+            }
+            for row in csv.DictReader(io.StringIO(csv_text))
+        ]
 
-    print("")
-    for p in written:
-        print(f"Written: {p}")
+    result["files"] = [os.path.abspath(p) for p in written]
+    if not as_json:
+        print("")
+        for p in written:
+            print(f"Written: {p}")
+    return result

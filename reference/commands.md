@@ -29,12 +29,12 @@
 | `-ffloc <clk_net> [<.xpn>] [-o <f>]` | 提取某时钟域全部 SLICE FF 物理位置到文本清单（官方 extr_slice_ff_loc 移植；只需布局） |
 | `-get_device [<file>]`              | 查看`.hqprj` 使用的器件型号                                          |
 | `-set_device [<part>] [<file>]`     | 修改器件型号（支持交互式选择），并同步关联`.hqip`                    |
-| `-get_pin_bank <pin> [-device <part>]` | 查询引脚所属 IO bank（器件缺省取当前目录`.hqprj`）                |
+| `-get_pin_bank <pin> [<pin> ...] [-device <part>] [--json]` | 查询一个或多个球位所属 IO bank（多球位在单个 HqFpga 会话内完成；`--json` 输出 `{"device", "banks": {球位: bank}}` 单个 JSON 对象；任一球位无 bank 时退出码为 1；器件缺省取当前目录 `.hqprj`） |
 | `-pin2csv [<.hqprj>] [-o <out.csv>]` | UPC→CSV 管脚表：UPC 按 TCL 求值（条件分支取实际值）+ 器件封装表 join，全量管脚 CSV（utf-8-sig，Excel 直接编辑）；输出缺省 `<工程名>_pins.csv`（已存在则报错，`-o` 覆盖） |
 | `-csv2upc <in.csv> [-o <out.upc>] [-device <part>\|<.hqprj>]` | CSV→UPC 管脚表：消费 `-pin2csv` 表头格式（Signal Name + Pin Name 列，其余非常规列回写为 `-attr`）；器件可解析时先校验全部球名；输出缺省与 CSV 同目录同名 `.upc` |
 | `-ucf2upc <in.ucf> [-o <out.upc>]` | Xilinx UCF 管脚约束转 UPC（厂商 ucf2upc 封装，FT110126 实测可用；无需设计；总线位输出为 名称<位> 形式需人工核对；输出已存在则报错，`-o` 覆盖；`IOSTANDARD=` 自动规范化为厂商模板要求的 `IO_TYPE=`，否则流程报 PHY-CST-084 并失败） |
 | `-ddrcheck <board.csv> -device SA5T-200-D0-7H676CI [-o dir] [-export_upc]` | Check DDR Memory Byte Groups and write HTML, PDF (local Edge, Chrome or Chromium), CSV and JSON. Use `-ddrcheck -template` for a blank template. Position-only UPC requires PASS and valid ports. |
-| `-udev [<part>\|<.hqprj>] [--arch\|--iotype\|--pkg]` | 原生器件报告：tile 架构图（`--fmt html\|csv\|text`，默认 html 着色地图）/ IO 类型表 / 封装管脚（+CSV）；无需设计，目标缺省先探测 `.hqprj` 再进交互选择 |
+| `-udev [<part>\|<.hqprj>] [--arch\|--iotype\|--pkg] [-o <dir>] [--fmt text\|csv\|html] [--json]` | 原生器件报告：tile 架构图 / IO 类型表 / 封装管脚（+CSV），报告文件照常写入 `-o` 目录（缺省当前目录，给 agent 用建议显式指定临时 `-o` 目录）；`--json` 时标准输出仅打印一个汇总 JSON 对象（`device`、`family`、`sections`、`files`、`arch_counts`、`pkg_pins`），方便脚本直接解析；无需设计，目标缺省先探测 `.hqprj` 再进交互选择 |
 | `-pinmap [<.hqprj>\|<.upc>] [-match <pattern>] [-bank <b[,b..]>] [-device <part>] [-o <out.html>] [-no_open]` | 管脚位置图（HTML）：UPC 管脚画到芯片 IO 行（按 bank 明细、DDRCTRL 等硬核红色）和封装球图上；差分 N 端按配对 site 补出；`-match` 按信号前缀/通配符筛选，`-bank` 只画指定 bank；输出缺省 `<工程名>_pinmap.html` |
 | `-prj export [<.hqprj>]` / `-prj check [<.hqprj>]` | 导出 Git 工程配置 / 使用官方 Tcl 校验本地工程 |
 | `-prj diff [<.toml>]` / `-prj apply [<.toml>]` | 预览差异 / 重建本地工程 |
@@ -55,7 +55,7 @@
 | `-analyze [<.hqprj>] [--routed <布线后.xpn>] [-n N] [-detail] [-toggle_rate X] [-o <dir>]` | 设计分析（实现前体检）：综合一次（不 P&R），报告落 `<工程根>/analysis/`（clocks/fanout/clkdom/hier/power/loop.rpt，重跑清空重建）并打印摘要；`--routed <布线后.xpn>` 对布线后数据库分析（功耗出真数据、层次报告可用，3 秒级）；`-n` 扇出排行条数（缺省 20），`-detail` 扇出与时钟域附逐 net 明细，`-o` 自定义报告目录（重跑只覆盖本工具的 .rpt，目录内其他文件保留）；综合模式使用工程器件和 design.tdomap 生成层次报告，功耗需布线后数据；源文件缺失/综合失败提前明确报错 |
 | `-ooc [-top <module>] [-device <part>] [-I <dir>] [-o <file.v\|dir>] [<.hqprj> \| <src.v>...]` | OOC 综合：只跑流程综合段并禁止插入 IO buffer（`design.tdomap -no_ioins`），输出**单一**扁平 Verilog 网表；输入为一个 `.hqprj`（文件表/器件/综合选项取自工程，`-top` 缺省 TOP_MODULE）或一个/多个 `.v`（必须 `-top`，`-device` 缺省取当前目录 `.hqprj`，`-I` 加 include 目录）；输出缺省 `<工程目录\|cwd>/ooc_synth/<top>_rtl.v`（`-o` 给目录或 .v 文件），同目录留 `.rpt` 报告与实际执行的 `.tcl`；映射前/映射后/网表内三处 IO 单元计数相等才 `[OK]`，有插入或无法证明则非零退出 |
 | `-autosdc <src.hqprj> [--detect] [-period ns] [-o out.sdc]` | 时钟约束 SDC：`--detect` 模式（FT110126 可用）综合后 `nl.clock.detect` → 端口时钟出 create_clock 骨架、内部/衍生时钟转注释待人工确认（周期为占位值需复核）；不带 --detect 的 tc.autogen 路径在该版本不可用。
-| `-doctor [<.hqprj>] [--json]`       | 工程体检：源文件/模块重复/时间戳一致性/器件合法性/授权检查（license.query：类型/到期/器件授权，dv_list 合法不等于已授权）/UPC 引脚预检（球号合法性+时钟 P 侧，提前于 build 报错）/HqInsight 状态一次全查 |
+| `-doctor [<.hqprj>] [--json]`       | 工程体检：源文件/模块重复/时间戳一致性/器件合法性/授权检查（license.query）/UPC 引脚预检/HqInsight 状态一次全查。UPC 引脚预检按 TCL 求值分支（同 `-pin2csv`）：FAIL 含非法球号、两信号撞同球号、同一信号多球号、时钟非 P 侧、时钟互补 N 侧被其他非时钟信号占用（提前拦截 build 的 `PHY-CHK-029`）；WARN（不改退出码）含顶层 IO 端口未写显式 `pin.set`（提前预警 bitgen `BIT-11`，参数化位宽端口不猜测只跳过） |
 | `-seed_sweep [<.hqprj>] [-n N] [-j J] [-ins\|-ins_x] [-no_dl] [-dl] [--json]` | 统一 `hq_opt/` 多种子扫描：综合一次存共享 UDB，再以最多 `-j`（默认 2）并行跑 `-n`（默认 3，尝试数量）个 seed，每 seed 在 `hq_opt/.work/runs/<run_id>/seed/seed<N>/` 独立运行并验收；摘要 `hq_opt/summary.{json,csv}`、`best/`（Insight/Insight X 存 `best_insight*` 仅导出）；默认静默不打开下载器，显式 `-dl` 才打开，`-no_dl` 兼容；`-ins`/`-ins_x` 校验并复用已验收插桩/Insight X 输入而不覆盖正式调试会话；不支持组合提前拒绝 |
 | `-opt status\|list\|select <candidate>\|clean [--dry-run] [--keep N] [--run ID] [--json] [<.hqprj>]` | 查看 `hq_opt` 摘要/best、列出候选、重验哈希/工程/器件后选定候选并原子发布、预览/清理历史批次（保护选中结果、活动任务和备注）；`--json` 输出单个对象 |
 | `-copy_prj <src.hqprj> <dst_dir>`   | 复制工程（源码+约束+.hqprj）到新目录并改写 FILE 路径为 `$WORK_DIR$` 相对引用 |

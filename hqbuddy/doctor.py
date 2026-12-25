@@ -6,7 +6,9 @@ modules, R15 five-defect takeover, R25 mixed signals, R29 path carry-over,
 R32/R43 depth mismatch) into one read-only diagnostic.  Exit 1 on any FAIL.
 """
 
+import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -16,6 +18,188 @@ import tempfile
 from . import device as device_mod
 from .hqprj_parser import parse_hqprj
 from .ipmgr import list_ip_files
+
+_SITE_PARTNER = {"A": "B", "B": "A", "C": "D", "D": "C"}
+
+
+def _strip_verilog(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    return re.sub(r"\(\*.*?\*\)", "", text, flags=re.S)
+
+
+def _balanced_span(text: str, start: int, open_c: str, close_c: str) -> tuple[str, int]:
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == open_c:
+            depth += 1
+        elif text[i] == close_c:
+            depth -= 1
+            if depth == 0:
+                return text[start + 1 : i], i + 1
+    return text[start + 1 :], len(text)
+
+
+def _split_top_commas(text: str) -> list[str]:
+    parts, depth, last = [], 0, 0
+    for i, c in enumerate(text):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth = max(0, depth - 1)
+        elif c == "," and depth == 0:
+            parts.append(text[last:i])
+            last = i + 1
+    parts.append(text[last:])
+    return parts
+
+
+def _strip_port_qualifiers(text: str) -> str:
+    out = text.strip()
+    while True:
+        m = re.match(r"(?:wire|reg|logic|signed)\b\s*", out)
+        if not m:
+            return out
+        out = out[m.end() :]
+
+
+def _expand_port_name_range(name: str, rng: str | None) -> list[str] | None:
+    name = name.strip()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", name):
+        return None
+    if not rng:
+        return [name]
+    m = re.fullmatch(r"\[\s*(-?\d+)\s*:\s*(-?\d+)\s*\]", rng.strip())
+    if not m:
+        return None
+    a, b = int(m.group(1)), int(m.group(2))
+    lo, hi = min(a, b), max(a, b)
+    if hi - lo + 1 > 65536:
+        return None
+    return [f"{name}[{i}]" for i in range(lo, hi + 1)]
+
+
+def _parse_verilog_io_ports(src_files: list[str], top: str) -> tuple[list[str], int]:
+    """Extract top-level IO port bit names from ANSI or non-ANSI Verilog.
+
+    Returns (expanded_port_names, unresolved_param_port_count). Ports with
+    non-numeric (parameterized) ranges are counted as unresolved instead of
+    being guessed, so callers never warn on guessed names.
+    """
+    raw = ""
+    for p in src_files:
+        if p.endswith((".v", ".sv")) and os.path.isfile(p):
+            with open(p, encoding="utf-8", errors="replace") as f:
+                raw += "\n" + f.read()
+    text = _strip_verilog(raw)
+    m = re.search(r"\bmodule\s+" + re.escape(top) + r"\b", text)
+    if not m:
+        return [], 0
+    end = re.search(r"\bendmodule\b", text[m.end() :])
+    mod = text[m.end() : m.end() + end.start()] if end else text[m.end() :]
+
+    pos = 0
+    while pos < len(mod) and mod[pos].isspace():
+        pos += 1
+    if pos < len(mod) and mod[pos] == "#":
+        start = mod.find("(", pos)
+        if start != -1:
+            _, pos = _balanced_span(mod, start, "(", ")")
+    while pos < len(mod) and mod[pos].isspace():
+        pos += 1
+
+    unresolved = 0
+    hdr = None
+    body = mod
+    if pos < len(mod) and mod[pos] == "(":
+        hdr, pos = _balanced_span(mod, pos, "(", ")")
+        body = mod[pos:]
+
+    resolved_names: set[str] = set()
+    resolved_list: list[str] = []
+
+    def record(name: str, rng: str | None) -> None:
+        nonlocal unresolved
+        expanded = _expand_port_name_range(name, rng)
+        if expanded is None:
+            unresolved += 1
+        else:
+            for n in expanded:
+                if n not in resolved_names:
+                    resolved_names.add(n)
+                    resolved_list.append(n)
+
+    if hdr is not None and re.search(r"\b(input|output|inout)\b", hdr):
+        cur_rng: str | None = None
+        for seg in _split_top_commas(hdr):
+            s = seg.strip()
+            if not s:
+                continue
+            dm = re.search(r"\b(input|output|inout)\b", s)
+            if dm:
+                tail = _strip_port_qualifiers(s[dm.end() :])
+                cur_rng = None
+            else:
+                tail = _strip_port_qualifiers(s)
+            rm = re.match(r"(\[[^\]]+\])\s*(.*)$", tail, re.S)
+            if rm:
+                cur_rng = rm.group(1)
+                name = rm.group(2).strip()
+            else:
+                name = tail.strip()
+            record(name, cur_rng)
+    else:
+        for dm in re.finditer(r"\b(?:input|output|inout)\b\s*([^;]+);", body, re.S):
+            tail = _strip_port_qualifiers(dm.group(1))
+            cur_rng = None
+            rm = re.match(r"(\[[^\]]+\])\s*(.*)$", tail, re.S)
+            if rm:
+                cur_rng = rm.group(1)
+                tail = rm.group(2)
+            for name in _split_top_commas(tail):
+                record(name.strip(), cur_rng)
+
+    return sorted(resolved_list), unresolved
+
+
+def _duplicate_ball_issues(pins: dict[str, str]) -> list[str]:
+    by_ball: dict[str, list[str]] = {}
+    for sig, ball in pins.items():
+        by_ball.setdefault(ball, []).append(sig)
+    out = []
+    for ball in sorted(by_ball):
+        sigs = sorted(by_ball[ball])
+        if len(sigs) > 1:
+            out.append(
+                f"multiple signals constrained to the same package ball: {ball} ({', '.join(sigs)})"
+            )
+    return out
+
+
+def _clock_complement_issues(
+    pins: dict[str, str], clk_nets: set[str], pad: dict[str, str]
+) -> list[str]:
+    site_to_balls: dict[str, list[str]] = {}
+    for ball, site in pad.items():
+        site_to_balls.setdefault(site, []).append(ball)
+    out = []
+    for clk in sorted(clk_nets & set(pins)):
+        ball = pins[clk]
+        site = pad.get(ball)
+        m = re.fullmatch(r"([A-Za-z]+\d+)([A-D])", site or "")
+        if not m:
+            continue
+        partner_site = m.group(1) + _SITE_PARTNER[m.group(2)]
+        for cb in sorted(site_to_balls.get(partner_site, [])):
+            occupants = sorted(
+                s for s, b in pins.items() if b == cb and s != clk and s not in clk_nets
+            )
+            for occ in occupants:
+                out.append(
+                    "clock pin complement ball occupied (build will report PHY-CHK-029): "
+                    f"clock {clk} on {ball} ({site}), {occ} on complement {cb}"
+                )
+    return out
 
 
 def _clock_capable_balls(version_root, family, die, package):
@@ -199,14 +383,78 @@ def run_doctor(args: list) -> None:
         cond = fields.get("CONDITION", "")
         family = fields.get("FAMILY", "SEAL")
         part_full = f"{die}-{spd}{pkg}{cond}" if (die and pkg and spd and cond) else None
-        pins = {}
+        pins: dict[str, str] = {}
+        multi_ball_signals: set[str] = set()
         for p in file_pc:
             if not os.path.isfile(p):
                 continue
-            for ln in open(p, encoding="utf-8", errors="replace"):
-                m = re.match(r"\s*phycst\.pin\.set\s+\{([^}]+)\}\s+(\S+)", ln)
-                if m:
-                    pins[m.group(1).strip()] = m.group(2)
+            entries = None
+            try:
+                from .pincsv import parse_upc
+
+                with contextlib.redirect_stdout(io.StringIO()):
+                    entries, _ = parse_upc(p)
+            except SystemExit:
+                entries = None
+            if entries is not None:
+                for e in entries:
+                    sig, ball = e.get("signal"), e.get("ball")
+                    if not sig or not ball:
+                        continue
+                    if sig in pins and pins[sig] != ball:
+                        multi_ball_signals.add(f"{sig} ({pins[sig]}, {ball})")
+                    pins[sig] = ball
+            else:
+                warns.append(
+                    f"UPC Tcl evaluation failed for {os.path.basename(p)}--"
+                    "using literal phycst.pin.set lines for pin pre-check"
+                )
+                for ln in open(p, encoding="utf-8", errors="replace"):
+                    m = re.match(r"\s*phycst\.pin\.set\s+\{([^}]+)\}\s+(\S+)", ln)
+                    if m:
+                        pins[m.group(1).strip()] = m.group(2)
+        if multi_ball_signals:
+            fails.append(
+                "signal constrained to multiple package balls in UPC: "
+                + ", ".join(sorted(multi_ball_signals))
+            )
+        fails.extend(_duplicate_ball_issues(pins))
+
+        # clock ports (SDC create_clock get_ports) shared by P-side and complement checks
+        clk_nets: set[str] = set()
+        for s in file_tc:
+            if not os.path.isfile(s):
+                continue
+            for ln in open(s, encoding="utf-8", errors="replace"):
+                m3 = re.search(r"get_ports\s+\{?([^\s}\]]+)", ln)
+                if m3 and re.match(r"\s*create_clock\b", ln):
+                    clk_nets.add(m3.group(1).strip("{}"))
+
+        # Partial UPC check on resolved top-level IO ports (no HqFpga session needed)
+        if top and resolved_src:
+            ports, unresolved_ports = _parse_verilog_io_ports(resolved_src, top)
+            if ports:
+                missing_ports = [p for p in ports if p not in pins]
+                note = (
+                    f" ({unresolved_ports} parameterized-width port(s) skipped)"
+                    if unresolved_ports
+                    else ""
+                )
+                if missing_ports:
+                    preview = ", ".join(missing_ports[:12])
+                    if len(missing_ports) > 12:
+                        preview += " ..."
+                    warns.append(
+                        f"{len(missing_ports)} top-level IO port(s) lack explicit UPC"
+                        f" phycst.pin.set--bitgen reports BIT-11 for unconstrained pads{note}: "
+                        + preview
+                    )
+                else:
+                    oks.append(
+                        f"explicit UPC pin.set found for all {len(ports)} resolved top-level IO ports"
+                        + note
+                    )
+
         if not pins:
             oks.append("UPC has no phycst.pin.set entries--skipping pin pre-check")
         elif not part_full:
@@ -267,20 +515,6 @@ def run_doctor(args: list) -> None:
                     )
                 else:
                     oks.append(f"all UPC pin balls are legal ({len(balls)} pins, {part_full})")
-                # clock-on-P-side: clock ports (SDC create_clock get_ports) must
-                # sit on P-side balls, else PHY-CHK-030 at build time
-                clk_nets = set()
-                for s in file_tc:
-                    if not os.path.isfile(s):
-                        continue
-                    for ln in open(s, encoding="utf-8", errors="replace"):
-                        m3 = re.search(r"get_ports\s+\{?([^\s}\]]+)", ln)
-                        if m3 and re.match(r"\s*create_clock\b", ln):
-                            # [get_ports clk] / [get_ports {clk}] / [get_ports
-                            # clk[0]] — the captured token must not keep the
-                            # SDC bracket, or the set never matches pin names
-                            # and the whole check silently no-ops (R13-D01)
-                            clk_nets.add(m3.group(1).strip("{}"))
                 pad = _clock_capable_balls(version.get("path"), family, die, pkg)
                 if not pad:
                     warns.append(
@@ -307,6 +541,11 @@ def run_doctor(args: list) -> None:
                         )
                     else:
                         oks.append("all clock pins are on P-side balls")
+                    compl_issues = _clock_complement_issues(pins, clk_nets, pad)
+                    if compl_issues:
+                        fails.extend(compl_issues)
+                    else:
+                        oks.append("no clock complement ball conflicts")
             except SystemExit:
                 warns.append(
                     "HqFPGA version not configured; skipping pin pre-check (run hqbuddy -cfg scan or hqbuddy -cfg add <dir>)"

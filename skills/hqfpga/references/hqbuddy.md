@@ -41,14 +41,14 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
   - 【实测】`-add` 同名文件返回 "Nothing to add"(不覆盖)——修改源文件内容后需 `hqbuddy -refresh_time <prj>` 刷新时间戳，否则流程仍用旧产物
 - `hqbuddy -set_top <name> [<.hqprj>]` — 修改 TOP_MODULE
 - `hqbuddy -get_device [<file>]` / `-set_device [<part>] [<file>]` — 查看/修改器件（交互选择+模糊搜索，自动同步 .hqip 的 device= 并校验 dv_list）
-- `hqbuddy -get_pin_bank <pin> [-device <part>]` — 查询引脚所属 IO bank（底层 `dv.get_pin_bank`；无工程时用 `-device` 绕过）
+- `hqbuddy -get_pin_bank <pin> [<pin> ...] [-device <part>] [--json]` — 查询一个或多个球位所属 IO bank（底层 `dv.get_pin_bank`，多球位合并到单个会话；`--json` 输出单个 JSON `{"device": ..., "banks": {...}}`，失败时为 `{"device": ..., "error": ...}` 或非零退出码；无工程时用 `-device` 绕过）
 - `hqbuddy -refresh_time [<.hqprj>]` — 重建 `FILE_TIME`/`FILE_TIME_CST` 条目（数目不一致时 GUI 打不开工程，用这个修）
 - `hqbuddy -copy_prj <src.hqprj> <dst_dir>` — 复制工程到新目录：源文件/约束按原结构拷贝，FILE 路径改写为 `$WORK_DIR$` 相对引用，时间戳重建（解决"拷目录后工程仍引用旧绝对路径"）
 - `hqbuddy -sync_prj [<tcl>] [<.hqprj>]` — 反向同步：把人在 `-flow` 产物 TCL 里手改的实现参数写回 `.hqprj`（映射关系是 hqprj2tcl 实测行为，非文档）
 - `hqbuddy -filelist [<file>] [-o <out>]` — 提取 FILE_SRC 列表
 - `hqbuddy -clean [-force]` — 按内置清单清理工程目录（保留 .hqprj）
-- `hqbuddy -doctor [<.hqprj>] [--json]` — **接管陌生工程先跑这个**：源文件存在性/重复模块/时间戳一致性/器件合法性+授权（license.query）/UPC 球号与时钟 P 侧预检/HqInsight 状态，一次全查；任一 FAIL 退出码 1；`--json` 机器可读
-- `hqbuddy -udev [<part>|<.hqprj>] [--arch|--iotype|--pkg] [-o <dir>] [--fmt text|csv|html]` — 原生 `'udev.*` 器件报告（**只需器件、无需设计**）。实现坑：同会话 `'udev.*` 互相干扰要分会话跑；`'udev.pkg.report` 直写控制台必须用 `-file`；`'udev.report` 的网格只在控制台输出里（3.23.0）
+- `hqbuddy -doctor [<.hqprj>] [--json]` — **接管陌生工程先跑这个**：源文件存在性/重复模块/时间戳一致性/器件合法性+授权（license.query）/UPC 引脚预检/HqInsight 状态，一次全查；任一 FAIL 退出码 1；`--json` 机器可读。UPC 引脚预检按 TCL 求值分支（同 `-pin2csv`）：FAIL 包括非法球号、两信号撞同一球号、同一信号约束到多个球号、时钟不在 P 侧、时钟差分/配对互补 N 侧被其他非时钟信号占用（build 报 `PHY-CHK-029`）；WARN（不改退出码）包括顶层 IO 端口未写显式 `phycst.pin.set`（bitgen 报 `BIT-11`，参数化位宽端口不猜测只跳过；UPC TCL 求值失败会回退字面行解析并告警）
+- `hqbuddy -udev [<part>|<.hqprj>] [--arch|--iotype|--pkg] [-o <dir>] [--fmt text|csv|html] [--json]` — 原生 `'udev.*` 器件报告（**只需器件、无需设计**）。实现坑：同会话 `'udev.*` 互相干扰要分会话跑；`'udev.pkg.report` 直写控制台必须用 `-file`；`'udev.report` 的网格只在控制台输出里（3.23.0）。`--json` 时报告文件照常写 `-o` 目录，stdout 只输出一个汇总 JSON（`device/family/sections/files/arch_counts/pkg_pins`）；agent 查询建议显式带 `-o <临时目录>`，避免报告文件落到仓库根目录
 
 ## 流程执行
 

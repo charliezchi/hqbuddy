@@ -30,6 +30,7 @@ hqbuddy -set_device example/ddrc_native_demo.hqprj    # 指定工程 + 交互式
 ```bat
 hqbuddy -get_pin_bank A4
 hqbuddy -get_pin_bank A4 -device SA5Z-30-D1-8U213C
+hqbuddy -get_pin_bank A4 B5 J15 -device SA5Z-50-D0-7F484C --json   :: 多球位单会话批量查询，stdout 单 JSON 对象
 ```
 
 ### 器件原生报告（'udev.*）
@@ -42,6 +43,7 @@ hqbuddy -udev SA5Z-30-D0-8U324C                 # 指定器件
 hqbuddy -udev my.hqprj --pkg                    # 工程器件 + 只出封装管脚
 hqbuddy -udev SA5Z-30-D0-8U324C --arch --fmt csv
 hqbuddy -udev SA5Z-30-D0-8U324C -o out_dir      # 指定输出目录（默认当前目录）
+hqbuddy -udev SA5Z-50-D0-7F484C --pkg --json -o tmp_dir  # 文件照常写 -o 目录，stdout 仅输出单个汇总 JSON
 ```
 
 输出（`<part>` 前缀命名）：

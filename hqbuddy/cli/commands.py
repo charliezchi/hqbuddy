@@ -333,9 +333,18 @@ COMMANDS: list[dict[str, Any]] = [
     _cmd(
         "-get_pin_bank",
         "project",
-        "Show the IO bank of a package pin.",
-        "hqbuddy -get_pin_bank <pin> [-device <part>]",
-        examples=["hqbuddy -get_pin_bank A4 -device SA5Z-30-D1-8U213C"],
+        "Show the IO bank of one or more package pins.",
+        "hqbuddy -get_pin_bank <pin> [<pin> ...] [-device <part>] [--json]",
+        options=[
+            "-device <part>  Target device part (default from .hqprj in cwd)",
+            "--json          Emit one JSON object on stdout ({device, banks} or {device, error})",
+        ],
+        details="Multiple pins are queried in a single HqFpga session. Exits 1 if any pin has no bank.",
+        examples=[
+            "hqbuddy -get_pin_bank A4 -device SA5Z-30-D1-8U213C",
+            "hqbuddy -get_pin_bank A4 B5 J15 -device SA5Z-50-D0-7F484C --json",
+        ],
+        json_support="yes",
         exit_codes="0,1",
         handler="hqbuddy.__main__:cmd_get_pin_bank",
     ),
@@ -343,18 +352,21 @@ COMMANDS: list[dict[str, Any]] = [
         "-udev",
         "project",
         "Generate native device reports (architecture, IO types, package pins).",
-        "hqbuddy -udev [<part>|<.hqprj>] [--arch|--iotype|--pkg] [-o <dir>] [--fmt text|csv|html]",
+        "hqbuddy -udev [<part>|<.hqprj>] [--arch|--iotype|--pkg] [-o <dir>] [--fmt text|csv|html] [--json]",
         options=[
             "--arch / --iotype / --pkg  Select report families (all by default)",
             "--fmt text|csv|html         Architecture report format",
             "-o <dir>                    Output directory (default current directory)",
+            "--json                      Emit one summary JSON object on stdout (files still written)",
         ],
         examples=[
             "hqbuddy -udev SA5Z-30-D0-8U324C --pkg",
             "hqbuddy -udev my.hqprj --arch --fmt csv",
+            "hqbuddy -udev SA5Z-50-D0-7F484C --pkg --json -o tmp_reports",
         ],
         needs_install="partial",
         writes="report files in the output directory",
+        json_support="yes",
         exit_codes="0,1",
         handler="hqbuddy.__main__:cmd_udev",
     ),
@@ -579,7 +591,12 @@ COMMANDS: list[dict[str, Any]] = [
         "analysis",
         "Run project health checks (files, modules, timestamps, device, pins, insight).",
         "hqbuddy -doctor [<.hqprj>] [--json]",
-        details="Exit 1 on any FAIL; read-only apart from temporary diagnostic logs.",
+        details=(
+            "Exit 1 on any FAIL; read-only apart from temporary diagnostic logs. "
+            "UPC pin pre-check evaluates Tcl branches like -pin2csv and checks ball legality, "
+            "duplicate balls/signals, clock P-side and clock complement conflicts (PHY-CHK-029); "
+            "warns (WARN, exit unchanged) on top-level IO ports lacking explicit UPC pin.set (BIT-11)."
+        ),
         examples=["hqbuddy -doctor demo.hqprj", "hqbuddy -doctor demo.hqprj --json"],
         needs_install="partial",
         writes="temporary diagnostic logs",
