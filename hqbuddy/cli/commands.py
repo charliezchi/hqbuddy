@@ -1012,7 +1012,7 @@ COMMANDS: list[dict[str, Any]] = [
         "debug",
         "Open the GUI downloader or pass arguments through to hqdnload.",
         "hqbuddy -dl | hqbuddy -dl -f <file.bin> [args...]",
-        details="Without arguments launches the detached GUI downloader for FPGA bitstreams in the current tree.",
+        details="Without arguments, scan the current tree for BIN and BIT files. Switch formats, search paths, designs or devices, and use Detect & Filter to read the cable model. Model matching does not verify board pinouts. Select a file and press P/F to mark PASS/FAIL or Delete to clear. Filter by test result independently of download status.",
         examples=["hqbuddy -dl"],
         needs_install="yes",
         writes="downloads only after user action in GUI/hqdnload",

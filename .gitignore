@@ -40,6 +40,7 @@ specs/
 
 # Downloader GUI notes
 .hqbuddy_dl_notes.json
+.hqbuddy_dl_marks.json
 
 # Agent iteration artifacts (kept locally, not versioned)
 guides/

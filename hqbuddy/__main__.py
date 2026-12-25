@@ -1114,7 +1114,7 @@ def cmd_launch_cmd(args):
 
 
 def cmd_dl(args):
-    """Download .bin files: GUI picker (no args) or hqdnload passthrough."""
+    """Download FPGA bitstreams: GUI picker (no args) or hqdnload passthrough."""
     version = launcher.require_hqfpga_version()
 
     if args:
@@ -1591,6 +1591,25 @@ def _dispatch(args: list[str]) -> None:
     sys.exit(1)
 
 
+def _version_notice(args: list[str]) -> None:
+    """Announce an installed version once without changing command output."""
+    if not getattr(sys, "frozen", False) or sys.stderr is None:
+        return
+    if "--json" in args or args[:1] in (["-v"], ["--version"], ["-dl_gui"]):
+        return
+    directory = config.get_config_dir()
+    if os.path.normcase(os.path.dirname(sys.executable)) != os.path.normcase(directory):
+        return
+    try:
+        notices = os.path.join(directory, ".notices")
+        os.makedirs(notices, exist_ok=True)
+        # Exclusive creation lets concurrent agent invocations claim the notice once.
+        with open(os.path.join(notices, __version__), "x", encoding="utf-8"):
+            print(f"[hqbuddy] Version {__version__} is now active.", file=sys.stderr)
+    except OSError:
+        pass
+
+
 def main():
     """Main entry point with early help routing and config error handling."""
     _ensure_console_utf8()
@@ -1607,6 +1626,7 @@ def main():
             if rc:
                 raise SystemExit(rc)
             return
+        _version_notice(args)
         _dispatch(args)
     except config.ConfigError as exc:
         print("Error: " + str(exc), file=sys.stderr)

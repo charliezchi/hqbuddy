@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.1.3
+4.1.10
 
 ## 快速开始
 
@@ -102,7 +102,12 @@ hqbuddy -heatmap -no_open demo.xpn      :: 另有 -floorplan / -routing / -ffloc
 - 加密 STAR 模型能力：`preload_capability` 仅在模型 SHA-256 精确匹配已核验版本时报告片内 16 KiB SRAM0 的公开 BIST 探针能力（`public_sram_bist`，专用测试环境使用）；未知、缺失、不可读或内容变化的模型一律为不可用，通用 `--mode firmware` 仍返回 `PRELOAD_UNAVAILABLE`/exit 3，不开放任意 BIN 加载，也不自动降级 smoke。
 - 仿真注意事项：`hqbuddy -soc sim --mode smoke` 默认使用 `+notimingchecks` 且明确报告 `timing_checked=false`；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型校验（已核验模型的功能宏适用范围见 `reference/soc.md`、`skills/hqfpga/references/modelsim.md`）。
 - 在线调试：`hqbuddy -insight ...`（初始化、选信号、触发、抓波、插桩实现）与 `hqbuddy -insight_x <status|ls|plan|build|program|read|write|release|trig|capture>`。
-- 底层执行：`hqbuddy -cmd <script.tcl>`、`hqbuddy -cmd -e "<tcl>" [-q]`、`hqbuddy -serv [-f file.tcl]`；下载器 `-dl`、线缆 `-cable`（涉及硬件操作，按提示确认）。
+- 底层执行：`hqbuddy -cmd <script.tcl>`、`hqbuddy -cmd -e "<tcl>" [-q]`、`hqbuddy -serv [-f file.tcl]`；线缆工具 `-cable`。
+- 下载器 `hqbuddy -dl` 递归扫描当前目录的 XiST 位流，默认显示 BIN，可切换到 BIT。点 **Rescan** 刷新文件，点 **Detect & Filter** 通过 cable 读取并筛选型号，点型号按钮取消筛选。搜索框可按路径、设计名或器件进一步筛选。相同型号可能对应不同板卡和引脚布局，请核对板卡版本。双击文件或点 **Download Selected** 会重新检测型号并开始下载，双击备注列可编辑备注。
+  - 型号筛选和下载前校验会区分器件修订版：`SA5T-100-D0A2` 对应 `SA100K_A2`，`SA5T-100-D0` 对应 `SA100K`。
+  - Windows 下启动下载器时，原终端可继续使用，不额外打开空白终端。
+  - 目录路径横跨整行显示。路径超过窗口宽度时，选中目录即可在表格下方查看自动换行的完整路径。
+  - 选中文件后点 **PASS** 或 **FAIL**（列表快捷键 P / F），按 Delete 清除标记。用 **All tests** 下拉框查看未测、通过或失败项。手动标记与下载状态相互独立，按相对路径保存在扫描目录的 .hqbuddy_dl_marks.json，同名文件重新生成后请复核标记。
 
 详见 [reference/insight.md](reference/insight.md)。
 
@@ -179,6 +184,12 @@ hqbuddy <command> -h        :: 同上；嵌套子命令用 -soc build --help、-
 python build.py
 python install_skill.py --opencode
 ```
+
+构建前会检查 `%APPDATA%\hqbuddy\hqbuddy.exe -v`。已安装版本与源码相同、更新或无法识别时，停止并返回退出码 1，不清理文件、不安装技能。确需重装或降级时运行 `python build.py --force`。
+
+Windows 下，若仓库或 `%APPDATA%\hqbuddy` 中的旧 EXE 正在使用，构建会显示 `[PENDING]`，后台每 2 秒尝试替换一次，最长等待 24 小时。关闭旧程序后自动生效，连续构建以最新暂存版本为准。可查看目标目录的 `hqbuddy-update.log`，用 `hqbuddy -v` 确认生效版本。超时或重启中断后可重新构建。
+
+安装目录中的每个版本首次执行普通命令时向标准错误流提示一次版本号。查看帮助、使用 `--json`、`-v` 或内部 GUI 启动命令时不显示也不消耗提示。
 
 - 导出离线源码分发包（含 `reference/`，不含 EXE）：
 

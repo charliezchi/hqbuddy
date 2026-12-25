@@ -2,7 +2,7 @@
 """Build script for HqBuddy.
 
 Usage:
-    python build.py
+    python build.py [--force]
 
 Cleans build artifacts, builds hqbuddy.exe with PyInstaller,
 copies it to %APPDATA%\\hqbuddy\\, registers it to the user PATH,
@@ -11,11 +11,16 @@ Claude Code (~/.claude/skills/), OpenCode (~/.config/opencode/skills/),
 ZCode (~/.zcode/skills/) and Codex (~/.agents/skills/).
 """
 
+import argparse
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROXY_DIR = os.path.join(os.environ.get("APPDATA", ""), "hqbuddy")
@@ -57,7 +62,6 @@ def clean():
     print()
 
     targets = [
-        ("hqbuddy.exe", "hqbuddy.exe"),
         ("*.log", "log files"),
         ("*.dump", "dump files"),
         ("dist", "dist/"),
@@ -117,7 +121,7 @@ def build():
 
     # Clean previous build artifacts
     print("Cleaning previous build artifacts...")
-    for item in ("dist", "build", "hqbuddy.spec", "hqbuddy.exe"):
+    for item in ("dist", "build", "hqbuddy.spec"):
         _remove(os.path.join(SCRIPT_DIR, item))
 
     # Build
@@ -141,18 +145,17 @@ def build():
         _remove(entry_file)
         fail("[FAIL] Build failed.")
 
-    # Copy exe to project root
-    src = os.path.join(SCRIPT_DIR, "dist", "hqbuddy.exe")
-    dst = os.path.join(SCRIPT_DIR, "hqbuddy.exe")
+    # Install both copies from the fresh build, even if the project copy is busy.
+    src = Path(SCRIPT_DIR) / "dist" / "hqbuddy.exe"
     try:
-        shutil.copyfile(src, dst)
-    except OSError:
+        _publish(src, Path(SCRIPT_DIR))
+        register(src)
+    except OSError as exc:
+        fail(f"[FAIL] Cannot install hqbuddy.exe: {exc}")
+    finally:
         _remove(entry_file)
-        fail("[FAIL] Failed to copy hqbuddy.exe.")
-    ok("[OK] hqbuddy.exe created.")
 
     # Clean temporary files
-    _remove(entry_file)
     _remove(os.path.join(SCRIPT_DIR, "dist"))
     _remove(os.path.join(SCRIPT_DIR, "build"))
     _remove(os.path.join(SCRIPT_DIR, "hqbuddy.spec"))
@@ -164,7 +167,78 @@ def build():
     ok("========================================")
     print()
 
-    register()
+
+def _replace_pending(directory: Path) -> bool:
+    # All retries consume the same slot. An older worker can never restore
+    # its original build after a newer build has published to this slot.
+    pending = directory / "hqbuddy.pending.exe"
+    target = directory / "hqbuddy.exe"
+    try:
+        os.replace(pending, target)
+    except FileNotFoundError:
+        if pending.exists() or not target.is_file():
+            raise
+        # Another worker already installed the pending file.
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) not in (5, 32, 33) or not target.is_file():
+            raise
+        if not os.access(target, os.W_OK):
+            raise
+        return False
+    return True
+
+
+def _wait_for_release(directory: Path) -> int:
+    deadline = time.monotonic() + 24 * 60 * 60
+    try:
+        while not _replace_pending(directory):
+            if time.monotonic() >= deadline:
+                print("[FAIL] Timed out after 24 hours. Pending executable retained.")
+                return 1
+            time.sleep(2)
+    except OSError as exc:
+        print(f"[FAIL] Update failed: {exc}")
+        return 1
+    print(f"[OK] Update completed at {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    return 0
+
+
+def _publish(source: Path, directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    pending = directory / "hqbuddy.pending.exe"
+    with tempfile.NamedTemporaryFile(dir=directory, prefix="hqbuddy-", delete=False) as f:
+        stage = Path(f.name)
+    try:
+        shutil.copy2(source, stage)
+        os.replace(stage, pending)
+    finally:
+        stage.unlink(missing_ok=True)
+    if _replace_pending(directory):
+        ok(f"[OK] Installed {directory / 'hqbuddy.exe'}")
+        return
+
+    log = directory / "hqbuddy-update.log"
+    with log.open("a", encoding="utf-8") as output:
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-X",
+                "utf8",
+                os.path.abspath(__file__),
+                "--apply-pending",
+                str(directory),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+            close_fds=True,
+        )
+    print(
+        f"[PENDING] {directory / 'hqbuddy.exe'} is busy. Retrying in the background "
+        f"every 2 seconds for up to 24 hours. Log: {log}"
+    )
 
 
 def _get_user_path():
@@ -196,27 +270,9 @@ def _set_user_path(value):
         pass
 
 
-def register():
+def register(source: Path | None = None) -> None:
     info("Registering hqbuddy to user PATH...")
-    print()
-
-    exe = os.path.join(SCRIPT_DIR, "hqbuddy.exe")
-    if not os.path.exists(exe):
-        fail(
-            "[FAIL] hqbuddy.exe not found in project directory.\n"
-            "       Please run 'python build.py' first."
-        )
-
-    os.makedirs(PROXY_DIR, exist_ok=True)
-    try:
-        shutil.copyfile(exe, os.path.join(PROXY_DIR, "hqbuddy.exe"))
-    except PermissionError:
-        fail(
-            "[FAIL] Cannot overwrite " + os.path.join(PROXY_DIR, "hqbuddy.exe") + "\n"
-            "       hqbuddy.exe is running (a terminal or session is using it).\n"
-            "       Close it and re-run 'python build.py register'."
-        )
-    ok("[OK] Copied hqbuddy.exe to proxy directory.")
+    _publish(source or Path(SCRIPT_DIR) / "hqbuddy.exe", Path(PROXY_DIR))
 
     if os.name != "nt":
         print("[WARN] Automatic PATH registration is only supported on Windows.")
@@ -305,7 +361,44 @@ def first_run_reminder():
     print()
 
 
-def main():
+def _check_installed_version(source: str) -> None:
+    exe = Path(PROXY_DIR) / "hqbuddy.exe"
+    if not exe.is_file():
+        return
+    try:
+        result = subprocess.run(
+            [str(exe.resolve()), "-v"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        fail(f"[FAIL] Cannot query {exe}: {exc}. Use --force to override.")
+    installed = result.stdout.strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", installed):
+        fail(f"[FAIL] Invalid version from {exe}: {installed!r}. Use --force to override.")
+    if tuple(map(int, installed.split("."))) >= tuple(map(int, source.split("."))):
+        fail(
+            f"[SKIP] Installed hqbuddy {installed} is the same as or newer than source {source}. "
+            "Run 'python build.py --force' to overwrite it."
+        )
+
+
+def main(argv: list[str] | None = None) -> None:
+    from hqbuddy import __version__
+
+    parser = argparse.ArgumentParser(description="Build and install HqBuddy.", allow_abbrev=False)
+    parser.add_argument(
+        "--force",
+        "-force",
+        action="store_true",
+        help="Skip the installed version check and allow reinstallation or downgrade.",
+    )
+    args = parser.parse_args(argv)
+    if not args.force:
+        _check_installed_version(__version__)
     clean()
     build()
     install_skill()
@@ -313,4 +406,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--apply-pending":
+        raise SystemExit(_wait_for_release(Path(sys.argv[2])))
     main()

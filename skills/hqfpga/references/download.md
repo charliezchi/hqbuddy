@@ -2,6 +2,10 @@
 
 # 下载调试（cable.exe）
 
+For SA5T-100-D0A2 parts, keep the full cable model `SA100K_A2` for filtering and programming. The original SA5T-100-D0 uses `SA100K`.
+
+The standalone `hqbuddy -dl` GUI scans BIN and BIT files together. Choose BIN or BIT, then use Detect & Filter only when board access is authorized. Clear the model with its button. Search by path, design or device to distinguish board revisions. The model does not verify pin assignments. Double-clicking a file starts a download and rechecks the model. With the file list focused, P/F mark PASS/FAIL and Delete clears the mark. Filter by test result with All tests. Marks are keyed by relative path in .hqbuddy_dl_marks.json, independent of notes and download status. Recheck marks after rebuilding a file in place.
+
 > 【实测 2026-11-10】`hqbuddy -dl -f <bin>` 只是拉起 hqdnload GUI,不会自动完成下载;脚本化下载用 `hqbuddy -cable --sealion <bin> --model <型号> --Burst`(型号先 `-cable --detect_model` 实测)。
 
 XiST 下载器（USB Cable）的命令行工具是 `cable.exe`，hqdnload GUI 底层也是调它。**所有下载/检测操作优先用 `hqbuddy -cable` 透传**（自动定位当前 HqFpga 版本的 cable.exe，参数原样转发）：

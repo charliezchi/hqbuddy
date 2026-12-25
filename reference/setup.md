@@ -9,6 +9,19 @@
 python build.py
 ```
 
+Before cleanup, the builder checks the installed executable in the user PATH
+registration directory with `-v`. An equal, newer or unreadable installed version
+stops the build with exit code 1. Use `python build.py --force` to reinstall or
+downgrade explicitly.
+
+On Windows, a busy executable is staged as `hqbuddy.pending.exe` beside the target.
+The build reports `[PENDING]` and a detached worker retries every two seconds for
+up to 24 hours. The project and user copies update independently. The newest
+staged build wins. Check `hqbuddy-update.log` in the affected directory and use
+`hqbuddy -v` to verify the active version. Rebuild after a timeout or reboot.
+The installed CLI announces each version once on stderr. Help, JSON and version
+queries skip the notice without consuming it.
+
 构建过程会自动安装 `hqfpga` 与 `ipcreator` 两个 AI skill，默认目标为 Kimi Code (`~/.kimi-code/skills/`)、Claude Code (`~/.claude/skills/`)、OpenCode (`~/.config/opencode/skills/`)、ZCode (`~/.zcode/skills/`) 和 Codex (`~/.agents/skills/`)。也可单独运行 `python install_skill.py --opencode` 等参数只安装到指定目标。
 
 > 构建/安装完成后首次运行 `hqbuddy -root`：有界发现会检查 PATH、固定磁盘根与常见父目录；也可用 `hqbuddy -cfg scan` / `hqbuddy -cfg add <dir>` 配置，无需先手改 JSON。
