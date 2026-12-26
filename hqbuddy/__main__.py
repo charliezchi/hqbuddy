@@ -1205,7 +1205,7 @@ def cmd_cable(args):
                 print(f"[OK] board model verified: {detected}")
     from . import jtag
 
-    with jtag.jtag_lock(version):
+    with jtag.jtag_lock(version, "-cable"):
         if any(
             a.split("=", 1)[0] in ("--sealion", "--svf", "--initFPGA", "--tcl", "--cmd")
             for a in args

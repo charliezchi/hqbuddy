@@ -62,3 +62,7 @@ hqbuddy -eco rollback --xpn $x --json
 `hqbuddy -eco script changes.tcl --xpn $x --verify --json` 执行可信 Tcl，外层管理 xpn.read、eco.init、xpn.write、eco.end。文件内自行写修改命令和必要的 eco.place、eco.route。工作目录独立，引用其他文件请用绝对路径。此入口有完整 Tcl 权限，勿执行不可信脚本。无组件或网络变化时不发布。引出信号用 `-eco probe 网络名 目标引脚 --io-type LVCMOS33 [--inv]`，工具会查封装和占用，核对 Bank 现有电压、修正新增 PIO 默认属性并强制 bitgen。支持 LVCMOS18、LVCMOS25、LVCMOS33。网表无法判断板上实际电压和外部接线，必须逐板核对后才能下载。
 
 基线不写回，修改集中在同一目录下的 *_eco.xpn。校验失败或外部改动时先排查，勿直接删清单。运行记录、压缩索引、回滚数据及失败日志位于 hq_xpn/.work。
+
+The BIN result may include IO warnings for ODT, VREF, IO_TYPE and SLEWRATE. Checks use the locally cached IO catalog for the matching tool and device. Missing entries need review. This advisory check does not verify the final payload or individual pin legality.
+
+SA5T-200 field evidence on FT122026 found ODT RTT20, RTT30, RTT40, RTT60 and RTT75 payloads identical to OFF. RTT25 and RTT50 were distinct in that sweep. VREF I45, I475, I485, I50 and I55 shared one payload group. Treat these as observations for that setup. They do not establish electrical behavior or a universal supported enum. Review the warnings even if the local catalog lists the requested value.

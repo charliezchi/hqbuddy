@@ -66,6 +66,56 @@ def routed(index):
             require(cell in index.cells, f"Net {name} references unknown component {cell}.")
 
 
+def _io_warnings(index, part):
+    """Compare known IO attributes with an existing catalog without invoking another tool."""
+    from . import ioquery
+
+    keys = {"ODT", "VREF", "IO_TYPE", "SLEWRATE"}
+    if not any(key in index.text for key in keys):
+        return []
+    seen = set()
+    for cell in index.cells:
+        fields, attrs = index.fields(cell)
+        for group in (fields, attrs):
+            seen.update((k, v) for k, v in group.items() if k in keys and v != "#OFF")
+    if not seen:
+        return []
+    warnings = set()
+    if re.match(r"SA5T-200(?:-|$)", part, re.I):
+        for name, value in seen:
+            if name == "ODT" and value in {"RTT20", "RTT30", "RTT40", "RTT60", "RTT75"}:
+                warnings.add(
+                    f"SA5T-200 ODT={value} matched the ODT=OFF payload in a field sweep. "
+                    "Verify the payload on this build before programming."
+                )
+            if name == "VREF" and value in {"I45", "I475", "I485", "I50", "I55"}:
+                warnings.add(
+                    "SA5T-200 VREF values I45/I475/I485/I50/I55 shared a payload in a field "
+                    "sweep. Catalog membership does not guarantee a distinct encoding."
+                )
+    try:
+        exe = launcher.require_hqfpga_version()["hqfpga_path"]
+        key = ioquery._cache_key(exe, part)
+        cache = json.loads((ioquery.cache_dir() / f"{key}.json").read_text(encoding="utf8"))
+        if cache["key"] != key or cache["device"] != part:
+            raise ValueError
+        allowed = {name: set() for name in keys}
+        for standards in cache["attributes"].values():
+            allowed["IO_TYPE"].update(standards)
+            for fields in standards.values():
+                for name in keys:
+                    allowed[name].update(fields.get(name, []))
+    except (OSError, KeyError, TypeError, AttributeError, ValueError):
+        warnings.add(f"No matching IO cache for {part}. Verify IO values before download.")
+        return sorted(warnings)
+    for name, value in seen:
+        if value not in allowed[name]:
+            warnings.add(
+                f"{name}={value} is not listed in the IO cache for {part}. Verify the generated BIN."
+            )
+    return sorted(warnings)
+
+
 def bitgen(work, index):
     from .downloader import read_bitstream_header
 
@@ -103,13 +153,14 @@ def bitgen(work, index):
         bytes=len(data),
         sha256=sha(data),
         source_sha256=index.key,
+        warnings=_io_warnings(index, device),
     )
 
 
 def program(path, receipt):
     version = launcher.require_hqfpga_version()
     cable = version["cable_path"]
-    with jtag.jtag_lock(version):
+    with jtag.jtag_lock(version, "-xpn2bin --dl"):
         check = subprocess.run(
             [cable, "--detect_model"], capture_output=True, text=True, errors="replace", timeout=60
         )

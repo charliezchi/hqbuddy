@@ -638,7 +638,7 @@ class DownloaderGUI(_TkBase):
         from . import jtag
 
         try:
-            with jtag.jtag_lock({"cable_path": self.cable_path}):
+            with jtag.jtag_lock({"cable_path": self.cable_path}, "downloader"):
                 # Detect per download: the board may have been swapped mid-session
                 self._log("[i] Detecting board model ...")
                 r = subprocess.run(

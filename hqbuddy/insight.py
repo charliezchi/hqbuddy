@@ -2237,7 +2237,7 @@ def run_program(proj: dict, allow_violation: bool = False) -> None:
         print("[WARN] timing-violated bitstream, --allow-violation confirmed (experimental use).")
 
     session = jtag.session_dir(proj, "program")
-    with jtag.jtag_lock(version):
+    with jtag.jtag_lock(version, "-insight -program"):
         jtag.combined_program_record(clear=True)
         # board model detection (per download: the board may have been swapped)
         try:

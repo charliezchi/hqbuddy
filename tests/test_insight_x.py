@@ -280,3 +280,295 @@ def test_plan_rejects_probe_in_above_256(tree, config):
     cfg = dict(config, drive={}, watch={f"w{i}": "top/b/u/q" for i in range(30)})
     with pytest.raises(ValueError, match="256"):
         xi.plan(tree, cfg)
+
+
+def test_joint_budget(tree, config):
+    assert xi.plan(tree, config)["budget"] == dict(
+        watch_bits=3,
+        drive_bits_in_inputs=4,
+        enable_bits=2,
+        reserved_bits=16,
+        padding_bits=0,
+        total=25,
+        limit=256,
+        remaining=231,
+    )
+
+
+def test_programmed_run_survives_new_build_and_missing_sources(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    project = tmp_path / "demo.hqprj"
+    project.touch()
+    monkeypatch.setattr(x.launcher, "require_hqfpga_version", lambda: {})
+    monkeypatch.setattr(x.jtag, "jtag_lock", lambda *_: nullcontext())
+    monkeypatch.setattr(x.jtag, "combined_program_record", lambda: "a" * 64)
+    for name in ("run_a", "run_b"):
+        folder = tmp_path / name
+        run = folder / "hq_run"
+        run.mkdir(parents=True)
+        (run / "test.bin").write_text(name)
+        (folder / "hbix_debug.hqip").write_text(name)
+        sha = x.digest(run / "test.bin")
+        manifest = run / ".build_manifest.json"
+        x.save_json(
+            manifest,
+            dict(
+                build_id=name,
+                project=str(project),
+                spec={},
+                outputs=dict(
+                    timing={}, bin="test.bin", bin_sha256=sha, vla=dict(contract_sha256=sha)
+                ),
+            ),
+        )
+        record = dict(id=name, sha256=x.digest(manifest))
+        x.save_json(folder / "accepted.json", record)
+        x.save_json(tmp_path / "current.json", record)
+        if name == "run_a":
+            x.save_json(tmp_path / "programmed.json", record)
+
+    def execute(*args):
+        return x.execute(project, tmp_path, x.arguments([*args, str(project)])[1])
+
+    status = execute("status")
+    assert status["build"] == "run_a" and status["current_build"] == "run_b" and not status["fresh"]
+    with pytest.raises(ValueError, match="Download record"):
+        execute("read")
+    with pytest.raises(ValueError, match="allow-stale"):
+        execute("program")
+    (tmp_path / "programmed.json").unlink()
+    monkeypatch.setattr(x, "program", lambda *args: dict(bin_sha256="a" * 64))
+    execute("program", "--id", "run_a", "--allow-stale")
+    assert x.load(tmp_path / "current.json")["id"] == "run_b"
+    assert execute("status")["programmed_record"]
+    monkeypatch.setattr(x, "_poll", lambda prj, *args: Path(prj).parent.name)
+    assert execute("read") == "run_a"
+    (tmp_path / "run_a" / "hbix_debug.hqip").write_text("changed")
+    with pytest.raises(ValueError, match="verification"):
+        execute("read")
+
+
+def test_polling_reuses_svf_and_retries_only_cable_errors(tmp_path, monkeypatch):
+    svf = tmp_path / "read.svf"
+    svf.write_bytes(b"read")
+    generations = []
+
+    def generate(ctx, op):
+        generations.append(op)
+        return dict(cable_path="mock"), str(tmp_path), str(svf)
+
+    replies = iter([None, "1", "1", "0"])
+
+    def play(*args, **kwargs):
+        value = next(replies)
+        if value is None:
+            raise x.jtag.CablePlaybackError(1)
+        return [value]
+
+    monkeypatch.setattr(hw, "context", lambda p: {})
+    monkeypatch.setattr(hw, "_generate", generate)
+    monkeypatch.setattr(hw.insight, "_play_svf", play)
+    monkeypatch.setattr(x.time, "sleep", lambda t: None)
+    m = dict(spec=dict(inputs=17, outputs=1, probes=[]), tag=32768)
+    opts = SimpleNamespace(repeat=2, interval_ms=200)
+    result = x._poll("demo", m, opts)
+    assert result["retries"] == 1 and len(result["samples"]) == 2
+    assert [item["retries"] for item in result["samples"]] == [1, 0]
+    assert result["prepare_ms"] >= 0 and result["samples"][0]["read_ms"] >= 0
+    assert generations == ["vio_read -bit_length 17"]
+    with pytest.raises(ValueError, match="Hardware ID"):
+        x._poll("demo", m, opts)
+
+
+def test_fractional_capture_preserves_raw_and_aliases(tmp_path):
+    from hqbuddy.vcd import iter_vcd_samples
+
+    raw = tmp_path / "raw.vcd"
+    text = (
+        "$timescale 4 .285700204ns $end\n$var wire 2 # top/probe0[1:0] $end\n"
+        "$enddefinitions $end\n$dumpvars\nb0 #\n$end\n#0\n#1\nb11 #\n#10\nbx #\n"
+    )
+    raw.write_text(text)
+    spec = dict(position=1, probes=[dict(port="probe0", alias="data", width=2)])
+    path = Path(x.describe_capture(raw, spec)["vcd"])
+    assert raw.read_text() == text
+    assert path.read_text().startswith("$timescale 1 fs $end")
+    assert list(iter_vcd_samples(path, ["data"])) == [
+        (0, {"data": "00"}),
+        (4285700, {"data": "11"}),
+        (42857002, {"data": "xx"}),
+    ]
+
+
+def test_external_bin_header_and_opt_in(tmp_path, monkeypatch):
+    from hqbuddy import downloader
+
+    project = tmp_path / "test.hqprj"
+    project.touch()
+    image = tmp_path / "test.bin"
+    image.write_bytes(b"x" * 600)
+    with pytest.raises(ValueError, match="confirm-layout"):
+        x.arguments(["program", "--bin", str(image), str(project)])
+    header = dict(size=600, design="demo", device="A", architecture="B", status="Final")
+    monkeypatch.setattr(downloader, "read_bitstream_header", lambda path: header)
+    assert x._external_bin(image, image) == x.digest(image)
+    header["status"] = "Incomplete"
+    with pytest.raises(ValueError, match="Final"):
+        x._external_bin(image, image)
+
+
+def test_write_templates_and_invalidations(tmp_path, monkeypatch):
+    exe = tmp_path / "tool.exe"
+    exe.touch()
+    ctx = dict(hqins_dir=str(tmp_path), die="demo")
+    manifest = dict(
+        build_id="run_one", outputs=dict(vla=dict(contract_sha256="abc")), spec=dict(outputs=4)
+    )
+    generated = []
+    played = []
+
+    def vendor(ctx, op, generate_only):
+        assert generate_only
+        generated.append(op)
+        if op.startswith("vio_read"):
+            return b"read"
+        bits = op.split("'b")[1].split()[0]
+        return f"SIR 8 TDI (32);\nSDR 14 TDI (243{int(bits[::-1], 2):X}) MASK (0000);\n".encode()
+
+    def play(cable, path, session):
+        played.append(Path(path).read_bytes())
+        return ["01"]
+
+    monkeypatch.setattr(hw, "context", lambda prj: ctx)
+    monkeypatch.setattr(
+        hw.launcher, "require_hqfpga_version", lambda: dict(hqfpga_path=str(exe), cable_path="mock")
+    )
+    monkeypatch.setattr(hw, "transfer", vendor)
+    monkeypatch.setattr(hw.insight, "_play_svf", play)
+    for value in [3, 7]:
+        read = hw.prepare_reader("test", 4, manifest=manifest)
+        write = hw.prepare_writer("test", manifest, value)
+        assert read() == 8
+        write()
+    assert len(generated) == 5
+    assert played == [
+        b"read",
+        b"SIR 8 TDI (32);\nSDR 14 TDI (243C) MASK (0000);\n",
+        b"read",
+        b"SIR 8 TDI (32);\nSDR 14 TDI (243E) MASK (0000);\n",
+    ]
+    (tmp_path / "vio_write_template.json").write_text("{}")
+    hw.prepare_writer("test", manifest, 1)
+    assert len(generated) == 9
+    manifest["build_id"] = "run_two"
+    hw.prepare_writer("test", manifest, 1)
+    assert len(generated) == 13
+    monkeypatch.setattr(hw, "transfer", lambda *args, **kw: b"SDR 14 TDI (2430);")
+    assert hw._verify_writer(ctx, 4) == b""
+
+
+@pytest.mark.parametrize(
+    ("observed", "error", "plays", "outcome"),
+    [
+        ([0, 3], x.jtag.CablePlaybackError, 1, True),
+        ([0, 0, 3], x.jtag.CablePlaybackError, 2, False),
+        ([0, 0, 0, 0], x.jtag.CablePlaybackError, 3, x.jtag.CablePlaybackError),
+        ([0, 0], x.jtag.CableTimeout, 1, x.jtag.CableTimeout),
+        ([0, 2], x.jtag.CablePlaybackError, 1, ValueError),
+        ([0, 3], x.jtag.CableTimeout, 1, True),
+    ],
+)
+def test_guarded_write(monkeypatch, observed, error, plays, outcome):
+    spec = dict(outputs=2, inputs=19, probes=[dict(role="drive", alias="en", width=1, offset=0)])
+    manifest = dict(spec=spec, tag=1)
+    states = iter((1 << 3) | ((v & 1) << 2) | v for v in observed)
+    calls = []
+
+    def send():
+        calls.append(1)
+        if len(calls) == 1 or outcome is x.jtag.CablePlaybackError:
+            raise error(1)
+
+    monkeypatch.setattr(hw, "prepare_reader", lambda *args, **kwargs: lambda: next(states))
+    monkeypatch.setattr(hw, "prepare_writer", lambda *args: send)
+    monkeypatch.setattr(x.time, "sleep", lambda t: None)
+    if isinstance(outcome, bool):
+        result = x._write_checked("test", manifest, ["en=1"])
+        assert result["recovered"] is outcome
+        assert result["retries"] == result["write_retries"] == plays - 1
+    else:
+        with pytest.raises(outcome):
+            x._write_checked("test", manifest, ["en=1"])
+    assert len(calls) == plays
+
+
+def test_read_timeout_is_bounded(monkeypatch):
+    calls = []
+
+    def timeout():
+        calls.append(1)
+        raise x.jtag.CableTimeout(1)
+
+    monkeypatch.setattr(x.time, "sleep", lambda t: None)
+    stats = {"retries": 0}
+    with pytest.raises(x.jtag.CableTimeout):
+        x._read_checked(timeout, {"spec": {}}, stats)
+    assert len(calls) == 2 and stats["retries"] == 1
+
+
+def test_project_contention_reports_owner_in_json(tmp_path, monkeypatch, capsys):
+    project = tmp_path / "demo.hqprj"
+    project.touch()
+    path = tmp_path / "hqins_x/session.lock"
+    monkeypatch.setattr(x.jtag, "_pid_alive", lambda pid: True)
+    with x.jtag.Lock(str(path), "insight_x", "-insight_x build"):
+        holder = json.loads(path.read_text())
+        with pytest.raises(SystemExit):
+            x.run(["read", str(project), "--json"])
+        response = json.loads(capsys.readouterr().out)
+        assert not response["ok"]
+        for field in (
+            f"holder pid={holder['pid']}",
+            "command=-insight_x build",
+            "started=",
+            "held=",
+        ):
+            assert field in response["error"]
+        assert json.loads(path.read_text()) == holder
+    assert not path.exists()
+
+
+def test_nested_jtag_lock_preserves_outer_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(x.jtag.tempfile, "gettempdir", lambda: str(tmp_path))
+    path = tmp_path / "hqbuddy/jtag.lock"
+    with x.jtag.jtag_lock({}, "-insight_x read"):
+        with x.jtag.jtag_lock({}, "SVF playback"):
+            assert json.loads(path.read_text())["command"] == "-insight_x read"
+        assert path.exists()
+    assert not path.exists()
+
+
+def test_partial_lock_is_not_stolen(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "session.lock"
+    path.write_text("{")
+    clock = iter([0, 0.1, 3.1])
+    monkeypatch.setattr(x.jtag.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(x.jtag.time, "sleep", lambda _: None)
+    with pytest.raises(SystemExit), x.jtag.Lock(str(path), "insight_x"):
+        pytest.fail("Incomplete owner record must not grant access")
+    assert "unreadable after 3s" in capsys.readouterr().out
+    assert path.read_text() == "{"
+
+
+def test_legacy_and_stale_lock(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "session.lock"
+    path.write_text(json.dumps(dict(pid=123, op="legacy", time=1)))
+    monkeypatch.setattr(x.jtag, "_pid_alive", lambda _: True)
+    with pytest.raises(SystemExit), x.jtag.Lock(str(path), "insight_x"):
+        pytest.fail("Live lock must not be reclaimed")
+    assert "command=legacy" in capsys.readouterr().out
+    monkeypatch.setattr(x.jtag, "_pid_alive", lambda _: False)
+    with x.jtag.Lock(str(path), "insight_x", "-insight_x status"):
+        assert json.loads(path.read_text())["command"] == "-insight_x status"
+    assert not path.exists()

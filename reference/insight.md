@@ -108,3 +108,11 @@ hqbuddy -wave before.vcd after.vcd
 - **文件与布局**　保留原始层次和时间戳。对于 HQWave 无法解析的 40 ns 等步长，只在临时副本里规范化单位，实际时间以底栏为准。关闭时按源路径保存布局到 `%LOCALAPPDATA%\hqbuddy\wave`，不在工程里写入副本或启动脚本。
 - **运行环境**　Windows x64，使用所选 HqFPGA 安装内的 HqInsight `hqwave2` 和 Python 3.6 运行库，通过 Windows PowerShell 加载。已验证 FT121326、FT121726。该组件是厂商内部接口，其他版本可能不兼容。已移除 GTKWave 启动流程。
 
+
+## Insight X runtime selection (4.4)
+
+Runtime commands use the last programmed manifest even after a new build or a source change. Inspect status --json to compare build and current_build. For explicit downloads use program --id run_NAME, optionally with --allow-stale for reviewed source drift. IO-only derivatives require --bin FILE --confirm-layout and --id. Confirm the layout independently before downloading. Read polling uses read --repeat N --interval-ms MS and holds the JTAG lock for all N samples. The delay starts after each read.
+
+The first write validates a local SVF template against generated reference vectors. Later writes reuse it if the run and tool match. For a failed cable exit, inspect recovered and write_retries. The CLI checks the actual drive state before any retry. It never replays a timed-out write. Batch read timing includes prepare_ms for generation and per-sample read_ms for playback, decoding and recovery. Each sample still launches a separate cable process.
+
+On contention, inspect the error for holder pid, command, started and held. Active owners fail fast. Only unreadable metadata gets a three-second grace period. External cable.exe and vendor GUI actions bypass both locks. Keep them off the board throughout a polling batch, including inter-sample delays.

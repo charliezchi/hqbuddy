@@ -1,10 +1,13 @@
 """Hardware transport for an accepted insight_x build. Caller owns the JTAG lock."""
 
+import hashlib
+import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from . import insight, jtag, launcher
-from .native import digest, require
+from .native import digest, require, save_json
 
 
 def bitstream(folder, m):
@@ -134,7 +137,7 @@ def context(prj):
     )
 
 
-def transfer(ctx, op, generate_only=False):
+def _generate(ctx, op):
     version = launcher.require_hqfpga_version()
     name = op.split()[0]
     log = jtag.session_dir(ctx, name)
@@ -145,6 +148,11 @@ def transfer(ctx, op, generate_only=False):
         "insight.svf_generator.write",
     ]
     insight._run_hqfpga_cmds(version["hqfpga_path"], cmds, cwd=log)
+    return version, log, path
+
+
+def transfer(ctx, op, generate_only=False):
+    version, log, path = _generate(ctx, op)
     if generate_only:
         return Path(path).read_bytes()
     return insight._play_svf(version["cable_path"], path, session=log)
@@ -153,11 +161,37 @@ def transfer(ctx, op, generate_only=False):
 def read(prj, m):
     width = m["spec"]["inputs"]
     tdo = transfer(context(prj), f"vio_read -bit_length {width}")
+    return _decode_read(width, tdo)
+
+
+def _decode_read(width, tdo):
     vals = [v for v in tdo if v and re.fullmatch("[0-9a-fA-F]+", v)]
     require(vals, "No VIO readback data obtained; check the download and JTAG.")
     raw = int(vals[-1], 16)
     require(raw < 1 << width, "VIO readback value exceeds expected width.")
     return int(f"{raw:0{width}b}"[::-1], 2)
+
+
+def prepare_reader(prj: str, width: int, *, manifest: dict | None = None) -> Callable[[], int]:
+    """Reuse one vendor-generated read command within a locked polling session."""
+    ctx = context(prj)
+    op = f"vio_read -bit_length {width}"
+    if manifest is None:
+        version, log, path = _generate(ctx, op)
+    else:
+        version = launcher.require_hqfpga_version()
+        data = _template(ctx, manifest, width, version["hqfpga_path"], "read")
+        require(data, "Empty VIO read command.")
+        log = jtag.session_dir(ctx, "vio_read")
+        path = str(Path(log) / "vio_read.svf")
+        Path(path).write_bytes(data)
+    require(Path(path).stat().st_size, "Empty VIO read command.")
+    cable = version["cable_path"]
+
+    def replay() -> int:
+        return _decode_read(width, insight._play_svf(cable, str(path), session=log))
+
+    return replay
 
 
 def write_op(width, value):
@@ -170,6 +204,93 @@ def write_op(width, value):
 
 def write(prj, m, value):
     transfer(context(prj), write_op(m["spec"]["outputs"], value))
+
+
+_TDI = re.compile(rb"(?im)^[ \t]*SDR\s+(\d+)\s+TDI\s*\(([0-9a-f]+)\)[^;]*;")
+
+
+def _patch_write(zero: bytes, width: int, value: int) -> bytes:
+    """Patch the low, reversed VIO field only in a verified joint frame."""
+    bits = int(f"{value:0{width}b}"[::-1], 2)
+
+    def replace(match):
+        if int(match[1]) != width + 10:
+            return match[0]
+        word = int(match[2], 16)
+        if word >= 1 << (width + 10) or word & ((1 << width) - 1):
+            return match[0]
+        digits = f"{word | bits:0{len(match[2])}X}".encode()
+        start = match.start(2) - match.start()
+        return match[0][:start] + digits + match[0][start + len(match[2]) :]
+
+    return _TDI.sub(replace, zero)
+
+
+def _template(ctx: dict, m: dict, width: int, exe: str, action: str) -> bytes | None:
+    """Accept the patch rule only after exact comparison with vendor outputs."""
+    cache = Path(ctx["hqins_dir"]) / f"vio_{action}_template.json"
+    key = [
+        1,
+        action,
+        m["build_id"],
+        m["outputs"]["vla"]["contract_sha256"],
+        ctx["die"],
+        width,
+        exe,
+        Path(exe).stat().st_mtime_ns,
+    ]
+    try:
+        record = json.loads(cache.read_text(encoding="utf8"))
+        data = bytes.fromhex(record["data"])
+        if record["key"] == key and hashlib.sha256(data).hexdigest() == record["sha256"]:
+            return data or None
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+
+    if action == "read":
+        data = transfer(ctx, f"vio_read -bit_length {width}", generate_only=True)
+        require(data, "Empty VIO read command.")
+    else:
+        data = _verify_writer(ctx, width)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    save_json(cache, dict(key=key, data=data.hex(), sha256=hashlib.sha256(data).hexdigest()))
+    return data or None
+
+
+def _verify_writer(ctx: dict, width: int) -> bytes:
+    def generate(value):
+        return transfer(ctx, write_op(width, value), generate_only=True)
+
+    zero = generate(0)
+    # Give each bit a distinct signature across the test vectors.
+    patterns = [(1 << width) - 1]
+    for shift in range((width - 1).bit_length()):
+        patterns.append(sum(1 << bit for bit in range(width) if bit & (1 << shift)))
+    for value in patterns:
+        patched = _patch_write(zero, width, value)
+        if not zero or patched == zero or patched != generate(value):
+            return b""
+    return zero
+
+
+def prepare_writer(prj: str, m: dict, value: int) -> Callable[[], None]:
+    """Prepare one concrete write for guarded playback under the caller's JTAG lock."""
+    ctx = context(prj)
+    width = m["spec"]["outputs"]
+    op = write_op(width, value)
+    version = launcher.require_hqfpga_version()
+    zero = _template(ctx, m, width, version["hqfpga_path"], "write")
+    if zero is None:
+        version, log, path = _generate(ctx, op)
+    else:
+        log = jtag.session_dir(ctx, "vio_write")
+        path = str(Path(log) / "vio_write.svf")
+        Path(path).write_bytes(_patch_write(zero, width, value))
+
+    def replay() -> None:
+        insight._play_svf(version["cable_path"], path, session=log)
+
+    return replay
 
 
 def session(prj, m):

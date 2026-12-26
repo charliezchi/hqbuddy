@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.3.0
+4.4.2
 
 ## Agent 波形调试
 
@@ -134,6 +134,14 @@ hqbuddy -heatmap -no_open demo.xpn      :: 另有 -floorplan / -routing / -ffloc
 - 加密 STAR 模型能力：`preload_capability` 仅在模型 SHA-256 精确匹配已核验版本时报告片内 16 KiB SRAM0 的公开 BIST 探针能力（`public_sram_bist`，专用测试环境使用）；未知、缺失、不可读或内容变化的模型一律为不可用，通用 `--mode firmware` 仍返回 `PRELOAD_UNAVAILABLE`/exit 3，不开放任意 BIN 加载，也不自动降级 smoke。
 - 仿真注意事项：`hqbuddy -soc sim --mode smoke` 默认使用 `+notimingchecks` 且明确报告 `timing_checked=false`；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型校验（已核验模型的功能宏适用范围见 `reference/soc.md`、`skills/hqfpga/references/modelsim.md`）。
 - 在线调试：`hqbuddy -insight ...`（初始化、选信号、触发、抓波、插桩实现）与 `hqbuddy -insight_x <status|ls|plan|build|program|read|write|release|trig|capture>`。
+  - `-insight_x status --json` 的 `build` 优先指向上次下载的版本，`current_build` 是最新构建。源码或全局配置过期不再阻断已下载版本的读写与抓波。下载记录不能证明板上内容，操作前仍核对记录和硬件 ID。
+  - `-insight_x read --repeat 50 --interval-ms 200 --json` 整批持有工程锁和 JTAG 锁，包括采样间隔、重试和回退等待。总耗时约为准备时间、49 次间隔（9.8 秒）与各次读取耗时之和。读取播放非零退出最多重试两次，超时最多补读一次。
+  - 遇到存活的持锁进程立即报错，查看 `holder pid`、`command`、`started` 和 `held`，等该命令结束后重试。锁记录暂时不可读时最多等 3 秒。请勿删除活动锁。外部 `cable.exe` 和厂商 GUI 不遵守这些锁，同一板卡上不要与活动调试会话混用。
+  - `write` 首次使用厂商生成的多组向量离线核对模板，匹配后缓存，格式不支持则回退到逐次生成。播放失败后先读回核对，目标已生效时不重放。只有非零退出且仍为原向量才最多重试两次。超时不重写。成功结果中 `retries` 包含读回重试，`write_retries` 只计重写，`recovered` 表示通过读回确认了异常退出的写入。
+  - `program --id run_xxx` 下载有验收索引的历史版本，不改变最新构建。仅在确认源码漂移可接受时加 `--allow-stale`。对同一构建仅修改 IO 的衍生文件，可再加 `--bin file.bin --confirm-layout`。此操作会重新下载，须自行确认调试逻辑和探针布局未变。文件头和硬件 ID 无法证明完整布局一致。
+  - `plan` 的 `budget` 给出 256 位余量。输出位数为各驱动位宽加每路一位使能，至少一位。输入总数为观察位、驱动回读位、输出位及 16 位硬件 ID 之和。驱动仅支持子模块完整输入端口，内部信号可通过专用子模块输入引出。
+  - `-xpn2bin` 根据本机已有的匹配器件 IO 缓存提示未收录的属性值，缺少缓存时提示手动核对。该提示不能证明最终编码生效。
+  - SA5T-200 现场对照中，ODT 的 RTT20、RTT30、RTT40、RTT60、RTT75 与 OFF 载荷相同，RTT25、RTT50 则可区分。VREF 的 I45、I475、I485、I50、I55 也曾共用一种载荷。工具会独立提示这些等价风险，实际编码需按器件和工具版本核实。
 - 底层执行：`hqbuddy -cmd <script.tcl>`、`hqbuddy -cmd -e "<tcl>" [-q]`、`hqbuddy -serv [-f file.tcl]`；线缆工具 `-cable`。
 - 下载器 `hqbuddy -dl` 递归扫描当前目录的 XiST 位流，默认显示 BIN，可切换到 BIT。点 **Rescan** 刷新文件，点 **Detect & Filter** 通过 cable 读取并筛选型号，点型号按钮取消筛选。搜索框可按路径、设计名或器件进一步筛选。相同型号可能对应不同板卡和引脚布局，请核对板卡版本。双击文件或点 **Download Selected** 会重新检测型号并开始下载，双击备注列可编辑备注。
   - 型号筛选和下载前校验会区分器件修订版：`SA5T-100-D0A2` 对应 `SA100K_A2`，`SA5T-100-D0` 对应 `SA100K`。

@@ -153,6 +153,20 @@ def _resolve(signals: dict, key: str) -> str:
     return matches[0]
 
 
+def iter_vcd_samples(
+    path: str | Path, signals: list[str]
+) -> Iterator[tuple[int, dict[str, str | None]]]:
+    """Yield settled tick and binary values keyed by requested names, including X/Z."""
+    with Path(path).open(encoding="utf-8-sig") as stream:
+        tokens = (token for line in stream for token in line.split())
+        declarations, _ = _header(tokens)
+        selected = {key: declarations[_resolve(declarations, key)] for key in signals}
+        values = {}
+        for tick, delta in _frames(tokens, dict(selected.values())):
+            values.update(delta)
+            yield tick, {key: values.get(code) for key, (code, _) in selected.items()}
+
+
 def _select(a: argparse.Namespace, signals: dict) -> tuple[list, list, str | None]:
     names, tests = [], []
 

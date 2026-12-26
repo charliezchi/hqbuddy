@@ -350,3 +350,48 @@ def test_vendor_failure_with_success_marker(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="log"):
         xpn2bin.vendor(tmp_path, "noop", {})
     assert (tmp_path / "last_failure.log").exists()
+
+
+def test_unknown_io_value_warning_uses_cache_only(tmp_path, monkeypatch):
+    from hqbuddy import ioquery
+
+    monkeypatch.setattr(ioquery.launcher, "require_hqfpga_version", lambda: {"hqfpga_path": "mock"})
+    monkeypatch.setattr(ioquery, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(ioquery, "_cache_key", lambda *args: "cache")
+    (tmp_path / "cache.json").write_text(
+        json.dumps(
+            dict(
+                key="cache",
+                device="part",
+                attributes={"INPUT": {"SSTL": {"ODT": ["OFF"], "SLEWRATE": ["SLOW"]}}},
+            )
+        )
+    )
+    index = Index(DATA.replace(b"A5LUT:#OFF", b"ODT:TYPO"))
+    assert "ODT=TYPO" in xpn2bin._io_warnings(index, "part")[0]
+    assert not xpn2bin._io_warnings(Index(DATA.replace(b"A5LUT:#OFF", b"ODT:OFF")), "part")
+
+
+def test_sa5t_payload_warning_independent_of_catalog(monkeypatch, tmp_path):
+    from hqbuddy import ioquery
+
+    monkeypatch.setattr(ioquery.launcher, "require_hqfpga_version", lambda: {"hqfpga_path": "mock"})
+    monkeypatch.setattr(ioquery, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(ioquery, "_cache_key", lambda *args: "cache")
+    index = Index(DATA.replace(b"A5LUT:#OFF", b"ODT:RTT40").replace(b"A6LUT:#OFF", b"VREF:I475"))
+    part = "SA5T-200-D0-7H676CI"
+    for present in (False, True):
+        if present:
+            (tmp_path / "cache.json").write_text(
+                json.dumps(
+                    dict(
+                        key="cache",
+                        device=part,
+                        attributes={"INPUT": {"SSTL": {"ODT": ["RTT40"], "VREF": ["I475"]}}},
+                    )
+                )
+            )
+        warnings = xpn2bin._io_warnings(index, part)
+        assert any("ODT=OFF" in message for message in warnings)
+        assert any("shared a payload" in message for message in warnings)
+    assert not any("payload" in message for message in xpn2bin._io_warnings(index, "SA5T-100"))

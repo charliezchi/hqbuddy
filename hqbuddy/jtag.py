@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from threading import local
 
 
@@ -29,48 +30,71 @@ def _pid_alive(pid: int) -> bool:
     try:
         kernel32 = ctypes.windll.kernel32
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32.OpenProcess.restype = ctypes.c_void_p
         h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not h:
-            return False
-        kernel32.CloseHandle(h)
+            # Access denied is not evidence that the holder exited.
+            return kernel32.GetLastError() != 87  # ERROR_INVALID_PARAMETER
+        kernel32.CloseHandle(ctypes.c_void_p(h))
         return True
     except Exception:
         return True  # cannot tell: be conservative, never steal
 
 
 class Lock:
-    def __init__(self, path: str, op: str):
+    def __init__(self, path: str, op: str, command: str | None = None):
         self.path = path
         self.op = op
+        self.command = command or op
         self.acquired = False
 
     def __enter__(self):
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        payload = json.dumps({"pid": os.getpid(), "op": self.op, "time": time.time()}).encode()
-        deadline = time.time() + 0  # single attempt; stale handled below
+        deadline = time.monotonic() + 3
         while True:
             try:
                 fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, payload)
-                os.close(fd)
-                self.acquired = True
-                return self
             except FileExistsError:
                 pass
+            else:
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    json.dump(
+                        dict(pid=os.getpid(), op=self.op, command=self.command, time=time.time()),
+                        stream,
+                    )
+                self.acquired = True
+                return self
             try:
-                holder = json.load(open(self.path, "r", encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                holder = {}
-            pid = holder.get("pid")
-            age = time.time() - holder.get("time", 0)
-            if pid and _pid_alive(pid):
-                print(f"Error: {self.op} lock is held: {self.path}")
+                with open(self.path, encoding="utf-8") as stream:
+                    holder = json.load(stream)
+                pid = holder["pid"]
+                if type(pid) is not int or not 0 < pid <= 0xFFFFFFFF:
+                    raise ValueError("Invalid holder PID")
+            except (OSError, ValueError, KeyError, TypeError):
+                # Another process can still be publishing the record.
+                if time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    continue
                 print(
-                    f"       holder pid={pid} ({age:.0f}s ago, op={holder.get('op')}) is still alive--"
-                    "wait for it to finish or delete the lock file manually."
+                    f"Error: {self.op} lock metadata unreadable after 3s: {self.path}. "
+                    "Check the owner before retrying."
                 )
                 sys.exit(1)
-            # dead holder or corrupt lock: reclaim
+            if _pid_alive(pid):
+                command = holder.get("command") or holder.get("op") or "unknown"
+                try:
+                    timestamp = float(holder["time"])
+                    start = (
+                        datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds")
+                    )
+                    age = f"{max(0, time.time() - timestamp):.1f}s"
+                except (KeyError, OSError, OverflowError, ValueError, TypeError):
+                    start = age = "unknown"
+                print(
+                    f"Error: {self.op} lock is held: {self.path}. holder pid={pid} "
+                    f"command={command} started={start} held={age}. Wait for it to finish."
+                )
+                sys.exit(1)
             print(
                 f"Warning: reclaiming stale {self.op} lock (pid={pid} no longer exists): {self.path}"
             )
@@ -78,10 +102,9 @@ class Lock:
                 os.unlink(self.path)
             except OSError:
                 pass
-            if time.time() > deadline + 3:
+            if time.monotonic() >= deadline:
                 print(f"Error: cannot reclaim {self.op} lock: {self.path}")
                 sys.exit(1)
-            deadline = time.time()
             time.sleep(0.2)
 
     def __exit__(self, *exc):
@@ -101,13 +124,13 @@ _jtag_owner = local()
 
 
 @contextmanager
-def jtag_lock(version: dict):
+def jtag_lock(version: dict, command: str | None = None):
     """Serialize the entire transaction, including nested SVF calls."""
     if getattr(_jtag_owner, "held", False):
         yield
         return
     directory = os.path.join(tempfile.gettempdir(), "hqbuddy")
-    with Lock(os.path.join(directory, "jtag.lock"), "jtag"):
+    with Lock(os.path.join(directory, "jtag.lock"), "jtag", command):
         _jtag_owner.held = True
         try:
             yield
@@ -160,6 +183,14 @@ def _log(session: str | None, name: str, text: str) -> None:
         pass
 
 
+class CablePlaybackError(SystemExit):
+    """Nonzero cable exit, distinct from stale data and timeouts."""
+
+
+class CableTimeout(SystemExit):
+    """Playback timed out with an unknown device state."""
+
+
 def play_svf(
     cable_exe: str,
     svf_path: str,
@@ -175,7 +206,7 @@ def play_svf(
     and inspected.  A svf.log that was not refreshed by THIS play aborts the
     capture — the TDO values would be stale garbage from another process."""
     started = time.time()
-    with jtag_lock({"cable_path": cable_exe}):
+    with jtag_lock({"cable_path": cable_exe}, "SVF playback"):
         log_path = os.path.join(os.path.dirname(cable_exe), "svf.log")
         _log(session, "transactions.log", f"=== {label} {time.strftime('%H:%M:%S')} svf={svf_path}")
         try:
@@ -192,7 +223,7 @@ def play_svf(
                 f"Error: cable.exe timed out playing SVF ({timeout}s)--JTAG connection or board state abnormal."
             )
             print(f"       Session log: {session or '(no session directory)'}")
-            sys.exit(1)
+            raise CableTimeout(1)
         out = (proc.stdout or "") + (proc.stderr or "")
         _log(session, "transactions.log", f"exit={proc.returncode}")
         _log(session, "transactions.log", out)
@@ -201,7 +232,7 @@ def play_svf(
             print(f"Error: cable.exe failed to play SVF (code {proc.returncode}).")
             for ln in out.splitlines()[-15:]:
                 print("  " + ln)
-            sys.exit(1)
+            raise CablePlaybackError(1)
         try:
             log_mtime = os.path.getmtime(log_path)
         except OSError:

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from decimal import Decimal
 from pathlib import Path
 
 from . import buildman, device, insight, jtag, launcher, projectfile, stageflow
@@ -250,7 +251,9 @@ def build(project, root, config, version, folder, dry=False):
     )
     path = folder / "hq_run/.build_manifest.json"
     save_json(path, manifest)
-    save_json(root / "current.json", dict(id=build_id, sha256=digest(path)))
+    record = dict(id=build_id, sha256=digest(path))
+    save_json(folder / "accepted.json", record)
+    save_json(root / "current.json", record)
     return dict(build=build_id, bin=out["bin"], timing=out.get("timing"), spec=spec)
 
 
@@ -263,6 +266,57 @@ def current(root, index="current.json"):
     manifest = load(path)
     require(manifest["build_id"] == folder.name, "Build ID mismatch.")
     return folder, manifest
+
+
+def _select_run(root, opts):
+    if opts.command == "program":
+        if not opts.id:
+            return current(root)
+        require(re.fullmatch(r"run_\w+", opts.id), "Invalid run ID.")
+        for index in ("current.json", "programmed.json", f"{opts.id}/accepted.json"):
+            if (root / index).exists() and load(root / index)["id"] == opts.id:
+                return current(root, index)
+        raise ValueError("No verified manifest index for this run. Rebuild before programming.")
+    if (root / "programmed.json").exists():
+        folder, manifest = current(root, "programmed.json")
+        record = load(root / "programmed.json")
+        out = manifest["outputs"]
+        contract = out["vla"]["contract_sha256"]
+        require(
+            record.get("contract_sha256", contract) == contract, "Programmed contract mismatch."
+        )
+        if "bin_sha256" in record:
+            require(re.fullmatch("[0-9a-f]{64}", record["bin_sha256"]), "Invalid BIN digest.")
+            manifest = dict(manifest, programmed_bin=record["bin_sha256"])
+        return folder, manifest
+    return current(root)
+
+
+def _fresh(project, root, version, m):
+    try:
+        return fresh_build(project, version, load(root / "config.json"), m)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _external_bin(path, base):
+    from .downloader import read_bitstream_header
+
+    candidate = read_bitstream_header(str(path))
+    original = read_bitstream_header(str(base))
+    require(
+        path.suffix.lower() == ".bin"
+        and original
+        and candidate
+        and candidate["size"] > 512
+        and candidate["status"].startswith("Final")
+        and all(
+            original[k] and original[k] == candidate[k]
+            for k in ("design", "device", "architecture")
+        ),
+        "Expected a Final BIN matching the accepted design, device and architecture.",
+    )
+    return digest(path)
 
 
 def decode(spec, raw, tag):
@@ -332,7 +386,7 @@ def board_package_matches(part: str, detect_text: str) -> bool:
     return part_size.group(1) in size_tokens
 
 
-def program(prj, m, version, allow):
+def program(prj, m, version, allow, image=None):
     check = subprocess.run(
         [version["cable_path"], "--detect_model"],
         capture_output=True,
@@ -353,12 +407,14 @@ def program(prj, m, version, allow):
         allow or (timing["setup_met"] and timing["hold_met"]),
         "Timing is not met; experimental download requires --allow-violation.",
     )
+    base = hw.bitstream(Path(prj).parent, m)
+    actual = _external_bin(image, base) if image else out["bin_sha256"]
     jtag.combined_program_record(clear=True)
     proc = subprocess.run(
         [
             version["cable_path"],
             "--sealion",
-            str(hw.bitstream(Path(prj).parent, m)),
+            str(image or base),
             "--model",
             model[1],
             "--Burst",
@@ -373,14 +429,21 @@ def program(prj, m, version, allow):
         proc.returncode == 0 and "Task completed." in log and not _ERROR_RE.search(log),
         f"Download failed.{log[-600:]}",
     )
+    if image:
+        require(digest(image) == actual, "External BIN changed during download.")
+        sample(prj, m)
     result = set_vector(prj, m, 0)
-    jtag.combined_program_record(out["bin_sha256"])
+    jtag.combined_program_record(actual)
+    result["bin_sha256"] = actual
     return result
 
 
 def set_vector(prj, m, value):
     hw.write(prj, m, value)
-    result = sample(prj, m)
+    return _verify_vector(sample(prj, m), value)
+
+
+def _verify_vector(result, value):
     require(
         result["vector"] == value,
         "VIO readback does not match write; check the sampling clock and run release.",
@@ -413,9 +476,20 @@ def describe_capture(path, spec):
     seen, codes, latest, counts, unknown = set(), {}, {}, {}, {}
     values = {}
     samples = 0
+    scale = None
     target = path.with_name("signals.vcd")
     with path.open(encoding="utf8") as src, target.open("w", encoding="utf8") as out:
         for line in src:
+            period = re.fullmatch(
+                r"\s*\$timescale\s+(\d+(?:\s*\.\d+)?)\s*([munpf]?s)\s+\$end\s*", line
+            )
+            if period and "." in period[1]:
+                unit = {"s": 15, "ms": 12, "us": 9, "ns": 6, "ps": 3, "fs": 0}[period[2]]
+                scale = Decimal("".join(period[1].split())) * 10**unit
+                require(scale >= 1, "VCD period is below one femtosecond.")
+                line = "$timescale 1 fs $end\n"
+            elif scale and re.fullmatch(r"#\d+\s*", line):
+                line = f"#{round(int(line[1:]) * scale)}\n"
             cols = line.split()
             if line.startswith("$var ") and len(cols) >= 6:
                 pin = labels.get(cols[4].split("/")[-1].split("[")[0])
@@ -505,6 +579,72 @@ def capture(prj, m, folder, opts, before):
     return result
 
 
+def _read_checked(reader, m, stats):
+    for attempt in range(3):
+        try:
+            return decode(m["spec"], reader(), m["tag"])
+        except (jtag.CablePlaybackError, jtag.CableTimeout) as exc:
+            if attempt >= (1 if isinstance(exc, jtag.CableTimeout) else 2):
+                raise
+            stats["retries"] += 1
+            time.sleep(0.1 * (attempt + 1))
+
+
+def _write_checked(prj, m, assignments):
+    reader = hw.prepare_reader(prj, m["spec"]["inputs"], manifest=m)
+    stats = dict(retries=0, write_retries=0)
+    initial = _read_checked(reader, m, stats)["vector"]
+    target = update(m["spec"], initial, assignments)
+    writer = hw.prepare_writer(prj, m, target)
+    for attempt in range(3):
+        try:
+            writer()
+        except (jtag.CablePlaybackError, jtag.CableTimeout) as exc:
+            time.sleep(0.1 * (attempt + 1))
+            observed = _read_checked(reader, m, stats)
+            if observed["vector"] == target:
+                return dict(_verify_vector(observed, target), recovered=True, **stats)
+            require(
+                observed["vector"] == initial, "Unexpected drive state. Inspect before retrying."
+            )
+            if isinstance(exc, jtag.CableTimeout) or attempt == 2:
+                raise
+            stats["retries"] += 1
+            stats["write_retries"] += 1
+            continue
+        return dict(
+            _verify_vector(_read_checked(reader, m, stats), target), recovered=False, **stats
+        )
+
+
+def _poll(prj, m, opts):
+    prepared = time.monotonic()
+    reader = hw.prepare_reader(prj, m["spec"]["inputs"])
+    samples = []
+    stats = dict(retries=0)
+    start = time.monotonic()
+    stats["prepare_ms"] = round((start - prepared) * 1000)
+    for i in range(opts.repeat):
+        if i:
+            time.sleep(opts.interval_ms / 1000)
+        tick = time.monotonic()
+        attempts = stats["retries"]
+        decoded = _read_checked(reader, m, stats)
+        end = time.monotonic()
+        read_ms = round((end - tick) * 1000)
+        if opts.repeat == 1:
+            return dict(decoded, read_ms=read_ms, **stats)
+        samples.append(
+            dict(
+                decoded,
+                elapsed_ms=round((end - start) * 1000),
+                read_ms=read_ms,
+                retries=stats["retries"] - attempts,
+            )
+        )
+    return dict(samples=samples, **stats)
+
+
 def runtime(project, folder, m, version, opts):
     hw.verify(folder, m)
     prj = str(folder / project.name)
@@ -513,18 +653,28 @@ def runtime(project, folder, m, version, opts):
         session = hw.session(prj, m)
         trigger(session, m["spec"], opts.expr)
         return {"trigger": opts.expr}
-    with jtag.jtag_lock(version):
+    with jtag.jtag_lock(version, f"-insight_x {cmd}"):
         if cmd == "program":
-            return program(prj, m, version, opts.allow_violation)
+            result = program(prj, m, version, opts.allow_violation, opts.bin)
+            record = dict(
+                id=folder.name,
+                sha256=digest(folder / "hq_run/.build_manifest.json"),
+                bin_sha256=result["bin_sha256"],
+                contract_sha256=m["outputs"]["vla"]["contract_sha256"],
+            )
+            save_json(folder.parent / "programmed.json", record)
+            return dict(result, build=folder.name)
         require(
-            jtag.combined_program_record() == m["outputs"]["bin_sha256"],
+            jtag.combined_program_record() == m.get("programmed_bin", m["outputs"]["bin_sha256"]),
             "Download record does not match; run program first.",
         )
-        before = sample(prj, m)
         if cmd == "read":
-            return before
-        if cmd in ("write", "release"):
-            word = update(m["spec"], before["vector"], opts.values, cmd == "release")
+            return _poll(prj, m, opts)
+        if cmd == "write":
+            return _write_checked(prj, m, opts.values)
+        before = sample(prj, m)
+        if cmd == "release":
+            word = update(m["spec"], before["vector"], opts.values, True)
             return set_vector(prj, m, word)
         return capture(prj, m, folder, opts, before)
 
@@ -542,6 +692,15 @@ def build_parser() -> Parser:
     parser = Parser(
         prog="hqbuddy -insight_x",
         allow_abbrev=False,
+        epilog=(
+            "Batch reads hold project and JTAG locks for the entire poll including delays. "
+            "External cable.exe bypasses both locks. Do not mix with active sessions. "
+            "Runtime uses the last programmed run. Use program --id RUN --allow-stale for source drift. "
+            "For IO-only derivatives add --bin FILE --confirm-layout. Read polling: read --repeat 50 --interval-ms 200. "
+            "Write checks readback before retrying nonzero cable exits. Timeouts never replay writes. "
+            "Drive full submodule inputs only. Use a helper module for overrides. "
+            "VIO inputs = watch + drive + max(1, drive + enables) + 16, limit 256."
+        ),
         description="Standalone joint debug; append project.hqprj and --json to any command.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -565,10 +724,19 @@ def build_parser() -> Parser:
             p.add_argument("--" + role, metavar="NAME=PATH", action="append", default=[])
         if cmd == "build":
             p.add_argument("--rebuild", action="store_true")
-    sub.add_parser("program", help="Verify and download bitstream").add_argument(
-        "--allow-violation", action="store_true"
+    p = sub.add_parser("program", help="Verify and download bitstream")
+    p.add_argument("--allow-violation", action="store_true")
+    p.add_argument("--id", help="Accepted run ID")
+    p.add_argument("--allow-stale", action="store_true", help="Ignore source drift for --id")
+    p.add_argument("--bin", type=Path, help="IO-only derivative of --id")
+    p.add_argument(
+        "--confirm-layout",
+        action="store_true",
+        help="Assert unchanged debug logic and probe layout",
     )
-    sub.add_parser("read", help="Read back all signals and drive state")
+    p = sub.add_parser("read", help="Read back all signals and drive state")
+    p.add_argument("--repeat", type=int, default=1)
+    p.add_argument("--interval-ms", type=int, default=200)
     sub.add_parser("write", help="Take over specified inputs").add_argument(
         "values", nargs="+", metavar="NAME=VALUE"
     )
@@ -602,6 +770,18 @@ def arguments(argv):
     require(len(projects) <= 1, "Only one project may be specified.")
     args = [a for a in argv if a not in projects and a != "--json"]
     opts = parser.parse_args(args or ["status"])
+    if opts.command == "program":
+        require(not opts.allow_stale or opts.id, "--allow-stale requires --id.")
+        require(
+            (not opts.bin and not opts.confirm_layout)
+            or (opts.bin and opts.id and opts.confirm_layout),
+            "External BIN requires --id RUN --bin FILE --confirm-layout.",
+        )
+    if opts.command == "read":
+        require(
+            1 <= opts.repeat <= 1000 and 0 <= opts.interval_ms <= 60000,
+            "Expected --repeat 1..1000 and --interval-ms 0..60000.",
+        )
     if opts.command == "capture":
         require(opts.timeout > 0, "Timeout must be positive.")
     if not projects:
@@ -667,31 +847,34 @@ def execute(project, root, opts):
             result = build(project, root, config, version, folder)
         save_json(root / "config.json", config)
         return result
-    if not index.exists():
+    if (
+        not index.exists()
+        and not (root / "programmed.json").exists()
+        and not getattr(opts, "id", None)
+    ):
         require(cmd == "status", "No accepted build yet; run build first.")
         return dict(build=None, next="build")
-    if cmd == "release" and (root / "programmed.json").exists():
-        folder, m = current(root, "programmed.json")
-    else:
-        folder, m = current(root)
+    folder, m = _select_run(root, opts)
     require(m["project"] == str(project), "This build belongs to another project; rebuild.")
-    if cmd == "release":
-        return runtime(project, folder, m, version, opts)
-    fresh = fresh_build(project, version, load(root / "config.json"), m)
     if cmd == "status":
         hw.verify(folder, m)
+        actual = m.get("programmed_bin", m["outputs"]["bin_sha256"])
         return dict(
             build=folder.name,
-            fresh=fresh,
+            current_build=load(index)["id"] if index.exists() else None,
+            fresh=_fresh(project, root, version, m),
             spec=m["spec"],
             timing=m["outputs"]["timing"],
-            programmed_record=jtag.combined_program_record() == m["outputs"]["bin_sha256"],
+            bin_sha256=actual,
+            contract_sha256=m["outputs"]["vla"]["contract_sha256"],
+            programmed_record=jtag.combined_program_record() == actual,
         )
-    require(fresh, "Design, tool or debug configuration changed; rebuild and program.")
-    result = runtime(project, folder, m, version, opts)
-    if cmd == "program":
-        save_json(root / "programmed.json", load(index))
-    return result
+    if cmd == "program" and not opts.allow_stale:
+        require(
+            _fresh(project, root, version, m),
+            f"Sources or configuration changed. Rebuild or explicitly program --id {folder.name} --allow-stale.",
+        )
+    return runtime(project, folder, m, version, opts)
 
 
 def run(argv):
@@ -711,8 +894,16 @@ def run(argv):
         ) as stream:
             log = Path(stream.name)
             with contextlib.redirect_stdout(stream), contextlib.redirect_stderr(stream):
-                with jtag.Lock(str(root / "session.lock"), "insight_x"):
+                with jtag.Lock(
+                    str(root / "session.lock"), "insight_x", f"-insight_x {opts.command}"
+                ):
                     result = execute(project, root, opts)
+                if opts.command == "read":
+                    print(f"[OK] Samples={opts.repeat} retries={result['retries']}")
+                if opts.command == "write":
+                    print(
+                        f"[OK] Write retries={result['write_retries']} recovered={result['recovered']}"
+                    )
         response = dict(ok=True, command=opts.command, result=result, log=str(log))
     except (
         OSError,
@@ -731,7 +922,7 @@ def run(argv):
                 (s for s in reversed(lines) if s.startswith("Error:")), None
             ) or "\n".join(lines[-4:])
         code = "trigger_timeout" if _TIMEOUT_TEXT in message else "operation_failed"
-        if isinstance(exc, subprocess.TimeoutExpired):
+        if isinstance(exc, (subprocess.TimeoutExpired, jtag.CableTimeout)):
             code = "tool_timeout"
         message = message.removeprefix("Error:").strip().replace(_FORCE_HINT, _FORCE_HINT_FIXED)
         response = dict(ok=False, code=code, error=message, log=str(log) if log else None)

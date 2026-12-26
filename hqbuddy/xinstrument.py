@@ -115,10 +115,22 @@ def plan(tree, config):
     require(probes, "Specify at least one watch or drive.")
     outputs = max(bits, 1)
     inputs = sum(p["width"] for p in probes) + outputs + 16
+    drives = [p for p in probes if p["role"] == "drive"]
+    drive = sum(p["width"] for p in drives)
+    budget = dict(
+        watch_bits=inputs - outputs - 16 - drive,
+        drive_bits_in_inputs=2 * drive,
+        enable_bits=len(drives),
+        reserved_bits=16,
+        padding_bits=int(not drives),
+        total=inputs,
+        limit=256,
+        remaining=256 - inputs,
+    )
     require(
         inputs <= 256,
         f"VIO probe_in width {inputs} exceeds the joint IP generator limit of 256 bits; "
-        "use bit slices on wide watch signals or reduce probe count.",
+        f"{budget}. Use bit slices on wide watch signals or reduce probe count.",
     )
     return dict(
         clock=clock,
@@ -128,6 +140,7 @@ def plan(tree, config):
         probes=probes,
         outputs=outputs,
         inputs=inputs,
+        budget=budget,
     )
 
 

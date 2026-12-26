@@ -30,3 +30,21 @@ hqbuddy -insight_x read --json
 从 result.values 读实际状态，从 result.active 查持续接管。临时赋值在布防前生效，成功或触发超时后恢复原向量。超时返回 trigger_timeout。看 VCD、unknown_samples 和 marker，溢出尾窗的合成标记不能证明真实触发时刻。
 
 持续接管用 `write en=0`，部分写保留其他输出。用 `release en` 释放一路或 `release` 全部释放。进程中止或断线可能阻止恢复，重连后先 read，必要时 release 或重新下载。释放只恢复连接，无法撤销已经发生的状态变化。
+
+## Run identity and sampling (4.4)
+
+- Read status before scheduling a board operation. The build field follows programmed.json when available. current_build tracks the latest accepted implementation. fresh describes source reproducibility only. A matching download record is local evidence, not proof of the current device. Every read checks the 16-bit ID. Preserve the original run directory.
+- Use program --id run_NAME to select a verified run without moving current.json. Add --allow-stale only after reviewing source drift. The original BIN and joint IP must still verify. Old runs need a retained current or programmed index. New builds also store accepted.json.
+- For a known IO-only derivative use program --id run_NAME --bin file.bin --confirm-layout. This downloads the file and resets overrides. The operator must establish unchanged instrumentation. Matching headers and a 16-bit tag cannot establish full equivalence. Never use this to adopt an unknown board image.
+- Use read --repeat 50 --interval-ms 200 --json for a bounded poll. The session holds the JTAG lock and replays one generated read SVF. Each sample launches cable separately. The delay follows completion. Inspect result.samples, elapsed_ms and result.retries. Read playback retries twice on nonzero exit and at most once on timeout. Inspect prepare_ms separately from per-sample read_ms, elapsed_ms and retries. The requested interval is a delay after each read.
+- Use plan budget.remaining before synthesis. A drive consumes its width twice plus an enable. Only drive full child input ports. Wrap internal overrides in a helper module. For counter deltas check saturation and wrap bounds and compare endpoint VIO snapshots.
+
+## Write recovery (4.4.1)
+
+A write reuses a per-run read SVF and a validated joint write template. The first write can take longer because the tool generates calibration vectors without playing them. Unknown formats fall back to vendor generation. A changed run, contract, die, width or tool identity invalidates the cache.
+
+On a failed write playback the tool checks the tag, drive vector and forced inputs. If the target is already active, recovered is true and there is no replay. Only a nonzero exit with the original vector intact permits up to two retries. A timeout never replays a write. Inspect retries (including reads) and write_retries. If readback fails, stop and inspect state before taking further action. This does not change program, release or capture restoration.
+
+## Concurrent commands (4.4.2)
+
+An active owner causes an immediate error. Read holder pid, command, started (local ISO time with offset) and held (seconds) from the error string or log. Legacy records may identify only the operation. An incomplete record is retried for up to three seconds. Never remove an active lock. A batch holds the project and JTAG locks through preparation, every sample, retries and all delays. Wait until the batch ends. External cable.exe and vendor GUIs bypass these locks. Do not mix them with a live session on the same board.
