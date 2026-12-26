@@ -66,87 +66,32 @@ impl.route -effort high
 
 ## ioh.get_attrs（§15.31）
 
-获取当前器件所支持的 IO 属性列表。
-
-**语法**
-
-```txt
-info.get_attrs
-```
-
-**参数**：无
-
-**示例**
-
-```txt
-info.get_attrs
-```
-
-列出器件 SL2-12E-8F256 所支持的 IO 属性，返回结果为（示例）：
-
-```
-IO_TYPE PULLMODE CLAMP HYSTERESIS DRIVE SLEWRATE DIFFDRIVE OPENDRAIN DIFFRESISTOR BANK_VCCIO VREF
-```
+列出器件支持的属性名。用 `hqbuddy -io demo.hqprj -attrs -json`，或在 HqFpga 中执行无参数命令 `ioh.get_attrs`。
 
 ## ioh.get_attr_val（§15.32）
 
-获取端口的可用 IO 属性值列表。
+优先用 [IO Explorer](hqbuddy.md#io-explorer-420)（hqbuddy 4.2.0+）按器件、方向和电平标准查候选值。省略属性名可查看该标准的全部属性。
 
-**语法**
-
-```txt
-ioh.get_attr_val <port_name> <io_std> <attr_name>
+```powershell
+hqbuddy -io demo.hqprj HSUL12 VREF -dir INOUT -json
+hqbuddy -io demo.hqprj -port 'lpddr3_dq[0]' -json
 ```
 
-**参数**
+第一条从独立设计读取候选值。第二条检查工程端口，分别查看 `current` 中的显式 UPC 设置和 `allowed` 中的候选值。
 
-对特定端口、特定 IO_TYPE（IO Standard）的特定 IO 属性，获取该 IO 属性的合法值列表。
+**原生 Tcl**：`ioh.get_attr_val <port_name> <io_std> <attr_name>`。第二个参数用 `upc` 可回读当前设置。
 
-| 参数 | 类型 | 缺省值 | 说明 |
-|------|------|--------|------|
-| port_name | 字符串 | 无 | 指定端口名称 |
-| io_std | 字符串 | 无 | 指定 IO_TYPE（IO standard） |
-| attr_name | 字符串 | 无 | 指定 IO 属性名称 |
-
-**示例**
-
-```txt
-ioh.get_attr_val q LVCMOS25 DRIVE
+```tcl
+ioh.get_attr_val {lpddr3_dq[0]} HSUL12 VREF
+ioh.get_attr_val {lpddr3_dq[0]} upc VREF
 ```
 
-对端口 `q`，列出 IO_TYPE 为 `LVCMOS25` 时 IO 属性 `DRIVE` 的合法值列表，可能输出：
-
-```txt
-8 4 12 16
-```
+加载 UPC 后，原生候选列表可能混入已设置的非法值。不要用同一会话的返回值验证该设置。
 
 ## ioh.get_iotype（§15.33）
 
-获取端口可用的 IO_TYPE 列表。
-
-**语法**
-
-```txt
-ioh.get_iotype <port_name>
-```
-
-**参数**
-
-| 参数 | 类型 | 缺省值 | 说明 |
-|------|------|--------|------|
-| port_name | 字符串 | 无 | 指定端口名称 |
-
-**示例**
-
-```txt
-ioh.get_iotype {in[1]}
-```
-
-对端口 `in[1]`，列出其适用的 IO_TYPE，可能的返回值：
-
-```
-LVCMOS25 LVCMOS12 LVCMOS15 LVCMOS18 LVCMOS33 PCI33 LVTTL33 SSTL18_I SSTL25_I HSTL18_I LVCMOS25D LVCMOS18D LVCMOS33D LVTTL33D SSTL18D_I SSTL25D_I HSTL18D_I LVCMOS25R33 LVCMOS15R33 LVCMOS18R33 LVCMOS15R25 LVCMOS18R25 SSTL18_II SSTL25_II HSTL18_II LVCMOS12D LVCMOS15D SSTL18D_II SSTL25D_II HSTL18D_II LVDS25 BLVDS25 MLVDS25 RSDS25 LVPECL33
-```
+用 `ioh.get_iotype <port_name>` 列出端口可用的 IO_TYPE，例如 `ioh.get_iotype {in[1]}`。
+按管脚和 Bank 电压筛选可用 `hqbuddy -io demo.hqprj -dir INOUT -pin C1 -vccio 1.2 -json`。结果为 `unknown` 时，工具无法确认该组合。
 
 ## ioh.get_default_iotype（§15.34）
 

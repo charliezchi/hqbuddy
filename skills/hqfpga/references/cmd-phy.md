@@ -303,9 +303,11 @@ phycst.pin.set <pin> <location>
 | DIFFDRIVE | 1.25, 2.0, 2.5, 3.5 | 真 LVDS 差分输出端口设置驱动强度。 |
 | OPENDRAIN | OFF, ON | 对 LVTTL/LVCMOS 标准的输出/双向端口设置漏极开路。 |
 | BANK_VCCIO | 3.3, 2.5, 1.8, 1.5, 1.2 | 设置 bank 的 IO 电压。 |
-| VREF | OFF, I45, I50, I55, EXTERN | 对单端 SSTL/HSTL 输入及参考 LVCMOS 输入端口设置参考电压。 |
+| VREF | 随器件、端口方向和 IO_TYPE 变化 | 对单端 SSTL/HSTL 输入及参考 LVCMOS 输入端口设置参考电压。 |
 
-> 注：上表仅为典型属性、属性值及典型用法，更详细说明需参考目标器件数据手册或应用手册。
+> 上表仅列典型值。用 `hqbuddy -io demo.hqprj HSUL12 VREF -dir INOUT -json` 查询目标器件的候选值，按实际标准和方向替换参数。详见 [IO Explorer](hqbuddy.md#io-explorer-420)。
+>
+> 使用 `VREF=EXTERN` 时，先用 `phycst.extvref.set` 声明同一 Bank 的外部参考引脚（见 §15.64），否则可能报 `PHY-CST-060`。正常用 `upc.read` 加载一次即可。遇到 `PHY-CST-062` 先检查重复约束，无需常规添加 `-force`。
 
 **示例**
 
@@ -318,9 +320,6 @@ phycst.pin.set data_out K7 -attr {IO_TYPE=LVCMOS33 SLEWRATE=FAST}
 
 phycst.pin.set video_data_out_p C5 -attr {IO_TYPE=LVDS25 BANK_VCCIO=3.3}
 # 将端口放置到封装 C5 位置，在 3.3V BANK 中使用 LVDS25 差分输出
-
-phycst.pin.set porta 211 -attr {IO_TYPE=SSTL18_I VREF=EXTERN}
-# 将顶层端口 porta 放置到封装 211 位置，设置其参考电压来自外部（同 BANK 中的 214）管脚
 ```
 
 > 【实测 2026-11-10】`-attr` 与 `{` 之间必须有空格（`-attr{...}` 连写报
