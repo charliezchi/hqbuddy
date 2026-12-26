@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.1.13
+4.2.0
 
 ## 快速开始
 
@@ -68,8 +68,28 @@ hqbuddy -doctor demo.hqprj              :: 工程体检（文件/模块/时间�
 hqbuddy -report demo.hqprj              :: 报告摘要；-report errors 定位错误
 ```
 
-工程文件编辑：`-add/-remove/-disable/-enable/-set_top/-refresh_time/-copy_prj/-sync_prj/-synopt`；器件与管脚：`-get_device/-set_device/-get_pin_bank/-udev/-ddrcheck/-pinmap/-pinplan/-pin2csv/-csv2upc/-ucf2upc`；RTL 查询：`-rtl tree|params|deps|resources|macros|inactive|clocks|domains|view|all`、`-fsm list|show|decode`。完整参数与限制见
+工程文件编辑：`-add/-remove/-disable/-enable/-set_top/-refresh_time/-copy_prj/-sync_prj/-synopt`；器件与管脚：`-get_device/-set_device/-get_pin_bank/-udev/-io/-ddrcheck/-pinmap/-pinplan/-pin2csv/-csv2upc/-ucf2upc`；RTL 查询：`-rtl tree|params|deps|resources|macros|inactive|clocks|domains|view|all`、`-fsm list|show|decode`。完整参数与限制见
 [reference/project.md](reference/project.md)、[reference/implementation.md](reference/implementation.md)、[reference/rtl-and-reports.md](reference/rtl-and-reports.md)。
+
+### IO Explorer 电气属性查询
+
+```powershell
+hqbuddy -io -gui
+hqbuddy -io -gui -device SK7Z-80-D1-8U100CI
+hqbuddy -io HSUL12 VREF -dir INOUT -device SK7Z-80-D1-8U100CI -json
+hqbuddy -io demo.hqprj -attr VREF -gui
+hqbuddy -io demo.hqprj -pin C1 -vccio 1.2
+hqbuddy -io demo.hqprj HSUL12D -pins -vccio 1.2 -gui
+hqbuddy -io demo.hqprj -port 'dq[0]' -json
+hqbuddy -io demo.hqprj -check -gui -o io.html
+```
+
+指定完整器件型号或工程，省略时读取当前目录唯一的工程。未指定器件且没有唯一工程时，`hqbuddy -io -gui` 优先打开上次选择的型号，首次启动直接显示搜索框。首次查询在临时目录启动本机 HqFpga 并展开最小 RTL，按工具路径、修改时间和器件缓存到 `%LOCALAPPDATA%/hqbuddy/io`，更新器件库后用 `-refresh` 重建。无需连接硬件。
+
+- `-list` 列标准，`-attrs` 列属性，指定标准查全部候选值，`-attr VREF` 横向比较。默认按三个方向分别输出。指定管脚但省略电压时取已查询电压的并集。空列表表示工具未枚举出选项，`unknown` 表示数据不足。部分系列无法按管脚或电压筛选。
+- `-gui` 在浏览器中点击左上角型号，输入系列、型号或封装片段（如 `sk7 u100`），按方向键和回车选择。按系列分组，Cached 表示已有缓存。切换型号时尽量保留方向、标准和属性，清空管脚和电压。默认方向 INOUT，可用 `-dir` 指定。选定型号后自动加载，有缓存时直接读取，否则调用 HqFpga 查询。Attributes 页按 Pin、IO standard、Attribute 顺序支持输入搜索。选定电平标准后默认展示全部属性，选定属性后只显示该项，清空 Attribute 恢复全部。Compare 页按方向、电压和管脚比较所有匹配标准的同一属性，点击标准名可返回对应属性明细。Package 页可按 Bank 筛选，保留封装坐标，其他 Bank 变淡，Pin 搜索和匹配计数仅覆盖选中范围。点击球位或通过 Pin 搜索定位，可在球位旁查看描述、电压与匹配结果。可用标准列表默认展开，点击标准名查看属性，点击列表标题可折叠。按 Esc 或点击外部收起浮框。工程检查页仅在原工程型号下显示。
+- 交互页面通过随机端口连接本机 `127.0.0.1`，使用时保持终端打开。加载期间点击 Cancel 可停止本次查询，保留之前的页面。关闭页面后服务自动停止（正在执行的查询可能需要先完成），也可在终端按 Ctrl+C 退出。`-gui -o file.html` 仅保存单器件离线快照，不覆盖已有文件。`-gui -json` 也保留单器件快照行为。快照包含器件数据，工程检查快照还包含端口与约束信息。
+- `-check` 或 `-port` 展开工程 RTL，在隔离的 Tcl 解释器中记录启用的 UPC 显式管脚属性和 Bank 电压，与未加载 UPC 的候选值比较。`matched` 只表示所查值匹配，`mismatch` 表示不匹配，`unknown` 需人工复核。未覆盖完整 IP 流程、外部脚本、全局默认值、差分配对、共享 VREF 及实现规则。查询成功返回 0（可能含未知项），查询失败或 `-check` 发现不匹配返回 1，参数错误返回 2。
 
 ### DDR 数据分组检查
 

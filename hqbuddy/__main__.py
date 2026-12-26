@@ -1375,6 +1375,12 @@ def _dispatch(args: list[str]) -> None:
         return
 
     # Pin location map on the die IO rows / package (HTML)
+    if first == "-io":
+        from .ioexplorer import run_io
+
+        run_io(args[1:])
+        return
+
     if first == "-ddrcheck":
         from .ddrreport import run_ddrcheck
 

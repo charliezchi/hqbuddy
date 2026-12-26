@@ -4,6 +4,13 @@
 
 hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy.exe`），封装了版本管理、流程执行、工程文件操作、IP 生成、下载调试等常用操作。**操作 HqFpga 时优先使用 hqbuddy，而不是直接拼 hqfpga.exe 命令。**
 
+## IO Explorer (4.2.0+)
+
+- Prefer `hqbuddy -io HSUL12 VREF -device SK7Z-80-D1-8U100CI -dir INOUT -json` for clean candidates. Replace the device option with a leading project path for project device selection.
+- Use `hqbuddy -io demo.hqprj -attr VREF -json` to compare standards and `hqbuddy -io demo.hqprj HSUL12D -pins -vccio 1.2 -json` for reverse lookup. Check the actual ball with `-pin C1 -vccio 1.2`. Without voltage, pin queries use a union. Preserve raw vendor tokens and treat unknown results as unverified.
+- Use `hqbuddy -io demo.hqprj -port 'dq[0]' -json` or `-check -json` for explicit UPC assignments. Inspect statuses even on exit 0. Exit 1 can include mismatch details. Shared VREF, pairing, global defaults and implementation rules require separate verification. Loaded UPC values can contaminate native candidate lists.
+- `hqbuddy -io -gui` starts a loopback browser session with device search and automatic loading on selection. Keep the terminal open while browsing. On Attributes, search Pin, IO standard and Attribute. Clear Attribute to restore all details. Compare shows one attribute across all matching standards. Click a standard to open its attribute details. Filter Package by Bank to narrow pin search and counts. Select a ball to see its expanded list of available standards. Click a standard to view its attributes. Cancel stops an active load. Closing the tab stops the local server after a grace period. Use `-gui -device PART -o file.html` for an offline snapshot. Use `-refresh` after a device database change.
+
 ## 退出码与输出语义（agent 判成败用退出码/JSON，不要匹配自然语言）
 
 - 命令行为全部为英文：帮助、提示、错误、警告、日志与 JSON `message`；README 与技能说明保留中文。
