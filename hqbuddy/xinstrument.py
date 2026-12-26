@@ -113,14 +113,21 @@ def plan(tree, config):
                 bits += pin["width"] + 1
             probes.append(dict(pin, alias=alias, role=role, port=f"probe{len(probes)}"))
     require(probes, "Specify at least one watch or drive.")
+    outputs = max(bits, 1)
+    inputs = sum(p["width"] for p in probes) + outputs + 16
+    require(
+        inputs <= 256,
+        f"VIO probe_in width {inputs} exceeds the joint IP generator limit of 256 bits; "
+        "use bit slices on wide watch signals or reduce probe count.",
+    )
     return dict(
         clock=clock,
         depth=depth,
         position=position,
         period_ns=period,
         probes=probes,
-        outputs=max(bits, 1),
-        inputs=sum(p["width"] for p in probes) + max(bits, 1) + 16,
+        outputs=outputs,
+        inputs=inputs,
     )
 
 

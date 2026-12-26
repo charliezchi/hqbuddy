@@ -154,11 +154,14 @@ meta_file={depot.as_posix()}/vla/VLA.xml
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ) as proc:
             try:
-                deadline = time.monotonic() + 35
+                deadline = time.monotonic() + 60
                 while not rtl.exists() or not rtl.read_bytes().rstrip().endswith(
                     b"`pragma protect end"
                 ):
-                    require(time.monotonic() < deadline, f"Joint IP generation timed out: {ip}")
+                    require(
+                        time.monotonic() < deadline,
+                        f"Joint IP generation timed out (generator may have rejected config): {ip}",
+                    )
                     time.sleep(0.2)
             finally:
                 if proc.poll() is None:
@@ -310,6 +313,25 @@ def sample(prj, m):
     return decode(m["spec"], raw, m["tag"])
 
 
+def board_package_matches(part: str, detect_text: str) -> bool:
+    """Check whether cable detection output matches the target FPGA part.
+
+    Prefer an explicit 'Package :' line. Some boards/cables report
+    'Warning! no package info' and omit that line; fall back to matching the
+    die size token (for example 200 in SA5T-200-D0-7H676CI and SA200K).
+    An explicit Package mismatch is never accepted.
+    """
+    package = re.search(r"Package\s*:\s*(\S+)", detect_text)
+    if package:
+        return part.startswith(package[1])
+    model = re.search(r"Device Model\s*:\s*(\S+)", detect_text)
+    part_size = re.search(r"-(\d{2,4})-", part)
+    if not model or not part_size:
+        return False
+    size_tokens = re.findall(r"\d{2,4}", model[1])
+    return part_size.group(1) in size_tokens
+
+
 def program(prj, m, version, allow):
     check = subprocess.run(
         [version["cable_path"], "--detect_model"],
@@ -318,10 +340,9 @@ def program(prj, m, version, allow):
         errors="replace",
         timeout=30,
     )
-    package = re.search(r"Package\s*:\s*(\S+)", check.stdout)
     part = device.get_device(prj)
     require(
-        check.returncode == 0 and package and part.startswith(package[1]),
+        check.returncode == 0 and board_package_matches(part, check.stdout),
         f"Board package does not match target {part} or cannot be identified.",
     )
     model = re.search(r"Device Model\s*:\s*(\S+)", check.stdout)

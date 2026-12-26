@@ -40,12 +40,24 @@ def prepare(src, target):
     header, sep, body = data.partition(b"$enddefinitions")
     if not sep or b"$var" not in header or not re.search(rb"(?m)^#\d+", body):
         raise ValueError("VCD is missing signal declarations or timestamps")
-    scale = re.search(rb"\$timescale\s*([\d.]+)\s*([munpf]?s)\s*\$end", header)
-    period, unit = (float(scale[1]), scale[2].decode()) if scale else (1, "tick")
+    scale = re.search(rb"\$timescale\b(.*?\$end)", header, re.S)
+    period, unit = 1.0, "tick"
+    clean_standard = False
+    if scale:
+        body_txt = re.sub(rb"\$end$", b"", scale[1].strip()).decode("ascii", "ignore")
+        m_num = re.fullmatch(r"\s*([0-9.\s]+?)\s*([A-Za-z]+)\s*", body_txt)
+        if m_num and m_num.group(2).lower() in ("s", "ms", "us", "ns", "ps", "fs"):
+            period = float(m_num.group(1).replace(" ", ""))
+            unit = m_num.group(2).lower()
+            clean_standard = bool(re.fullmatch(r"(1|10|100)\s*(s|ms|us|ns|ps|fs)", body_txt.strip()))
     if period <= 0:
         raise ValueError("VCD time unit must be positive")
-    if scale and period not in (1, 10, 100):
-        header = header[: scale.start()] + b"$timescale 1 ns $end" + header[scale.end() :]
+    if not clean_standard:
+        header = (
+            header[: scale.start()] + b"$timescale 1 ns $end" + header[scale.end() :]
+            if scale
+            else b"$timescale 1 ns $end\n" + header
+        )
     trigger = re.search(rb"\$var\s+\S+\s+1\s+(\S+)\s+trigger_event\s", header)
     marker = None
     if trigger:
@@ -68,6 +80,51 @@ def prepare(src, target):
     return period, unit, marker, label
 
 
+def preload_new_rtl_data():
+    """Preload new_rtl_data against a stub package to break circular import on startup.
+
+    In some HQWave installations new_rtl_data.pyc lives in lib/library.zip while
+    insight_sample_data/__init__.pyc is loose under lib/. new_rtl_data only needs
+    SampleType from insight_sample_data, but loading that package runs all_data,
+    which imports OneLaFinalData back from a partially initialized new_rtl_data.
+    """
+    import importlib.machinery
+    import importlib.util
+    import types
+
+    if "new_rtl_data" in sys.modules:
+        return False
+    pkg_dir = None
+    for entry in sys.path:
+        candidate = Path(entry) / "insight_sample_data"
+        if (candidate / "sample_type.pyc").is_file():
+            pkg_dir = candidate
+            break
+    if pkg_dir is None or "insight_sample_data" in sys.modules:
+        return False
+
+    pkg = types.ModuleType("insight_sample_data")
+    pkg.__path__ = [str(pkg_dir)]
+    pkg.__package__ = "insight_sample_data"
+    sys.modules["insight_sample_data"] = pkg
+    try:
+        mod_name = "insight_sample_data.sample_type"
+        loader = importlib.machinery.SourcelessFileLoader(
+            mod_name, str(pkg_dir / "sample_type.pyc")
+        )
+        spec = importlib.util.spec_from_loader(mod_name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = mod
+        loader.exec_module(mod)
+        pkg.SampleType = mod.SampleType
+        import new_rtl_data
+
+        return hasattr(new_rtl_data, "OneLaFinalData")
+    finally:
+        sys.modules.pop("insight_sample_data", None)
+        sys.modules.pop("insight_sample_data.sample_type", None)
+
+
 def main(opts):
     sys.argv = ["hq_ins.exe"]
     sys.dont_write_bytecode = True
@@ -87,6 +144,7 @@ def main(opts):
 
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     app = QApplication(sys.argv)
+    preload_new_rtl_data()
     from hqwave2.hqwave_manager import HqWaveManager
 
     langs = [gettext.translation("insight", "locale", [name]) for name in ("en_US", "zh_CN")]
@@ -208,7 +266,7 @@ def main(opts):
                 if not wave or not wave.is_loaded:
                     raise ValueError("HQWave could not parse this file")
                 pane.details = (wave,) + meta
-            except Exception as exc:
+            except BaseException as exc:
                 pane.tmp.cleanup()
                 if strict:
                     raise
@@ -254,7 +312,7 @@ def main(opts):
     if not opts["files"] and not opts["pick"]:
         opts["files"] = recent(Path(opts["root"]), opts["patterns"])[:1]
     for file in opts["files"]:
-        window.load(Path(file), strict=True)
+        window.load(Path(file), strict=False)
     window.show()
     if not opts["files"]:
         QTimer.singleShot(0, window.pick)

@@ -83,8 +83,58 @@ def test_simulation_and_invalid_files(tmp_path):
         viewer["prepare"](src, target)
 
 
+def test_split_decimal_timescale_is_normalized_to_integer_ticks(tmp_path):
+    src = tmp_path / "signals.vcd"
+    target = tmp_path / "display.vcd"
+    src.write_bytes(
+        b"$timescale 4 .285700204ns $end\n"
+        b"$var wire 1 ! en $end\n"
+        b"$enddefinitions $end\n#0\n0!\n#1\n1!\n"
+    )
+    period, unit, marker, label = viewer["prepare"](src, target)
+    assert period == pytest.approx(4.285700204)
+    assert unit == "ns"
+    assert marker is None
+    assert label == "Marker"
+    assert b"$timescale 1 ns $end" in target.read_bytes()
+    assert b"$timescale 4" not in target.read_bytes()
+
+
 def test_help_and_bad_option_do_not_launch(capsys):
     wave.run(["--help"])
     assert capsys.readouterr().out.startswith("Usage:")
     with pytest.raises(SystemExit, match="Error:"):
         wave.run(["--unknown"])
+
+
+def test_preload_new_rtl_data_breaks_circular_import(tmp_path, monkeypatch):
+    import py_compile
+    import sys
+
+    pkg_dir = tmp_path / "insight_sample_data"
+    pkg_dir.mkdir()
+    st_src = tmp_path / "sample_type_src.py"
+    st_src.write_text("class SampleType:\n    LA = 'la'\n", encoding="utf8")
+    py_compile.compile(str(st_src), cfile=str(pkg_dir / "sample_type.pyc"), doraise=True)
+    nr_src = tmp_path / "new_rtl_data.py"
+    nr_src.write_text(
+        "from insight_sample_data import SampleType\n"
+        "class OneLaFinalData:\n"
+        "    kind = SampleType.LA\n",
+        encoding="utf8",
+    )
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in ("new_rtl_data", "insight_sample_data", "insight_sample_data.sample_type"):
+        sys.modules.pop(name, None)
+    try:
+        assert viewer["preload_new_rtl_data"]() is True
+        import new_rtl_data
+
+        assert new_rtl_data.OneLaFinalData.kind == "la"
+        assert "insight_sample_data" not in sys.modules
+        assert "insight_sample_data.sample_type" not in sys.modules
+        assert viewer["preload_new_rtl_data"]() is False
+    finally:
+        for name in ("new_rtl_data", "insight_sample_data", "insight_sample_data.sample_type"):
+            sys.modules.pop(name, None)

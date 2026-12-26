@@ -261,3 +261,22 @@ def test_single_vector_bit_order(monkeypatch):
     assert "4'b0011" in hw.write_op(4, 3)
     with pytest.raises(ValueError):
         hw.write_op(4, 16)
+
+
+def test_board_package_matches_explicit_and_missing_package():
+    part = "SA5T-200-D0-7H676CI"
+    assert x.board_package_matches(part, "Package : SA5T-200-D0\nDevice Model : SA200K\n")
+    assert not x.board_package_matches(part, "Package : SA5T-100\nDevice Model : SA100K\n")
+    fallback = "Device ID : 0C3407FD\n...detect Device Model : SA200K\nWarning! no package info\n"
+    assert x.board_package_matches(part, fallback)
+    assert not x.board_package_matches(part, fallback.replace("SA200K", "SA100K"))
+    assert not x.board_package_matches(part, "Device ID : 0C3407FD\n")
+
+
+def test_plan_rejects_probe_in_above_256(tree, config):
+    cfg = dict(config, drive={}, watch={f"w{i}": "top/b/u/q" for i in range(29)})
+    ok = xi.plan(tree, cfg)
+    assert ok["inputs"] <= 256
+    cfg = dict(config, drive={}, watch={f"w{i}": "top/b/u/q" for i in range(30)})
+    with pytest.raises(ValueError, match="256"):
+        xi.plan(tree, cfg)
