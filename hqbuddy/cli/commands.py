@@ -28,7 +28,7 @@ GROUPS: dict[str, dict[str, str]] = {
     },
     "simulation": {
         "title": "Simulation and waves",
-        "summary": "Gate-level simulation and HQWave waveform viewing.",
+        "summary": "Gate-level simulation, VCD queries and HQWave viewing.",
     },
     "debug": {
         "title": "Debug and hardware access",
@@ -928,6 +928,17 @@ COMMANDS: list[dict[str, Any]] = [
         handler="hqbuddy.ipdoc:run_ipdoc",
     ),
     # ----------------------------------------------------------- simulation
+    _cmd(
+        "-vcd",
+        "simulation",
+        "Query digital VCD signals and event windows as compact JSON.",
+        "hqbuddy -vcd <file> [--match text | --signals names | --when predicates]",
+        examples=["hqbuddy -vcd sim.vcd --clock clk --when valid=1,ready=0 --signals data"],
+        json_support="yes",
+        exit_codes="0,2",
+        handler="hqbuddy.vcd:run",
+        help_provider="hqbuddy.vcd:help_text",
+    ),
     _cmd(
         "-wave",
         "simulation",

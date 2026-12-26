@@ -5,7 +5,19 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.2.0
+4.3.0
+
+## Agent 波形调试
+
+直接用 `hqbuddy -vcd sim.vcd` 获取数字波形摘要，默认输出单个 JSON 对象，无需安装厂商软件。用 `--match fifo` 只查信号名，用 `--offset 20 --limit 20` 翻页。
+
+```powershell
+hqbuddy -vcd sim.vcd --clock clk --when "valid=1,ready=0" --signals data,state
+hqbuddy -vcd capture.vcd --when "rose(trigger_event)" --signals data --before 8 --after 4
+hqbuddy -vcd sim.vcd --at 120 --signals data,state
+```
+
+默认返回首个匹配采样点及前后各 4 个采样点。时间为原始 tick，单位见 timescale。指定时钟时在已知的 0 到 1 跳变处采样，默认取该时间戳结束值，加 `--pre` 取该时间戳之前的值。无时钟时按时间戳采样。未匹配返回 `matched=false`，参数或文件错误返回退出码 2。详见 `hqbuddy -h vcd`。
 
 ## 快速开始
 

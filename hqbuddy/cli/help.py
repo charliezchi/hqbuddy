@@ -91,7 +91,7 @@ def main_help() -> str:
         "  project     Project creation, editing, inspection, migration, device data",
         "  implement   Flow scripts, native/build flows, OOC synthesis, IP and encryption",
         "  analysis    Reports, RTL/FSM, netlists, ECO, timing, pins and optimization",
-        "  simulation  Gate-level simulation and HQWave waveform viewing",
+        "  simulation  Gate-level simulation, VCD queries and HQWave viewing",
         "  debug       HqInsight, Insight X, resident session, cable and downloader",
         "  soc         Unified ARM and Tiny_SoC workflows",
         "  utility     Cleanup, documentation, PMIC and regression helpers",

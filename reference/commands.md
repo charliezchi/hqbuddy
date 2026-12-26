@@ -43,6 +43,7 @@
 | `-soc <sub> [options]` | 统一 SoC 入口：`list/doctor/new/status/build/merge/sim/setup` 及 Tiny_SoC `bin/fw/ocd/boardtest`；支持 `--project`/`--json`，详见『SoC 工程』章节 |
 | `-native [syn\|route\|bit\|status] [<file>] [-rebuild]` | 原生分阶段执行、校验和 GUI 接续，默认执行至 bit，输出到 `hq_run/` |
 | `-build [<file>]`                   | 生成 run_hqprj.tcl 并执行完整 FPGA 实现流程（`-bin_only [<name>]` 与 `-flow` 同语法；产物校验：无新鲜 bin/bit 则非零退出）；`-looptdo` 改走 `hq_opt/` 统一搜索与验收（`-n/-j/-timeout/-max_time/-max_attempts/-slack/-hold_slack/-ins/-ins_x/-dl/--json`） |
+| `-vcd <file> [--match text] [--clock clk] [--when predicates] [--signals names]` | Inspect digital VCD signals or return an event window as JSON. Use --match alone for header search. |
 | `-wave [工程或目录 / 文件.vcd ...] [--pick]` | 用 HQWave 看最近波形、多标签对照或手动选文件 |
 | `-insight_x <command> [工程.hqprj] [--json]` | 跨层调试。用 ls、plan、build、status、program 管理构建，用 read、write、release、trig、capture 操作探针 |
 | `-edf2v <a.edif> [-o <file>]`       | 第三方 EDIF 网表转 Verilog（`-device` 缺省 SA5Z-50-D0-7F484C，Seal 族；`-o` 目录不存在时自动创建） |

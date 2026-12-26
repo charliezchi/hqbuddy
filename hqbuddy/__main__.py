@@ -1257,6 +1257,12 @@ def _dispatch(args: list[str]) -> None:
         run(first, args[1:])
         return
 
+    if first == "-vcd":
+        from .vcd import run
+
+        run(args[1:])
+        return
+
     if first == "-wave":
         from .wave import run
 
@@ -1601,7 +1607,7 @@ def _version_notice(args: list[str]) -> None:
     """Announce an installed version once without changing command output."""
     if not getattr(sys, "frozen", False) or sys.stderr is None:
         return
-    if "--json" in args or args[:1] in (["-v"], ["--version"], ["-dl_gui"]):
+    if "--json" in args or args[:1] in (["-v"], ["--version"], ["-dl_gui"], ["-vcd"]):
         return
     directory = config.get_config_dir()
     if os.path.normcase(os.path.dirname(sys.executable)) != os.path.normcase(directory):
