@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from .artifacts import locations, project_context, provenance
-from .diagnostics import constraint_scope, error_report, log_candidates, log_lines
+from .diagnostics import _log_groups, constraint_scope, error_report, log_lines
 
 
 def _read(path: str) -> str:
@@ -72,10 +72,16 @@ FMAX_FILES = ["fmax.rpt", "hq_temp/_reportClk_after_route_detail.log", "pl_ta.rp
 
 
 def _parse_fmax(work: str, *, exact=False) -> list:
-    out = []
     path = _local(work, FMAX_FILES) if exact else _find_report(work, FMAX_FILES)
-    if not path:
-        return out
+    return _fmax_entries(path) if path else []
+
+
+def _frequency_mhz(text):
+    return _scaled(text, {"ghz": 1000, "mhz": 1, "khz": 0.001})
+
+
+def _fmax_entries(path):
+    out = []
     txt = _read(path)
     m = re.search(r"# FMAX Summary\s*#+\s*\n(.*?)(?=\n#|\Z)", txt, re.S)
     if not m:
@@ -156,7 +162,7 @@ def _parse_util(work: str, *, exact=False) -> Optional[dict]:
         selected = _local(root, names) if exact else None
         if exact and not selected:
             return None
-        for name in ([os.path.basename(selected)] if selected else names):
+        for name in [os.path.basename(selected)] if selected else names:
             path = os.path.join(root, name)
             if not os.path.isfile(path):
                 continue
@@ -403,10 +409,10 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
             clock=f["clock"],
             fmax_mhz=f["fmax"],
             min_period_ps=f["period"],
-            frequency_mhz=_scaled(f["fmax"], {"ghz": 1000, "mhz": 1, "khz": 0.001}),
+            frequency_mhz=_frequency_mhz(f["fmax"]),
             period_ps=_scaled(f["period"], {"ns": 1000, "ps": 1}),
         )
-        for f in (_parse_fmax(str(root), exact=True) if files["fmax"] else [])
+        for f in (_fmax_entries(files["fmax"]) if files["fmax"] else [])
     ]
     wns = None
     timing_text = _read(files["slack"]) if files["slack"] else ""
@@ -518,10 +524,28 @@ def report_diff(dir_a: str, dir_b: str) -> None:
 
 
 def routing_report(work, project):
-    for path, root in log_candidates(work, project, routing=True):
-        result = _routing_attempt(path, root, project)
-        if result is not None:
-            return result
+    newer = []
+    for group in _log_groups(work, project, routing=True):
+        attempts = []
+        for path, root in group:
+            attempt = _routing_attempt(path, root, project)
+            if attempt is not None:
+                attempts.append(attempt)
+        if not attempts:
+            newer.extend(str(p) for p, _ in group)
+            continue
+        result = min(attempts, key=lambda a: a["status"] == "converged")
+        tied = [str(p) for p, _ in group] if len(group) > 1 else []
+        if not result["rounds"] and not tied:
+            raise ValueError(
+                "No recognizable iteration records in the last routing run of the latest log, "
+                + result["log"]
+            )
+        if tied:
+            result["status"] = "unconfirmed"
+        if (tied or newer) and result["freshness"] != "stale":
+            result["freshness"] = "unknown"
+        return dict(**result, ambiguous_logs=tied, newer_logs=newer)
     raise ValueError("No HqFpga or Native log containing routing records found")
 
 
@@ -544,12 +568,12 @@ def _routing_attempt(path, root, project):
             done = True
     if not rounds and not started and not done:
         return None
-    if not rounds:
-        raise ValueError(
-            f"No recognizable iteration records in the last routing run of the latest log, {path}"
-        )
-    last = rounds[-1]
-    converged = done and not last["unrouted_nets"] and not last["overused_pins"]
+    converged = (
+        bool(rounds)
+        and done
+        and not rounds[-1]["unrouted_nets"]
+        and not rounds[-1]["overused_pins"]
+    )
     return dict(
         log=str(path),
         rounds=rounds,
@@ -568,6 +592,23 @@ def print_scope(scope):
         print("Warning: Timing report does not cover paths between unconstrained I/O and registers")
     if scope["cross_clock"] is False:
         print("Warning: Timing report does not cover cross-clock-domain paths")
+
+
+def _log_warnings(data):
+    if data["ambiguous_logs"]:
+        print("Warning: Tied latest logs:", *data["ambiguous_logs"])
+    if data.get("newer_logs"):
+        print("Warning: Historical routing. Newer logs without routing:", *data["newer_logs"])
+    if older := data.get("older_error"):
+        print(
+            "Warning: Historical error in",
+            older["log"],
+            "line",
+            older["error"]["log_line"],
+            older["error"]["message"],
+        )
+    if data.get("history_limited"):
+        print("Warning: Older log search was limited.")
 
 
 def _print_selection(data):
@@ -606,13 +647,20 @@ def print_status(work, project, digest, as_json):
     data.update(device=device, timing=digest["status"], routing=None, latest_log=None)
     try:
         route = routing_report(work, project)
-        data["routing"] = {k: route[k] for k in ("status", "log", "freshness")}
+        data["routing"] = {
+            k: route[k] for k in ("status", "log", "freshness", "ambiguous_logs", "newer_logs")
+        }
     except ValueError as exc:
         data["routing_note"] = str(exc)
     log = error_report(work, project, optional=True)
     if log:
         data["latest_log"] = dict(
-            path=log["log"], freshness=log["freshness"], error_count=len(log["errors"])
+            path=log["log"],
+            freshness=log["freshness"],
+            error_count=len(log["errors"]),
+            ambiguous_logs=log["ambiguous_logs"],
+            older_error=log["older_error"],
+            history_limited=log["history_limited"],
         )
     if as_json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
@@ -629,10 +677,12 @@ def print_status(work, project, digest, as_json):
         len(data["bits"]),
     )
     if data["routing"]:
+        _log_warnings(route)
         print("Routing", route["status"], route["freshness"], route["log"])
     else:
         print("Routing unknown", data["routing_note"])
     if data["latest_log"]:
+        _log_warnings(log)
         print("Latest log", log["log"], log["freshness"], "Error records", len(log["errors"]))
     if data["changed_files"]:
         print("Warning: Report is older than the following inputs", *data["changed_files"])
@@ -710,8 +760,11 @@ def run_report(args: list) -> None:
             if as_json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
+                _log_warnings(result)
                 print("Log", result["log"], result["freshness"])
                 for e in result["errors"]:
+                    if "log" in e:
+                        print("Source log", e["log"])
                     where = f"{e['file']}({e['line']})" if e["file"] else ""
                     print(
                         f"Error: Log line {e['log_line']}",
@@ -728,6 +781,7 @@ def run_report(args: list) -> None:
             if as_json:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             else:
+                _log_warnings(result)
                 print("Log", result["log"], result["freshness"])
                 if result["freshness"] == "stale":
                     print(

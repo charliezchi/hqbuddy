@@ -1,11 +1,12 @@
 """Read implementation evidence without launching the FPGA tools."""
 
 import re
+from itertools import groupby
 
 from .artifacts import locations, provenance
 
 
-def log_candidates(work, project, *, routing=False):
+def _log_groups(work, project, *, routing=False):
     candidates = {}
     for root in locations(work, project):
         main = root / "hqfpga.log"
@@ -15,7 +16,10 @@ def log_candidates(work, project, *, routing=False):
             for path in (root / ".hqbuddy").glob(stage + "-*.log"):
                 if path.is_file():
                     candidates[path] = root
-    return sorted(candidates.items(), key=lambda item: item[0].stat().st_mtime_ns, reverse=True)
+    stamps = {path: path.stat().st_mtime_ns for path in candidates}
+    ordered = sorted(candidates, key=lambda p: (-stamps[p], str(p)))
+    for _, paths in groupby(ordered, key=stamps.get):
+        yield [(path, candidates[path]) for path in paths]
 
 
 def log_lines(path):
@@ -44,17 +48,10 @@ LOCATION = re.compile(
 )
 
 
-def error_report(work, project, *, optional=False):
-    selected = next(iter(log_candidates(work, project)), None)
-    if not selected and optional:
-        return None
-    if not selected:
-        raise ValueError("No HqFpga or Native log found")
-    path, root = selected
+def _errors(path):
     stage = None
     if path.parent.name == ".hqbuddy":
         stage = {"syn": "synthesis", "route": "route", "bit": "bitgen"}[path.name.split("-")[0]]
-    errors = []
     for number, line in enumerate(log_lines(path), 1):
         stage = STAGES.get(line, stage)
         match = ERROR.match(line)
@@ -66,10 +63,58 @@ def error_report(work, project, *, optional=False):
         if location:
             file, value, message = location.groups()
             lineno = int(value)
-        errors.append(
-            dict(stage=stage, code=code, file=file, line=lineno, log_line=number, message=message)
-        )
-    return dict(log=str(path), errors=errors, **provenance(root, project, {"log": path}))
+        yield dict(stage=stage, code=code, file=file, line=lineno, log_line=number, message=message)
+
+
+def _history(groups):
+    # A status query should not read an entire archive of implementation logs.
+    checked = 0
+    limited = False
+    for group in groups:
+        for path, _ in group:
+            if checked >= 3:
+                return None, True
+            checked += 1
+            try:
+                if path.stat().st_size > 4 * 1024 * 1024:
+                    limited = True
+                    continue
+                first = next(_errors(path), None)
+            except OSError:
+                limited = True
+                continue
+            if first:
+                return dict(log=str(path), error=first), limited
+    return None, limited
+
+
+def error_report(work, project, *, optional=False):
+    groups = _log_groups(work, project)
+    latest = next(groups, [])
+    if not latest and optional:
+        return None
+    if not latest:
+        raise ValueError("No HqFpga or Native log found")
+    path, root = latest[0]
+    tied = [str(p) for p, _ in latest] if len(latest) > 1 else []
+    errors = []
+    for candidate, _ in latest:
+        for error in _errors(candidate):
+            if tied:
+                error["log"] = str(candidate)
+            errors.append(error)
+    meta = provenance(root, project, {"log": path})
+    if tied and meta["freshness"] != "stale":
+        meta["freshness"] = "unknown"
+    older, limited = _history(groups) if not errors else (None, False)
+    return dict(
+        log=str(path),
+        errors=errors,
+        ambiguous_logs=tied,
+        older_error=older,
+        history_limited=limited,
+        **meta,
+    )
 
 
 def constraint_scope(project, text):

@@ -575,6 +575,7 @@ COMMANDS: list[dict[str, Any]] = [
             "-paths N  Extract the N worst complete timing paths",
             "Check ambiguous_sources, ambiguous_files and incomplete_paths before using timing results.",
             "Use frequency_mhz and period_ps for numeric clock comparisons.",
+            "Check ambiguous_logs, newer_logs and older_error before inferring build status.",
             "--diff <dirB>  Compare two report directories",
             "--json  Machine-readable single object",
         ],
@@ -588,6 +589,7 @@ COMMANDS: list[dict[str, Any]] = [
         "analysis",
         "Read-only project status, freshness and next step.",
         "hqbuddy -status [<dir>|<.hqprj>] [--json]",
+        options=["Check routing.newer_logs and latest_log.ambiguous_logs before using results."],
         examples=["hqbuddy -status demo.hqprj --json"],
         json_support="yes",
         exit_codes="0,1",
@@ -867,6 +869,7 @@ COMMANDS: list[dict[str, Any]] = [
         "hqbuddy -opt <status|list|select <candidate>|clean> [--dry-run] [<.hqprj>] [--run <id>] [--json]",
         options=[
             "status / list / select <candidate> / clean",
+            "New candidates require a unique latest task timing report to qualify.",
             "--run <run_id>  Select a specific batch",
             "--dry-run  Preview clean actions",
             "--json  Single JSON object",

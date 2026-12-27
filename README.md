@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.11
+4.4.12
 
 Insight X 兼容性修复：`program --bin` 接受由同一工程 XPN 生成、仅省略封装引脚数后字母后缀的器件名（如 `7H676CI` → `7H676`）。显式后缀不同、速度等级或封装不符仍会拒绝。仍需 `--id` 和 `--confirm-layout`，文件头不能证明探针布局一致。VIO 写模板支持厂商全零掩码下的 TDI/TDO 镜像格式。升级后首次写入会自动重新验证旧模板，无需手动清理缓存。
 
@@ -90,6 +90,10 @@ hqbuddy -report demo.hqprj              :: 报告摘要；-report errors 定位�
 `-sync_prj` 可读取 UTF-8（含 BOM）和 GBK 脚本。带空格的路径请用花括号或双引号包裹，多文件建议逐条 `lappend`。重复标量键或 `OUT_DIR` 不是 `hq_run` 时拒绝写入。`-autosdc -period 8` 会请求打印约束，默认生成模式遇到工具失败、仅有警告或缺少有效时钟周期时保留原有 SDC。
 
 `-report` 按修改时间选择最新报告目录，再按类别取该目录内最新文件。目录并列时，`ambiguous_sources` 列出候选目录，时序返回 UNKNOWN，不拼接指标。同目录同类别最新文件并列时，`ambiguous_files` 按类别列出路径，仅暂停该类别的指标，其他类别照常显示。输入与报告同一时间戳时，检查 `artifacts` 下的 `equal_mtime_inputs`，无法判断先后。缺少端点等必要字段的路径计入 `incomplete_paths`，不参与 WNS；有缺失时请核查原报告。多时钟比较用数值 `frequency_mhz` 和 `period_ps`，缺值为 null。旧字段 `fmax_mhz`、`min_period_ps` 保留带单位的字符串。
+
+新生成的优化候选只取任务目录内各类最新报告。时序报告并列或最新文件不可解析时，时序记为 `timing_unknown`，不参与最佳候选排名。频率仅供参考，按 MHz 归一化。既有批次的历史结论不会自动重算。
+
+`-report routing`、`-report errors` 和 `-status` 用 `ambiguous_logs` 标明并列日志。并列时，布线返回 `unconfirmed`，错误汇总覆盖并列的最新日志，每条错误的 `log` 标明来源，顶层路径只代表其中一份。若 `newer_logs` 非空，布线结论仅适用于之前的尝试。最新日志没有可识别错误时，最多回查 3 份旧日志，跳过超过 4 MiB 的文件，`older_error` 单列找到的第一条历史错误，不计入当前错误数。`history_limited` 表示因数量、大小或读取问题跳过了历史日志。错误列表为空不能证明构建成功。
 
 ### IO Explorer 电气属性查询
 

@@ -457,68 +457,39 @@ def _brace(path):
 # acceptance / parsing
 
 
-def _parse_timing(task_dir, top, since=None):
-    candidates = []
-    if top:
-        candidates.append(os.path.join(task_dir, f"{top}_slack.rpt"))
-    candidates.append(os.path.join(task_dir, "final_ta.rpt"))
-    chosen = None
-    for path in candidates:
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            continue
-        if since is not None and os.path.getmtime(path) < since - 1.0:
-            continue
-        chosen = path
-        break
-    if chosen is None:
-        return None
-    from .report import _read, _slack_records
+def _task_report(task_dir, names, since):
+    from .report import _local
 
-    records = _slack_records(_read(chosen))
-    if not records:
+    chosen = _local(task_dir, names)
+    if not chosen or (since is not None and os.path.getmtime(chosen) < since - 1.0):
         return None
-    worst = {}
-    counts = {}
-    for rec in records:
-        kind = rec["type"]
-        val = rec["slack_ps"]
-        cur = worst.get(kind)
-        if cur is None or val < cur:
-            worst[kind] = val
-        counts[kind] = counts.get(kind, 0) + 1
-    setup = worst.get("Setup")
-    hold = worst.get("Hold")
-    if setup is None and hold is None:
+    return chosen
+
+
+def _parse_timing(task_dir, top, since=None):
+    from .report import _read, _slack_records, _worst
+
+    names = ([f"{top}_slack.rpt"] if top else []) + ["final_ta.rpt"]
+    chosen = _task_report(task_dir, names, since)
+    if not chosen:
+        return None
+    worst = _worst(_slack_records(_read(chosen)), chosen)
+    if not worst:
         return None
     return {
-        "setup_ps": setup,
-        "hold_ps": hold,
-        "src": os.path.basename(chosen),
-        "paths": sum(counts.values()),
+        "setup_ps": worst["wns_setup_ps"],
+        "hold_ps": worst["wns_hold_ps"],
+        "src": worst["src"],
+        "paths": worst["paths"],
     }
 
 
 def _parse_fmax(task_dir, since=None):
-    from .report import _parse_fmax
+    from .report import FMAX_FILES, _fmax_entries, _frequency_mhz
 
-    for name in ("fmax.rpt", "pl_ta.rpt", "hq_temp/_reportClk_after_route_detail.log"):
-        path = os.path.join(task_dir, name)
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            continue
-        if since is not None and os.path.getmtime(path) < since - 1.0:
-            continue
-        # reuse the shared parser by pointing it at a task root where fmax
-        # exists; it searches task_dir directly before any subdirs
-        entries = _parse_fmax(task_dir)
-        if not entries:
-            return None
-        txt = entries[0].get("fmax", "")
-        m = re.match(r"([\d.]+)\s*(MHz|GHz|kHz)", txt)
-        if not m:
-            return None
-        val = float(m.group(1))
-        return {"GHz": val * 1000.0, "kHz": val / 1000.0}.get(m.group(2), val)
-    return None
+    chosen = _task_report(task_dir, FMAX_FILES, since)
+    entries = _fmax_entries(chosen) if chosen else []
+    return _frequency_mhz(entries[0]["fmax"]) if entries else None
 
 
 def _parse_float(value):

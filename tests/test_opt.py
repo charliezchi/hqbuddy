@@ -1012,3 +1012,30 @@ def test_xpn_workspace_for_opt_best_has_no_nested_hq_xpn(tmp_path, opt_env, monk
     assert origin["run_id"] == result["run_id"]
     assert origin["task_id"] == "seed1"
     assert origin["xpn_sha256"] and origin["bin_sha256"]
+
+
+def test_task_report_latest_ties_and_frequency_scope(tmp_path):
+    old = tmp_path / "counter_top_slack.rpt"
+    new = tmp_path / "final_ta.rpt"
+    old.write_text(SLACK_TEXT)
+    new.write_text(SLACK_TEXT.replace("37885.9 ps", "-12 ps"))
+    os.utime(old, (100, 100))
+    os.utime(new, (101, 101))
+    task = str(tmp_path)
+    assert opt._parse_timing(task, "counter_top", 102)["setup_ps"] == -12
+    assert opt._parse_timing(task, "counter_top", 102.01) is None
+    os.utime(old, (101, 101))
+    assert opt._parse_timing(task, "counter_top") is None
+    new.write_text("")
+    assert opt._parse_timing(task, "counter_top") is None
+    (tmp_path / "hq_tcl").mkdir()
+    (tmp_path / "hq_tcl/fmax.rpt").write_text(FMAX_TEXT)
+    freq = tmp_path / "fmax.rpt"
+    freq.write_text(FMAX_TEXT.replace("473 MHz", "0.5 GHZ"))
+    os.utime(freq, (100, 100))
+    assert opt._parse_fmax(task, 101) == 500
+    assert opt._parse_fmax(task, 101.01) is None
+    alt = tmp_path / "pl_ta.rpt"
+    alt.write_text(FMAX_TEXT)
+    os.utime(alt, (100, 100))
+    assert opt._parse_fmax(task) is None
