@@ -49,8 +49,8 @@ def _report_roots(work: str) -> list:
 
 def _find_report(work: str, names: list) -> Optional[str]:
     for root in _report_roots(work):
-        if path := _local(root, names):
-            return path
+        if candidates := _latest_files(root, names):
+            return candidates[0] if len(candidates) == 1 else None
     return None
 
 
@@ -154,6 +154,8 @@ def _parse_util(work: str, *, exact=False) -> Optional[dict]:
     for root in [work] if exact else _report_roots(work):
         names = ("res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt")
         selected = _local(root, names) if exact else None
+        if exact and not selected:
+            return None
         for name in ([os.path.basename(selected)] if selected else names):
             path = os.path.join(root, name)
             if not os.path.isfile(path):
@@ -340,12 +342,16 @@ def _extract_paths(work: str, top: Optional[str], n: int) -> list:
     return results[:n]
 
 
-def _local(root, names):
+def _latest_files(root, names):
     paths = (Path(root) / name for name in names)
-    chosen = max(
-        (p for p in paths if p.is_file()), key=lambda p: p.stat().st_mtime_ns, default=None
-    )
-    return str(chosen) if chosen else None
+    stamps = {str(p): p.stat().st_mtime_ns for p in paths if p.is_file()}
+    newest = max(stamps.values(), default=None)
+    return [path for path, stamp in stamps.items() if stamp == newest]
+
+
+def _local(root, names):
+    candidates = _latest_files(root, names)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def _scaled(text, factors):
@@ -387,7 +393,11 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
     tied = [r for r in roots if stamps[r] == latest and latest >= 0]
     ambiguous = len(tied) > 1
     root = tied[0] if len(tied) == 1 else Path(work)
-    files = {key: None if ambiguous else _local(root, options) for key, options in names.items()}
+    candidates = {
+        key: [] if ambiguous else _latest_files(root, options) for key, options in names.items()
+    }
+    conflicts = {key: paths for key, paths in candidates.items() if len(paths) > 1}
+    files = {key: paths[0] if len(paths) == 1 else None for key, paths in candidates.items()}
     fmax = [
         dict(
             clock=f["clock"],
@@ -396,7 +406,7 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
             frequency_mhz=_scaled(f["fmax"], {"ghz": 1000, "mhz": 1, "khz": 0.001}),
             period_ps=_scaled(f["period"], {"ns": 1000, "ps": 1}),
         )
-        for f in ([] if ambiguous else _parse_fmax(str(root), exact=True))
+        for f in (_parse_fmax(str(root), exact=True) if files["fmax"] else [])
     ]
     wns = None
     timing_text = _read(files["slack"]) if files["slack"] else ""
@@ -413,7 +423,7 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
             "src": w["src"],
         }
     util = None
-    u = None if ambiguous else _parse_util(str(root), exact=True)
+    u = _parse_util(str(root), exact=True) if files["util"] else None
     if u:
         util = {
             "src": u["src"],
@@ -432,6 +442,9 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
     import time
 
     meta = provenance(root, project, {k: files[k] for k in ("fmax", "slack", "util")})
+    meta["ambiguous_files"] = conflicts
+    if conflicts and meta["freshness"] != "stale":
+        meta["freshness"] = "unknown"
     meta["ambiguous_sources"] = [str(r) for r in tied] if ambiguous else []
     meta["other_sources"] = [str(d) for d in roots if d != root and stamps[d] >= 0]
     bins = (
@@ -471,6 +484,8 @@ def report_diff(dir_a: str, dir_b: str) -> None:
         return report_digest(str(root), project["top"] if project else None, project=project)
 
     da, db = load(dir_a), load(dir_b)
+    _print_selection(da)
+    _print_selection(db)
 
     def line(label, va, vb):
         mark = "  " if va == vb else "->"
@@ -558,6 +573,8 @@ def print_scope(scope):
 def _print_selection(data):
     if data["ambiguous_sources"]:
         print("Warning: Tied latest report directories: " + ", ".join(data["ambiguous_sources"]))
+    for family, paths in data["ambiguous_files"].items():
+        print(f"Warning: Tied latest {family} reports: " + ", ".join(paths))
     if data["incomplete_paths"]:
         print("Warning: Incomplete timing paths skipped:", data["incomplete_paths"])
 
@@ -580,6 +597,7 @@ def print_status(work, project, digest, as_json):
             "missing_inputs",
             "valid_for_current_design",
             "ambiguous_sources",
+            "ambiguous_files",
             "incomplete_paths",
             "constraint_scope",
             "bits",
@@ -770,6 +788,7 @@ def run_report(args: list) -> None:
                     "missing_inputs",
                     "artifacts",
                     "ambiguous_sources",
+                    "ambiguous_files",
                     "other_sources",
                     "fmax",
                     "files",

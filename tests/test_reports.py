@@ -271,3 +271,30 @@ def test_tied_roots_withhold_results(tmp_path):
     assert d["ambiguous_sources"] == list(map(str, roots))
     assert d["status"]["setup"] == "UNKNOWN" and d["wns"] is None
     assert not d["paths"] and not any(d["files"].values())
+
+
+def test_same_directory_ties_are_scoped_to_family(tmp_path, capsys):
+    paths = [tmp_path / name for name in ("top_slack.rpt", "final_ta.rpt", "fmax.rpt")]
+    paths[0].write_text(slack(VENDOR_SETUP, 25))
+    paths[1].write_text(slack(VENDOR_HOLD, -5))
+    paths[2].write_text("# FMAX Summary\n########\nSlowest clock : c\nMaximum frequency : 40 MHz\n")
+    for path in paths:
+        os.utime(path, (10, 10))
+    d = report.report_digest(str(tmp_path), "top", n_paths=2)
+    assert d["ambiguous_files"] == {"slack": list(map(str, paths[:2]))}
+    assert d["freshness"] == "unknown" and d["ambiguous_sources"] == []
+    assert d["files"]["slack"] is None and not d["paths"] and d["wns"] is None
+    assert d["status"] == {"setup": "UNKNOWN", "hold": "UNKNOWN"}
+    assert d["fmax"][0]["frequency_mhz"] == 40
+    report.run_report([str(tmp_path)])
+    assert "Tied latest slack reports" in capsys.readouterr().out
+    for name in ("pl_ta.rpt", "res_place.rpt", "ratio.rpt"):
+        path = tmp_path / name
+        path.touch()
+        os.utime(path, (10, 10))
+    os.utime(paths[1], (11, 11))
+    d = report.report_digest(str(tmp_path), "top")
+    assert set(d["ambiguous_files"]) == {"fmax", "util"}
+    assert not d["fmax"] and d["util"] is None and d["status"]["hold"] == "FAIL"
+    report.run_report(["clocks", str(tmp_path), "--json"])
+    assert json.loads(capsys.readouterr().out)["ambiguous_files"] == d["ambiguous_files"]
