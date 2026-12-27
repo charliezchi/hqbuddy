@@ -299,6 +299,14 @@ def _fresh(project, root, version, m):
         return False
 
 
+def _matches_device(original: str, candidate: str) -> bool:
+    """Standalone XPN bitgen may omit the letters after the package pin count."""
+    if not original or not candidate:
+        return False
+    bare = re.sub(r"(-\d+[A-Za-z]+\d+)[A-Za-z]+$", r"\1", original)
+    return candidate in (original, bare)
+
+
 def _external_bin(path, base):
     from .downloader import read_bitstream_header
 
@@ -310,10 +318,8 @@ def _external_bin(path, base):
         and candidate
         and candidate["size"] > 512
         and candidate["status"].startswith("Final")
-        and all(
-            original[k] and original[k] == candidate[k]
-            for k in ("design", "device", "architecture")
-        ),
+        and _matches_device(original["device"], candidate["device"])
+        and all(original[k] and original[k] == candidate[k] for k in ("design", "architecture")),
         "Expected a Final BIN matching the accepted design, device and architecture.",
     )
     return digest(path)

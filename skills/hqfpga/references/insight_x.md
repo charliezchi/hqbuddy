@@ -48,3 +48,9 @@ On a failed write playback the tool checks the tag, drive vector and forced inpu
 ## Concurrent commands (4.4.2)
 
 An active owner causes an immediate error. Read holder pid, command, started (local ISO time with offset) and held (seconds) from the error string or log. Legacy records may identify only the operation. An incomplete record is retried for up to three seconds. Never remove an active lock. A batch holds the project and JTAG locks through preparation, every sample, retries and all delays. Wait until the batch ends. External cable.exe and vendor GUIs bypass these locks. Do not mix them with a live session on the same board.
+
+## Derivative headers and write templates (4.4.3)
+
+Standalone XPN bitgen can omit the trailing letters after the package pin count. A base device ending in 7H676CI accepts 7H676 or the exact full name. A different explicit suffix, speed grade or package remains a mismatch. Confirm the probe layout independently before downloading.
+
+The first write after upgrading revalidates older write templates, including cached empty templates. In a joint frame the patcher mirrors TDI into a matching TDO only under an all-zero mask. It still compares generated reference frames byte for byte. When measuring latency, distinguish cold validation from warm reuse and CLI startup. Check for a nonempty write template and verify that warm writes skip vendor generation.

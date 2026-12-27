@@ -206,7 +206,10 @@ def write(prj, m, value):
     transfer(context(prj), write_op(m["spec"]["outputs"], value))
 
 
-_TDI = re.compile(rb"(?im)^[ \t]*SDR\s+(\d+)\s+TDI\s*\(([0-9a-f]+)\)[^;]*;")
+_TDI = re.compile(
+    rb"(?im)^[ \t]*SDR\s+(\d+)\s+TDI\s*\(([0-9a-f]+)\)"
+    rb"(?:\s+TDO\s*\((\2)\)\s+MASK\s*\(0+\))?[^;]*;"
+)
 
 
 def _patch_write(zero: bytes, width: int, value: int) -> bytes:
@@ -220,8 +223,12 @@ def _patch_write(zero: bytes, width: int, value: int) -> bytes:
         if word >= 1 << (width + 10) or word & ((1 << width) - 1):
             return match[0]
         digits = f"{word | bits:0{len(match[2])}X}".encode()
-        start = match.start(2) - match.start()
-        return match[0][:start] + digits + match[0][start + len(match[2]) :]
+        frame = match[0]
+        # Some builds mirror TDI in a fully masked TDO. Preserve real comparisons.
+        for group in (3, 2) if match[3] else (2,):
+            start = match.start(group) - match.start()
+            frame = frame[:start] + digits + frame[start + len(match[group]) :]
+        return frame
 
     return _TDI.sub(replace, zero)
 
@@ -230,7 +237,7 @@ def _template(ctx: dict, m: dict, width: int, exe: str, action: str) -> bytes | 
     """Accept the patch rule only after exact comparison with vendor outputs."""
     cache = Path(ctx["hqins_dir"]) / f"vio_{action}_template.json"
     key = [
-        1,
+        2 if action == "write" else 1,
         action,
         m["build_id"],
         m["outputs"]["vla"]["contract_sha256"],

@@ -418,6 +418,81 @@ def test_external_bin_header_and_opt_in(tmp_path, monkeypatch):
         x._external_bin(image, image)
 
 
+@pytest.mark.parametrize(
+    "device,accepted",
+    [
+        ("SA5T-200-D0-7H676CI", True),
+        ("SA5T-200-D0-7H676", True),
+        ("SA5T-200-D0-7H676C", False),
+        ("SA5T-200-D0-7H676I", False),
+        ("SA5T-200-D0-7H6760", False),
+        ("SA5T-200-D0-8H676", False),
+        ("SA5T-200-D0-7F676", False),
+        ("SA5T-100-D0-7H676", False),
+        ("", False),
+    ],
+)
+def test_derivative_device_header(tmp_path, monkeypatch, device, accepted):
+    from hqbuddy import downloader
+
+    base = tmp_path / "base.bin"
+    image = tmp_path / "derived.bin"
+    image.write_bytes(b"x" * 600)
+    header = dict(
+        size=600,
+        design="demo",
+        device="SA5T-200-D0-7H676CI",
+        architecture="SEAL",
+        status="Final Version 1.0",
+    )
+    changed = dict(header, device=device)
+    monkeypatch.setattr(
+        downloader, "read_bitstream_header", lambda path: header if Path(path) == base else changed
+    )
+    if accepted:
+        assert x._external_bin(image, base) == x.digest(image)
+        changed["architecture"] = "SEALION"
+    with pytest.raises(ValueError, match="Final"):
+        x._external_bin(image, base)
+
+
+def test_mirrored_write_template_replaces_old_empty_cache(tmp_path, monkeypatch):
+    import hashlib
+
+    exe = tmp_path / "mock.exe"
+    exe.touch()
+    ctx = dict(hqins_dir=str(tmp_path), die="SA5T-200-D0")
+    m = dict(build_id="run_old", outputs=dict(vla=dict(contract_sha256="abc")))
+    key = [1, "write", "run_old", "abc", ctx["die"], 43, str(exe), exe.stat().st_mtime_ns]
+    cache = tmp_path / "vio_write_template.json"
+    cache.write_text(json.dumps(dict(key=key, data="", sha256=hashlib.sha256(b"").hexdigest())))
+    calls = []
+
+    def vendor(ctx, op, generate_only):
+        assert generate_only
+        calls.append(op)
+        vector = op.split("'b")[1].split()[0]
+        word = 0x02000000000000
+        for index, bit in enumerate(vector):
+            word |= int(bit) << index
+        return f"SDR 53 TDI ({word:014X}) TDO ({word:014X}) MASK (00000000000000);\r\n".encode()
+
+    monkeypatch.setattr(hw, "transfer", vendor)
+    zero = hw._template(ctx, m, 43, str(exe), "write")
+    assert zero and json.loads(cache.read_text())["data"]
+    assert hw._patch_write(zero, 43, 1) == (
+        b"SDR 53 TDI (02040000000000) TDO (02040000000000) MASK (00000000000000);\r\n"
+    )
+    assert hw._template(ctx, m, 43, str(exe), "write") == zero
+    assert len(calls) == 8
+
+
+def test_write_does_not_patch_real_tdo_comparisons():
+    for tdo, mask in [(b"2430", b"FFFF"), (b"1000", b"0000")]:
+        frame = b"SDR 14 TDI (2430) TDO (" + tdo + b") MASK (" + mask + b");"
+        assert hw._patch_write(frame, 4, 1) == frame.replace(b"TDI (2430)", b"TDI (2438)")
+
+
 def test_write_templates_and_invalidations(tmp_path, monkeypatch):
     exe = tmp_path / "tool.exe"
     exe.touch()
