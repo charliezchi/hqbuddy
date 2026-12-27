@@ -21,9 +21,11 @@ from .utils import wait_process
 SAMPLE_TYPES = {2: "sample", 3: "trigger", 4: "sample+trigger"}
 
 _FW_COLON = chr(0xFF1A)  # vendor output may use a full-width colon after an error marker
-_CONSTRAINT_DIFF_LABEL = chr(0x7EA6) + chr(
-    0x675F
-)  # buildman labels constraint diffs with these two CJK chars
+_CONSTRAINT_DIFF_LABEL = buildman.CONSTRAINT_CONTENT
+
+
+def _constraint_only(diffs, artifacts_ok):
+    return artifacts_ok and bool(diffs) and all(d.startswith(_CONSTRAINT_DIFF_LABEL) for d in diffs)
 
 
 def resolve_insight_project(hqprj_arg: str | None, require_hqins: bool = True) -> dict:
@@ -2046,10 +2048,11 @@ def run_flow(
 ) -> None:
     """Handle 'hqbuddy -insight -run': instrument-if-stale + staged implement.
 
-    Unified freshness entry (P0-A1): every input (project fields, source
-    order+content, includes, IP deps, device, tool, probe selection, storage
-    params, ddf) is fingerprinted against the manifest of the last accepted
-    build; anything changed re-instruments via -refresh before implementing.
+    Compare project fields, ordered sources, expanded and locally resolved
+    includes, IP metadata, device, tool, probe selection, storage and DDF
+    against the last accepted manifest. Existing constraint content changes
+    alone can reuse intact instrumentation. Refresh manually for external
+    dependencies absent from the expanded list and local include scan.
     The implementation runs in a private build directory with per-stage
     acceptance and publish-or-rollback (P0-A3/A4, stageflow), so a failed or
     fake-successful flow can never replace the last good artifacts, and the
@@ -2118,7 +2121,7 @@ def run_flow(
                 f"{(old_manifest or {}).get('build_id', '?')})"
             )
         else:
-            constraint_only = bool(diffs) and all(_CONSTRAINT_DIFF_LABEL in d for d in diffs)
+            constraint_only = _constraint_only(diffs, artifacts_ok)
             if reuse_only:
                 print("Error: --reuse-only requires strict reuse, but input changes were detected:")
                 for d in diffs:

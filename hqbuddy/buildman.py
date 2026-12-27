@@ -17,10 +17,15 @@ verify they are operating on exactly the accepted build.
 import hashlib
 import json
 import os
+import re
+from pathlib import Path
 
+from . import projectfile
 from .hqprj_parser import parse_hqprj
 
 MANIFEST_NAME = ".build_manifest.json"
+CONSTRAINT_CONTENT = "Constraint file content changed: "
+_INCLUDE = re.compile(rb'^\s*`include\s*"([^"]+)"')
 
 # .hqprj lines excluded from the project fingerprint: volatile bookkeeping
 # the GUI rewrites without any build-relevant meaning (mtimes, flow state).
@@ -49,15 +54,14 @@ def _fentry(path: str) -> dict:
     }
 
 
-def _hqprj_fingerprint(hqprj: str) -> str:
+def _hqprj_fingerprint(hqprj: str, *, shadow=False) -> str:
     """Hash of build-relevant .hqprj content (volatile lines dropped)."""
     lines = []
-    with open(hqprj, "r", encoding="utf-8", errors="replace") as f:
-        for ln in f:
-            key = ln.split("=", 1)[0].strip() if "=" in ln else ""
-            if key in _VOLATILE_KEYS:
-                continue
-            lines.append(ln.rstrip("\r\n"))
+    for ln in projectfile.read_lines(hqprj):
+        key = ln.split("=", 1)[0].strip() if "=" in ln else ""
+        if key in _VOLATILE_KEYS or (shadow and key == "OUT_DIR"):
+            continue
+        lines.append(ln.rstrip("\r\n"))
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
@@ -69,7 +73,61 @@ def _dir_files(d: str) -> list:
     return sorted(out)
 
 
-def compute_inputs(proj: dict, version: dict, probes: list, storage: dict) -> dict:
+def _expanded_inputs(proj, prj):
+    """Track vendor-expanded inputs and local literal includes even before refresh."""
+    work = Path(proj["work_dir"])
+    listing = Path(proj["hqins_dir"]) / "hq_srcfile.f"
+    sources = {Path(p) for p in prj["sources"]}
+    found = set()
+    if listing.is_file():
+        for line in projectfile.read_lines(str(listing)):
+            name = line.strip()
+            if not name:
+                continue
+            for prefix in ("$WORK_DIR$", "$WORK_DIR"):
+                if name.startswith(prefix):
+                    name = name[len(prefix) :].lstrip("/\\")
+                    break
+            found.add(Path(os.path.normpath(work / name)))
+
+    # A vendor list may be absent or outdated after source edits. Track
+    # quoted includes relative to their parent, RTL_9 and the project root.
+    pending = list(sources | found)
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if path.suffix.lower() in {".vhd", ".vhdl", ".hqip"}:
+            continue
+        with path.open("rb") as stream:
+            for line in stream:
+                if b"`include" not in line:
+                    continue
+                match = _INCLUDE.match(line)
+                if not match:
+                    continue
+                raw = match[1]
+                name = raw.decode(projectfile.encoding(raw))
+                for root in (path.parent, prj["include_dir"], work):
+                    if not root:
+                        continue
+                    child = Path(os.path.normpath(Path(root) / name))
+                    if child.is_file():
+                        if child not in found:
+                            found.add(child)
+                            pending.append(child)
+                        break
+    return sorted(found - sources)
+
+
+def compute_inputs(
+    proj: dict, version: dict, probes: list, storage: dict, *, shadow: bool = False
+) -> dict:
     """Fingerprint every build input.
 
     probes: ordered [{name, module, msb, lsb, sample_type, clk}] from the
@@ -84,6 +142,14 @@ def compute_inputs(proj: dict, version: dict, probes: list, storage: dict) -> di
     includes = []
     if prj["include_dir"] and os.path.isdir(prj["include_dir"]):
         includes = [_fentry(p) for p in _dir_files(prj["include_dir"])]
+    if proj.get("hqins_dir") and not shadow:
+        known = {Path(entry["path"]) for entry in includes}
+        for path in _expanded_inputs(proj, prj):
+            if path not in known:
+                if path.is_file():
+                    includes.append(_fentry(str(path)))
+                else:
+                    missing.append(path.as_posix())
 
     # generated-IP dependencies: every .hqip under the project tree except
     # build/flow output directories
@@ -109,7 +175,7 @@ def compute_inputs(proj: dict, version: dict, probes: list, storage: dict) -> di
     ddf_sha = _sha256(proj["ddf"]) if proj.get("ddf") and os.path.isfile(proj["ddf"]) else None
 
     return {
-        "project": _hqprj_fingerprint(proj["hqprj"]),
+        "project": _hqprj_fingerprint(proj["hqprj"], shadow=shadow),
         "sources": sources,
         "missing_sources": missing,
         "includes": includes,
@@ -226,9 +292,7 @@ def inputs_match(old: dict | None, new: dict) -> tuple:
     else:
         chg = [p for p in a if a[p]["sha256"] != b[p]["sha256"]]
         if chg:
-            diffs.append(
-                "Constraint file content changed: " + ", ".join(os.path.basename(p) for p in chg)
-            )
+            diffs.append(CONSTRAINT_CONTENT + ", ".join(os.path.basename(p) for p in chg))
 
     if old.get("device") != new["device"]:
         diffs.append("Device (family/die/package/speed)")

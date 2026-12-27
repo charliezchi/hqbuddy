@@ -994,6 +994,8 @@ COMMANDS: list[dict[str, Any]] = [
             "-ls / -add / -edit / -del       List or edit probe selections",
             "-trig <expr> / -capture         Configure trigger or capture waveform",
             "-run [--reuse-only|--legacy]    Instrument if stale and run staged implementation",
+            "Default -run checks expanded dependencies and local quoted includes.",
+            "Only constraint content changes can reuse intact instrumentation during a rebuild.",
             "-program [--allow-violation]    Program the accepted bitstream",
             "-sample-period <ns>             Explicit sample clock period",
             "-selftest / -depth N ...        Regression selftest and sampling parameters",

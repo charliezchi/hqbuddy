@@ -40,7 +40,7 @@ def load(path):
 
 def fingerprint(project, version, config):
     inputs = buildman.compute_inputs(
-        {"hqprj": str(project), "work_dir": str(project.parent)}, version, [], config
+        {"hqprj": str(project), "work_dir": str(project.parent)}, version, [], config, shadow=True
     )
     require(not inputs["missing_sources"], f"Missing source file: {inputs['missing_sources']}")
     project_data = parse_hqprj(str(project))

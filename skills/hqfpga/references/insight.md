@@ -69,10 +69,11 @@ hqbuddy -insight -capture
   但数值视图错位，极具迷惑性
 - `-del` 被触发条件引用的信号时会提示悬空表达式，请随即重新 `-trig`
 - 跨时钟域信号：确认其确实由现采样时钟驱动（同同步域）后可去掉 `-clk` 直接添加；若它属于别的时钟域，采样到的会是常数或无效值——这不是工具 bug。
-- **改了 RTL/IP 后的重建决策树**：`-insight -run` 只实现现有 `hq_import_with_bscan.v`，
-  绝不重新探针插入——复用旧网表零警告，板上是旧逻辑（R47d 实测）。
-  - 改了任何代码（逻辑**或属性** keep/HQ_LOC 等，**含 IP 仓库内部 include 的文件**——
-    任何文件清单 staleness 检测都看不住它们）→ `hqbuddy -insight -refresh`：先重跑
+- **Rebuild decisions (4.4.11+)**. Default `-insight -run` compares project fields,
+  expanded dependencies and resolvable quoted includes. Existing SDC/UPC content
+  changes alone reuse intact instrumentation and rerun implementation. Constraint
+  set changes or missing instrumentation require refresh. Legacy mode differs.
+  - For unlisted macro or external IP dependencies, use `hqbuddy -insight -refresh`:
     `rtl.elaborate -insight` 刷新信号库，再原地重建 `insight_ip.v` +
     `hq_import_with_bscan.v` + `signal.inf`，信号选择与已布防触发条件全保留。之后照旧
     `-run` + 下载。（3.19.0 起 refresh 一律重插桩：早期跳过 elaborate 的快路径会静默

@@ -33,6 +33,7 @@ hqbuddy -insight_x read --json
 
 ## Run identity and sampling (4.4)
 
+- Insight X always builds in an isolated output directory. Since 4.4.11, the source project OUT_DIR is excluded from its fingerprint. Older builds may need one rebuild. Plain Insight still tracks OUT_DIR.
 - Read status before scheduling a board operation. The build field follows programmed.json when available. current_build tracks the latest accepted implementation. fresh describes source reproducibility only. A matching download record is local evidence, not proof of the current device. Every read checks the 16-bit ID. Preserve the original run directory.
 - Use program --id run_NAME to select a verified run without moving current.json. Add --allow-stale only after reviewing source drift. The original BIN and joint IP must still verify. Old runs need a retained current or programmed index. New builds also store accepted.json.
 - For a known IO-only derivative use program --id run_NAME --bin file.bin --confirm-layout. This downloads the file and resets overrides. The operator must establish unchanged instrumentation. Matching headers and a 16-bit tag cannot establish full equivalence. Never use this to adopt an unknown board image.
