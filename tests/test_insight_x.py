@@ -152,6 +152,69 @@ def test_capture_timeout_restores_previous_vector(tmp_path, tree, config, monkey
     assert calls == [14, 2]
 
 
+@pytest.mark.parametrize("timeout", [False, True])
+def test_capture_restore_error_keeps_both_outcomes(tmp_path, monkeypatch, capsys, timeout):
+    project = tmp_path / "test.hqprj"
+    project.touch()
+    (tmp_path / "vio_init.svf").write_text("SIR 8 TDI (13);")
+    monkeypatch.setattr(hw, "session", lambda *args: {"hqins_dir": str(tmp_path)})
+    calls = []
+
+    def restore(prj, manifest, vector):
+        calls.append(vector)
+        print("Error: Restore readback lost")
+        raise SystemExit(1)
+
+    def grab(*args, **kwargs):
+        if timeout:
+            print(
+                "Error: trigger timed out (1s); add -force to capture the current waveform immediately."
+            )
+            raise SystemExit(1)
+        return {"vcd": "raw_0.vcd"}
+
+    def execute(project, root, opts):
+        return x.capture("test", {"spec": {}}, root, opts, {"vector": 2})
+
+    monkeypatch.setattr(x, "set_vector", restore)
+    monkeypatch.setattr(x.insight, "run_capture", grab)
+    monkeypatch.setattr(x, "execute", execute)
+    with pytest.raises(SystemExit) as failure:
+        x.run(["--json", "capture", "--force", str(project)])
+    result = json.loads(capsys.readouterr().out)
+    assert failure.value.code == 1 and calls == [2]
+    assert not result["ok"] and result["code"] == "operation_failed"
+    assert "Restore readback lost" in result["error"]
+    assert ("trigger timed out" if timeout else "raw_0.vcd") in result["error"]
+    if timeout:
+        assert "add --force" in result["error"]
+    assert "Drive state unconfirmed" in Path(result["log"]).read_text(encoding="utf8")
+    assert not list(tmp_path.rglob("summary.json"))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_capture_timeout_json_and_force_hint(tmp_path, monkeypatch, capsys, legacy):
+    project = tmp_path / "demo.hqprj"
+    project.touch()
+
+    def execute(*args):
+        if legacy:
+            print(f"Error: {x._TIMEOUT_TEXT} {x._FORCE_HINT}")
+        else:
+            print(
+                "Error: trigger timed out (1s); add -force to capture the current waveform immediately."
+            )
+        raise SystemExit(1)
+
+    monkeypatch.setattr(x, "execute", execute)
+    with pytest.raises(SystemExit) as failure:
+        x.run(["capture", "--json", str(project)])
+    result = json.loads(capsys.readouterr().out)
+    assert failure.value.code == 1 and result["code"] == "trigger_timeout"
+    assert "--force" in result["error"]
+    assert x.arguments(["capture", "--force", str(project)])[1].force
+
+
 def test_agent_error_is_one_json_object(tmp_path, capsys):
     with pytest.raises(SystemExit):
         x.run(["--json", "write", "bad=0", str(tmp_path / "missing.hqprj")])
@@ -194,6 +257,7 @@ def test_alias_wave_summary(tmp_path):
     )
     spec = {"position": 1, "probes": [{"port": "probe0", "alias": "sample", "width": 2}]}
     summary = x.describe_capture(f, spec)
+    assert summary["raw_tick_fs"] is summary["vcd_tick_fs"] is None
     assert summary["changes"]["sample"] == 2
     assert summary["at_offset"]["sample"] == 2
     assert " sample $end" in Path(summary["vcd"]).read_text()
@@ -399,6 +463,34 @@ def test_fractional_capture_preserves_raw_and_aliases(tmp_path):
         (4285700, {"data": "11"}),
         (42857002, {"data": "xx"}),
     ]
+
+
+@pytest.mark.parametrize(
+    "scale,raw_fs,vcd_fs,tick",
+    [("5 .9999988ns", 5999998.8, 1, 5999999), ("10 ps", 10000, 10000, 1)],
+)
+def test_capture_end_time_is_not_a_sample(tmp_path, scale, raw_fs, vcd_fs, tick):
+    from hqbuddy.vcd import iter_vcd_samples
+
+    raw = tmp_path / "raw.vcd"
+    text = (
+        f"$timescale {scale} $end\n$var wire 1 ! top/probe0 $end\n"
+        "$enddefinitions $end\n#0\n0!\n#1\n1!\n#2\n\n"
+    )
+    raw.write_text(text)
+    spec = dict(depth=2, position=1, probes=[dict(port="probe0", alias="data", width=1)])
+    result = x.describe_capture(raw, spec)
+    assert (result["raw_tick_fs"], result["vcd_tick_fs"]) == (raw_fs, vcd_fs)
+    assert raw.read_text() == text
+    assert len(list(iter_vcd_samples(raw, ["top/probe0"]))) == 3
+    assert list(iter_vcd_samples(result["vcd"], ["data"])) == [
+        (0, {"data": "0"}),
+        (tick, {"data": "1"}),
+    ]
+    raw.write_text(text + "0!\n")
+    result = x.describe_capture(raw, spec)
+    assert len(list(iter_vcd_samples(result["vcd"], ["data"]))) == 3
+    assert result["last"] == {"data": 0}
 
 
 def test_external_bin_header_and_opt_in(tmp_path, monkeypatch):

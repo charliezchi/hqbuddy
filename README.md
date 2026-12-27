@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.3
+4.4.8
 
 Insight X 兼容性修复：`program --bin` 接受由同一工程 XPN 生成、仅省略封装引脚数后字母后缀的器件名（如 `7H676CI` → `7H676`）。显式后缀不同、速度等级或封装不符仍会拒绝。仍需 `--id` 和 `--confirm-layout`，文件头不能证明探针布局一致。VIO 写模板支持厂商全零掩码下的 TDI/TDO 镜像格式。升级后首次写入会自动重新验证旧模板，无需手动清理缓存。
 
@@ -19,7 +19,9 @@ hqbuddy -vcd capture.vcd --when "rose(trigger_event)" --signals data --before 8 
 hqbuddy -vcd sim.vcd --at 120 --signals data,state
 ```
 
-默认返回首个匹配采样点及前后各 4 个采样点。时间为原始 tick，单位见 timescale。指定时钟时在已知的 0 到 1 跳变处采样，默认取该时间戳结束值，加 `--pre` 取该时间戳之前的值。无时钟时按时间戳采样。未匹配返回 `matched=false`，参数或文件错误返回退出码 2。详见 `hqbuddy -h vcd`。
+默认返回首个匹配采样点及前后各 4 个采样点。时间为原始 tick，单位见 timescale。指定时钟时在已知的 0 到 1 跳变处采样，默认取该时间戳结束值，加 `--pre` 取沿前值，行内 tick 仍标记上升沿时刻。无时钟时按时间戳采样。未匹配返回 `matched=false`，参数或文件错误返回退出码 2。详见 `hqbuddy -h vcd`。
+
+Insight X 抓波的 `summary.json` 中，`offset` 是从 0 开始的样本索引，`period_ns` 是配置周期。跨文件对时请分别用原始文件的 tick 乘 `raw_tick_fs`、`signals.vcd` 的 tick 乘 `vcd_tick_fs`，统一到飞秒。刻度缺失时字段为 null。例：原始刻度 `5.9999988ns` 下的 tick 128 对应导出刻度 `1fs` 下的 tick 767999846。新版导出会忽略采样深度之后的末尾空时间戳，原始文件和通用解析器仍保留它。厂商 `gtkwave_0.tcl` 的标记和缩放可能偏移，请结合 `marker`、`offset` 和 `trigger_event` 判断。
 
 ## 快速开始
 
@@ -85,6 +87,8 @@ hqbuddy -report demo.hqprj              :: 报告摘要；-report errors 定位�
 工程文件编辑：`-add/-remove/-disable/-enable/-set_top/-refresh_time/-copy_prj/-sync_prj/-synopt`；器件与管脚：`-get_device/-set_device/-get_pin_bank/-udev/-io/-ddrcheck/-pinmap/-pinplan/-pin2csv/-csv2upc/-ucf2upc`；RTL 查询：`-rtl tree|params|deps|resources|macros|inactive|clocks|domains|view|all`、`-fsm list|show|decode`。完整参数与限制见
 [reference/project.md](reference/project.md)、[reference/implementation.md](reference/implementation.md)、[reference/rtl-and-reports.md](reference/rtl-and-reports.md)。
 
+`-sync_prj` 可读取 UTF-8（含 BOM）和 GBK 脚本。带空格的路径请用花括号或双引号包裹，多文件建议逐条 `lappend`。重复标量键或 `OUT_DIR` 不是 `hq_run` 时拒绝写入。`-autosdc -period 8` 会请求打印约束，默认生成模式遇到工具失败、仅有警告或缺少有效时钟周期时保留原有 SDC。
+
 ### IO Explorer 电气属性查询
 
 ```powershell
@@ -136,6 +140,8 @@ hqbuddy -heatmap -no_open demo.xpn      :: 另有 -floorplan / -routing / -ffloc
 - 加密 STAR 模型能力：`preload_capability` 仅在模型 SHA-256 精确匹配已核验版本时报告片内 16 KiB SRAM0 的公开 BIST 探针能力（`public_sram_bist`，专用测试环境使用）；未知、缺失、不可读或内容变化的模型一律为不可用，通用 `--mode firmware` 仍返回 `PRELOAD_UNAVAILABLE`/exit 3，不开放任意 BIN 加载，也不自动降级 smoke。
 - 仿真注意事项：`hqbuddy -soc sim --mode smoke` 默认使用 `+notimingchecks` 且明确报告 `timing_checked=false`；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型校验（已核验模型的功能宏适用范围见 `reference/soc.md`、`skills/hqfpga/references/modelsim.md`）。
 - 在线调试：`hqbuddy -insight ...`（初始化、选信号、触发、抓波、插桩实现）与 `hqbuddy -insight_x <status|ls|plan|build|program|read|write|release|trig|capture>`。
+- Insight X 触发超时且恢复成功时返回 `trigger_timeout`，需要立即抓波时可用 `capture --force`。抓波后若 VIO 恢复失败，命令返回失败，同时报告抓波异常或原始 VCD 路径。此时驱动状态未确认，请先检查状态再决定是否重试。写入后通过回读确认目标已生效时，`recovered=true`，若没有重放则 `write_retries=0`。`retries` 还包含读重试。
+- Insight 分阶段构建的输出目录须与工作目录同卷，不能是工作目录本身或其上级。发布失败时查看 `failed_build_<id>*/failure.txt`，同名失败记录会分别保留。如果出现 `.publish_pending`，先确认没有构建仍在发布。回滚失败时保留现场，核对输出目录、`.build_prev` 和 `.publish_pending/previous` 中的位流与清单。确认恢复完成后再移走保护目录并重试，勿覆盖其他进程的产物。
   - `-insight_x status --json` 的 `build` 优先指向上次下载的版本，`current_build` 是最新构建。源码或全局配置过期不再阻断已下载版本的读写与抓波。下载记录不能证明板上内容，操作前仍核对记录和硬件 ID。
   - `-insight_x read --repeat 50 --interval-ms 200 --json` 整批持有工程锁和 JTAG 锁，包括采样间隔、重试和回退等待。总耗时约为准备时间、49 次间隔（9.8 秒）与各次读取耗时之和。读取播放非零退出最多重试两次，超时最多补读一次。
   - 遇到存活的持锁进程立即报错，查看 `holder pid`、`command`、`started` 和 `held`，等该命令结束后重试。锁记录暂时不可读时最多等 3 秒。请勿删除活动锁。外部 `cable.exe` 和厂商 GUI 不遵守这些锁，同一板卡上不要与活动调试会话混用。

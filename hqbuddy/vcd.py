@@ -7,6 +7,8 @@ from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 
+_BITS = re.compile("[01xz]+")
+
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
@@ -32,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--clock", help="Sample on known 0 to 1 edges, after all changes at that tick")
     p.add_argument(
-        "--pre", action="store_true", help="Use values immediately before the clock tick"
+        "--pre", action="store_true", help="Label rows with the rising tick but show pre-edge values"
     )
     p.add_argument(
         "--when",
@@ -57,6 +59,8 @@ Examples:
   hqbuddy -vcd sim.vcd --when "rose(trigger_event)" --signals data
   hqbuddy -vcd sim.vcd --at 120 --signals data
 Without a clock, sample each timestamp. Edge predicates compare consecutive samples.
+Ticks are native integers. Multiply by timescale (e.g. 5.9999988ns) for elapsed time.
+A bare final timestamp counts here even when it only marks the end of a capture.
 Summary counts settled changes after initialization. Values are binary strings.
 """
     )
@@ -130,10 +134,13 @@ def _frames(tokens: Iterator[str], widths: dict[str, int]) -> Iterator[tuple[int
                 raise ValueError(f"Unsupported VCD token: {token[:60]}")
             if not code or not bits:
                 raise ValueError("Incomplete digital value")
-            if code in widths:
-                if len(bits) > widths[code] or not re.fullmatch("[01xz]+", bits):
+            width = widths.get(code)
+            if width is not None:
+                if len(bits) > width or (kind == "b" and not _BITS.fullmatch(bits)):
                     raise ValueError(f"Invalid value at tick {tick}")
-                pending[code] = bits.rjust(widths[code], bits[0] if bits[0] in "xz" else "0")
+                if len(bits) < width:
+                    bits = bits.rjust(width, bits[0] if bits[0] in "xz" else "0")
+                pending[code] = bits
             started = True
     if not started:
         raise ValueError("No VCD samples")
@@ -205,17 +212,21 @@ def _select(a: argparse.Namespace, signals: dict) -> tuple[list, list, str | Non
 
 def _matches(tests: list, prev: dict, cur: dict) -> bool:
     for op, code, target in tests:
-        old, new = prev.get(code), cur.get(code)
-        if (
-            new is None
-            or not {
-                "eq": new == target,
-                "changed": old is not None and old != new,
-                "unknown": "x" in new or "z" in new,
-                "rose": (old, new) == ("0", "1"),
-                "fell": (old, new) == ("1", "0"),
-            }[op]
-        ):
+        new = cur.get(code)
+        if new is None:
+            return False
+        if op == "eq":
+            matched = new == target
+        elif op == "unknown":
+            matched = "x" in new or "z" in new
+        elif op == "changed":
+            old = prev.get(code)
+            matched = old is not None and old != new
+        elif op == "rose":
+            matched = new == "1" and prev.get(code) == "0"
+        else:
+            matched = new == "0" and prev.get(code) == "1"
+        if not matched:
             return False
     return True
 
@@ -225,6 +236,7 @@ def _window(a: argparse.Namespace, signals: dict, tokens: Iterator[str]) -> dict
     widths = dict(signals[n] for n in names)
     values, prev = {}, {}
     history = deque(maxlen=a.before)
+    needs_previous = any(op in ("changed", "rose", "fell") for op, _, _ in tests)
     rows = []
     count = 0
     hit = start = end = None
@@ -235,6 +247,8 @@ def _window(a: argparse.Namespace, signals: dict, tokens: Iterator[str]) -> dict
     for tick, delta in _frames(tokens, widths):
         if start is None:
             start = tick
+            if a.at is not None and a.at < start:
+                raise ValueError(f"Tick outside trace (before first tick {start})")
         end = tick
         if a.at is not None:
             if tick > a.at:
@@ -247,7 +261,6 @@ def _window(a: argparse.Namespace, signals: dict, tokens: Iterator[str]) -> dict
             continue
         state = values.copy() if a.pre else values
         values.update(delta)
-        current = row(tick, state)
         if hit is None:
             if _matches(tests, prev, state):
                 count += 1
@@ -255,10 +268,12 @@ def _window(a: argparse.Namespace, signals: dict, tokens: Iterator[str]) -> dict
                 hit = tick
                 rows = list(history)
             else:
-                history.append(current)
-                prev = state.copy()
+                if a.before:
+                    history.append(row(tick, state))
+                if needs_previous:
+                    prev = state if a.pre else state.copy()
                 continue
-        rows.append(current)
+        rows.append(row(tick, state))
         if len(rows) == len(history) + 1 + a.after:
             break
     if a.at is not None:

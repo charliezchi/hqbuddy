@@ -295,6 +295,11 @@ COMMANDS: list[dict[str, Any]] = [
         "project",
         "Sync edits from a -flow TCL script back into the .hqprj file.",
         "hqbuddy -sync_prj [<tcl>] [<.hqprj>]",
+        details=(
+            "Reads UTF-8 (optional BOM) or GBK flow scripts. Use braces or quotes around "
+            "spaced file paths and lappend for individual list entries. Duplicate scalar "
+            "fields and OUT_DIR values other than hq_run prevent project updates."
+        ),
         examples=["hqbuddy -sync_prj", "hqbuddy -sync_prj hq_tcl/run_hqprj.tcl demo.hqprj"],
         writes=".hqprj",
         exit_codes="0,1",
@@ -620,6 +625,11 @@ COMMANDS: list[dict[str, Any]] = [
         "analysis",
         "Generate clock constraints SDC from the elaborated design.",
         "hqbuddy -autosdc <src.hqprj> [--detect] [-period ns] [-o <out.sdc>]",
+        details=(
+            "Use a positive finite period in ns. Default mode requests tc.autogen -print "
+            "and requires a successful tool exit and a create_clock with a valid period "
+            "before replacing the output. Review generated clocks before use."
+        ),
         examples=["hqbuddy -autosdc demo.hqprj --detect -o clocks.sdc"],
         needs_install="yes",
         writes="output SDC file",

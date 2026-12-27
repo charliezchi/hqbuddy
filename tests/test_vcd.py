@@ -78,6 +78,41 @@ def test_snapshot(trace):
     assert inspect_vcd([trace, "--signals", "data", "--at", "9"])["rows"] == [[9, "0010"]]
 
 
+def test_snapshot_before_first_tick(tmp_path):
+    trace = tmp_path / "delayed.vcd"
+    trace.write_text("$var wire 1 ! a $end\n$enddefinitions $end\n#10 0!\n#20 1!\n")
+    with pytest.raises(ValueError, match="before first tick 10"):
+        inspect_vcd([str(trace), "--signals", "a", "--at", "9"])
+
+
+def test_pre_edge_history_without_context(trace):
+    result = inspect_vcd(
+        [
+            trace,
+            "--clock",
+            "clk",
+            "--pre",
+            "--when",
+            "rose(top.valid),data=3",
+            "--before",
+            "0",
+            "--after",
+            "0",
+        ]
+    )
+    assert result["rows"] == [[15, "0", "1", "0011"]]
+
+
+def test_cli_vcd_skips_unrelated_imports(trace):
+    script = (
+        "import sys, runpy; sys.argv = ['hqbuddy', '-vcd', sys.argv[1]]; "
+        "import atexit; atexit.register(lambda: print('hqbuddy.insight' in sys.modules)); "
+        "runpy.run_module('hqbuddy', run_name='__main__')"
+    )
+    proc = subprocess.run([sys.executable, "-c", script, trace], capture_output=True, text=True)
+    assert proc.returncode == 0 and proc.stdout.splitlines()[-1] == "False"
+
+
 @pytest.mark.parametrize(
     "args",
     [

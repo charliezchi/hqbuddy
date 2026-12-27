@@ -2,6 +2,8 @@
 
 # HqInsight 在线逻辑分析仪（CLI 全流程）
 
+If staged publication fails, preserve the reported failure directory and any `.publish_pending` guard in `hq_import`. Check [staged publication recovery](insight_x.md#staged-publication-recovery-445) before retrying.
+
 HqInsight 是 XiST 的在线逻辑分析仪（内嵌 LA IP + JTAG 回读）。GUI 操作可以全部由 `hqbuddy -insight` 的 CLI 替代，**agent 应优先走 CLI 全流程，不要要求用户开 GUI**。
 
 前提：开发板已通过 XiST USB Cable 连接（先 `hqbuddy -cable --detect_model` 确认，见 references/download.md）。

@@ -13,8 +13,8 @@ this module:
    never masquerade as success;
 4. accepts artifacts stage by stage (synthesis/pack/place/route/bitgen) and
    only publishes into hqins_impl/ after ALL stages pass;
-5. on failure keeps the previous hqins_impl/ untouched and preserves the
-   failed build directory plus its logs for reproduction.
+5. on publication failure restores the previous output or retains the
+   recovery paths and blocks further publication until inspected.
 """
 
 import os
@@ -23,6 +23,8 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
+from uuid import uuid4
 
 from .hqprj_parser import parse_hqprj
 
@@ -307,6 +309,93 @@ def write_derived_project(
     return path
 
 
+def _unused(path: Path) -> Path:
+    if os.path.lexists(path):
+        return path.with_name(f"{path.name}_{uuid4().hex}")
+    return path
+
+
+def _check_destination(root: Path, target: Path) -> tuple[int, int] | None:
+    base = root.resolve()
+    dest = target.resolve()
+    if dest == base or dest in base.parents:
+        raise OSError(f"OUT_DIR {target} must not equal or contain the work directory {base}")
+    if dest.is_relative_to(base):
+        name = dest.relative_to(base).parts[0].lower()
+        if name.startswith((".build_", "failed_build_", ".publish_pending")):
+            raise OSError(f"OUT_DIR conflicts with staged build storage: {target}")
+    if os.path.lexists(target) and (
+        not target.is_dir() or target.is_symlink() or target.parent.resolve() / target.name != dest
+    ):
+        raise OSError(f"Invalid implementation directory: {target}")
+    if base.stat().st_dev != dest.parent.stat().st_dev:
+        raise OSError(f"OUT_DIR {target} must be on the same volume as {base}")
+    try:
+        info = target.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _move(source: Path, target: Path) -> None:
+    if os.path.lexists(target):
+        raise FileExistsError(f"Destination occupied: {target}")
+    os.rename(source, target)
+
+
+def _publish_build(build: Path, target: Path, original: tuple[int, int] | None) -> None:
+    root = build.parent
+    prev = root / ".build_prev"
+    pending = root / ".publish_pending"
+    saved = pending / "previous"
+    # Exclusive creation also leaves a recovery barrier after interruption.
+    try:
+        pending.mkdir()
+    except FileExistsError as exc:
+        raise OSError(f"Publication busy or recovery required: {pending}") from exc
+    archived = rotated = False
+    try:
+        if _check_destination(root, target) != original:
+            raise OSError(f"Destination changed during build: {target}")
+        if original is not None:
+            if os.path.lexists(prev):
+                _move(prev, saved)
+                rotated = True
+            _move(target, prev)
+            archived = True
+        _move(build, target)
+    except OSError as publish_error:
+        try:
+            if archived:
+                _move(prev, target)
+            if rotated:
+                _move(saved, prev)
+            pending.rmdir()
+        except OSError as rollback_error:
+            raise OSError(
+                f"Publication failed: {publish_error}. Rollback failed: {rollback_error}. "
+                f"Recovery required before retry: inspect {target}, {prev} and {pending}."
+            ) from rollback_error
+        raise
+
+    # Only retire a known staged generation after the replacement is live.
+    try:
+        if rotated:
+            if (
+                saved.resolve() == pending.resolve() / "previous"
+                and (saved / "build_stage.tcl").is_file()
+                and (saved / "build.log").is_file()
+            ):
+                shutil.rmtree(saved)
+            else:
+                retained = root / f".build_saved_{uuid4().hex}"
+                _move(saved, retained)
+                print(f"Warning: Unrecognized prior backup preserved at {retained}")
+        pending.rmdir()
+    except OSError as exc:
+        print(f"Warning: Published {target}. Inspect retained backup state at {pending}: {exc}")
+
+
 def run_stage_build(
     proj: dict,
     hqfpga_exe: str,
@@ -328,23 +417,30 @@ def run_stage_build(
     if main_mode:
         import_dir = os.path.abspath(proj["work_dir"])
         impl_dir = parse_hqprj(proj["hqprj"])["out_dir_abs"]
-        failed_root = import_dir
     else:
         import_dir = os.path.join(proj["hqins_dir"], "hq_import")
         impl_dir = os.path.join(import_dir, "hqins_impl")
-        failed_root = import_dir
-    build_dir = os.path.join(import_dir, f".build_{build_id}")
-    if os.path.isdir(build_dir):
-        shutil.rmtree(build_dir)
-    os.makedirs(build_dir)
+    root = Path(import_dir)
+    target = Path(impl_dir)
+    try:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", build_id) or build_id.lower() == "prev":
+            raise OSError(f"Invalid staged build ID: {build_id}")
+        root.mkdir(parents=True, exist_ok=True)
+        original = _check_destination(root, target)
+        pending = root / ".publish_pending"
+        if os.path.lexists(pending):
+            raise OSError(f"Publication busy or recovery required: {pending}")
+        build_dir = str(_unused(root / f".build_{build_id}"))
+        os.mkdir(build_dir)
+    except OSError as exc:
+        print(f"Error: Cannot prepare staged build: {exc}")
+        sys.exit(1)
     # the route-stage design.save writes here; the official flow pre-creates it
     os.makedirs(os.path.join(build_dir, "hq_temp"), exist_ok=True)
 
     def _fail(msg, tail=None):
         # preserve reproduction data; never publish
-        failed = os.path.join(failed_root, f"failed_build_{build_id}")
-        if os.path.isdir(failed):
-            shutil.rmtree(failed)
+        failed = _unused(root / f"failed_build_{build_id}")
         try:
             with open(
                 os.path.join(build_dir, "failure.txt"),
@@ -358,10 +454,10 @@ def run_stage_build(
                 if tail:
                     f.write("\n--- tool output tail ---\n")
                     f.write("\n".join(tail[-40:]) + "\n")
-            os.rename(build_dir, failed)
+            _move(Path(build_dir), failed)
         except OSError:
             failed = build_dir
-        print(f"Error: {msg}")
+        print(f"Error: {msg} Failure state: {failed}")
         print(f"       Failure state preserved at: {failed}")
         if tail:
             for ln in tail[-15:]:
@@ -509,20 +605,10 @@ def run_stage_build(
     # All hashes/paths are computed BEFORE the rename: bin_path points into
     # build_dir which ceases to exist afterwards.
     bin_sha = _sha(bin_path) if bin_path else None
-    prev = os.path.join(import_dir, ".build_prev")
-    if os.path.isdir(prev):
-        shutil.rmtree(prev)
-    if os.path.isdir(impl_dir):
-        try:
-            os.rename(impl_dir, prev)
-        except OSError as e:
-            _fail(f"Cannot archive old implementation directory hqins_impl: {e}", log_lines)
     try:
-        os.rename(build_dir, impl_dir)
-    except OSError as e:
-        if os.path.isdir(prev) and not os.path.isdir(impl_dir):
-            os.rename(prev, impl_dir)  # roll back
-        _fail(f"Cannot publish implementation directory: {e}", log_lines)
+        _publish_build(Path(build_dir), target, original)
+    except OSError as exc:
+        _fail(f"Cannot publish implementation directory {target}: {exc}", log_lines)
 
     impl_bin = os.path.join(impl_dir, os.path.basename(bin_path)) if bin_path else None
     return {

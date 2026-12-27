@@ -482,21 +482,37 @@ def describe_capture(path, spec):
     seen, codes, latest, counts, unknown = set(), {}, {}, {}, {}
     values = {}
     samples = 0
+    raw_tick_fs = tick_fs = None
     scale = None
+    trailing = None
     target = path.with_name("signals.vcd")
     with path.open(encoding="utf8") as src, target.open("w", encoding="utf8") as out:
         for line in src:
             period = re.fullmatch(
                 r"\s*\$timescale\s+(\d+(?:\s*\.\d+)?)\s*([munpf]?s)\s+\$end\s*", line
             )
-            if period and "." in period[1]:
+            if period:
                 unit = {"s": 15, "ms": 12, "us": 9, "ns": 6, "ps": 3, "fs": 0}[period[2]]
-                scale = Decimal("".join(period[1].split())) * 10**unit
-                require(scale >= 1, "VCD period is below one femtosecond.")
-                line = "$timescale 1 fs $end\n"
+                period_fs = Decimal("".join(period[1].split())) * 10**unit
+                require(period_fs >= 1, "VCD period is below one femtosecond.")
+                raw_tick_fs = tick_fs = float(period_fs)
+                if "." in period[1]:
+                    scale = period_fs
+                    tick_fs = 1
+                    line = "$timescale 1 fs $end\n"
             elif scale and re.fullmatch(r"#\d+\s*", line):
                 line = f"#{round(int(line[1:]) * scale)}\n"
             cols = line.split()
+            # The vendor may append a bare end time after the last hardware sample.
+            if trailing is not None:
+                if not cols:
+                    continue
+                out.write(trailing)
+                trailing = None
+            if samples == spec.get("depth") and re.fullmatch(r"#\d+\s*", line):
+                trailing = line
+                samples += 1
+                continue
             if line.startswith("$var ") and len(cols) >= 6:
                 pin = labels.get(cols[4].split("/")[-1].split("[")[0])
                 if pin:
@@ -531,11 +547,20 @@ def describe_capture(path, spec):
     require(len(seen) == len(labels), "VCD is missing probes from the plan.")
     return dict(
         vcd=str(target),
+        raw_tick_fs=raw_tick_fs,
+        vcd_tick_fs=tick_fs,
         last=latest,
         at_offset=values,
         changes=counts,
         unknown_transitions={k: v for k, v in unknown.items() if v},
     )
+
+
+_RESTORE_MARKER = "[i] Restoring original VIO vector"
+
+
+class _RestoreError(ValueError):
+    """Capture outcome is secondary to an unconfirmed drive state."""
 
 
 def capture(prj, m, folder, opts, before):
@@ -559,14 +584,28 @@ def capture(prj, m, folder, opts, before):
         hw._pad_la_command_frames(path, spec["outputs"], command_ir=ir, drive=vector)
 
     dest = Path(tempfile.mkdtemp(prefix="capture_", dir=folder))
+    outcome = "Capture interrupted"
     try:
         active = set_vector(prj, m, vector) if opts.assign else before
         verdict = insight.run_capture(
             session, opts.timeout, opts.force, str(dest / "raw"), prepare_svf=patch
         )
+        outcome = f"Capture returned raw VCD: {verdict['vcd']}"
+    except (Exception, SystemExit) as exc:
+        outcome = f"Capture failed ({type(exc).__name__}): {exc}"
+        raise
     finally:
         # Switch the shared instruction back to VIO, including on timeout.
-        after = set_vector(prj, m, original)
+        print(_RESTORE_MARKER)
+        try:
+            after = set_vector(prj, m, original)
+        except (Exception, SystemExit) as exc:
+            message = (
+                f"VIO restoration failed ({type(exc).__name__}): {exc}. "
+                f"Drive state unconfirmed. Inspect before retrying. {outcome}"
+            )
+            print(f"Error: {message}")
+            raise _RestoreError(message) from exc
     require(verdict["samples"] == spec["depth"], "Sample count does not match the build plan.")
     summary = describe_capture(Path(verdict["vcd"]), spec)
     result = dict(
@@ -922,15 +961,33 @@ def run(argv):
         if isinstance(exc, SystemExit) and exc.code == 0:
             return
         message = str(exc)
+        if isinstance(exc, _RestoreError) and log:
+            capture_log, _, restore_log = log.read_text(encoding="utf8").rpartition(_RESTORE_MARKER)
+            for phase, text in (("Capture", capture_log), ("Restore", restore_log)):
+                detail = next(
+                    (
+                        line
+                        for line in reversed(text.splitlines())
+                        if line.startswith("Error:") and line != f"Error: {exc}"
+                    ),
+                    None,
+                )
+                if detail:
+                    message += f" {phase}: {detail}"
         if isinstance(exc, SystemExit) and log:
             lines = log.read_text(encoding="utf8").splitlines()
             message = next(
                 (s for s in reversed(lines) if s.startswith("Error:")), None
             ) or "\n".join(lines[-4:])
-        code = "trigger_timeout" if _TIMEOUT_TEXT in message else "operation_failed"
+        code = "operation_failed"
+        if not isinstance(exc, _RestoreError) and (
+            _TIMEOUT_TEXT in message or "trigger timed out" in message.lower()
+        ):
+            code = "trigger_timeout"
         if isinstance(exc, (subprocess.TimeoutExpired, jtag.CableTimeout)):
             code = "tool_timeout"
         message = message.removeprefix("Error:").strip().replace(_FORCE_HINT, _FORCE_HINT_FIXED)
+        message = message.replace("add -force", "add --force")
         response = dict(ok=False, code=code, error=message, log=str(log) if log else None)
     if machine:
         print(json.dumps(response, ensure_ascii=False))

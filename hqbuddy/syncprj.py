@@ -10,13 +10,14 @@ TCL actually expresses are rewritten; every other .hqprj key is preserved
 import os
 import re
 import sys
+from io import StringIO
 from pathlib import Path
 
 from . import projectedit, projectfile
 from .device import _DEVICE_PART_RE
 
 
-def _tcl_words(s: str) -> list:
+def _tcl_words(s: str, *, strict: bool = False) -> list[str]:
     """Split a TCL command line into words, honoring {braces} and "quotes"."""
     words, i, n = [], 0, len(s)
     while i < n:
@@ -31,10 +32,14 @@ def _tcl_words(s: str) -> list:
                 elif s[j] == "}":
                     depth -= 1
                 j += 1
+            if strict and (depth or (j < n and not s[j].isspace())):
+                raise ValueError("Malformed braced Tcl file path or list")
             words.append(s[i + 1 : j - 1])
             i = j
         elif c == '"':
             j = s.find('"', i + 1)
+            if strict and (j < 0 or (j + 1 < n and not s[j + 1].isspace())):
+                raise ValueError("Malformed quoted Tcl file path or list")
             j = n if j < 0 else j
             words.append(s[i + 1 : j])
             i = j + 1
@@ -82,16 +87,51 @@ _FLAG_MAP = {
 }
 
 
+def _read_tcl(path: str) -> str:
+    data = Path(path).read_bytes()
+    try:
+        return data.decode(projectfile.encoding(data))
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Cannot decode Tcl file as UTF-8 or GBK: {path}") from exc
+
+
+_FILES = {"RTL_FILES", "SDC_FILE", "UPC_FILE"}
+
+
+def _file_list(value: str, directory: Path) -> list[str]:
+    """Read a literal generated assignment without evaluating Tcl."""
+    value = value.strip()
+    if not value or value in ('""', "{}"):
+        return []
+    if value.startswith("["):
+        if not re.fullmatch(r"\[list(?:\s+.*)?\]", value):
+            raise ValueError("Expected a literal Tcl file list or lappend")
+        return _tcl_words(value[5:-1], strict=True)
+    words = _tcl_words(value, strict=True)
+    if len(words) != 1:
+        raise ValueError("Use one braced or quoted path, a Tcl list, or lappend")
+    item = words[0]
+    if item.startswith(("{", '"')) or item.endswith(('}', '"')):
+        return _tcl_words(item, strict=True)
+    # Legacy exports also use {a.v b.v}. Do not split a single spaced path.
+    parts = item.split()
+    if len(parts) > 1 and all(Path(p).suffix or p.startswith("$") for p in parts):
+        if (directory / item).is_file():
+            if all((directory / p).is_file() for p in parts):
+                raise ValueError("Ambiguous Tcl file list; use lappend for each path")
+        else:
+            return parts
+    return [item]
+
+
 def prj_from_header(tcl_path: str) -> str | None:
     """Source .hqprj path from the `#[hqprj2tcl] Converted from <path>` line."""
-    with open(tcl_path, "r", encoding="gbk", errors="replace") as f:
-        for line in f:
-            m = re.match(r"#\[hqprj2tcl\]\s*Converted from (.+)", line.strip())
-            return m.group(1).strip() if m else None
-    return None
+    line = _read_tcl(tcl_path).partition("\n")[0].strip()
+    m = re.match(r"#\[hqprj2tcl\]\s*Converted from (.+)", line)
+    return m.group(1).strip() if m else None
 
 
-def parse_tcl(tcl_path: str) -> dict:
+def parse_tcl(tcl_path: str, *, work_dir: Path | None = None) -> dict:
     """Extract every project setting the TCL expresses.
 
     Returns a dict with:
@@ -103,6 +143,7 @@ def parse_tcl(tcl_path: str) -> dict:
     updates: dict = {}
     file_lists: dict = {}
     warnings: list = []
+    incomplete = set()
     seen = {  # command-family presence gates (section absent -> keys untouched)
         "ta.set": False,
         "rtl.set": False,
@@ -127,20 +168,26 @@ def parse_tcl(tcl_path: str) -> dict:
             a = args[i]
             if a in table:
                 if i + 1 >= len(args):
+                    incomplete.add(cmd)
                     warnings.append(f"{cmd} {a}: missing value")
                     break
                 updates[table[a]] = _conv_bool(args[i + 1])
                 i += 2
             elif a == "-ff_init" and cmd == "lo.slo.set":
                 if i + 1 >= len(args):
+                    incomplete.add(cmd)
                     warnings.append(f"{cmd} {a}: missing value")
                     break
                 updates["GLOBAL_7"] = args[i + 1]
                 seen["ff_init"] = True
                 i += 2
             else:
-                warnings.append(f"{cmd}: ignored option {a}")
-                i += 1
+                incomplete.add(cmd)
+                j = i + 1
+                while j < len(args) and not args[j].startswith("-"):
+                    j += 1
+                warnings.append(f"{cmd}: ignored option {' '.join(args[i:j])}")
+                i = j
 
     def resolve(tok: str) -> str:
         if tok.startswith("${") and tok.endswith("}"):
@@ -151,7 +198,7 @@ def parse_tcl(tcl_path: str) -> dict:
             return v[0] if v else tok
         return tok
 
-    with open(tcl_path, "r", encoding="gbk", errors="replace") as f:
+    with StringIO(_read_tcl(tcl_path)) as f:
         for raw in f:
             st = raw.strip()
             if st.startswith("#"):
@@ -160,13 +207,18 @@ def parse_tcl(tcl_path: str) -> dict:
                 continue
             if not st:
                 continue
-            words = _tcl_words(st)
+            head = st.split(None, 2)
+            if len(head) >= 2 and head[0] == "set" and head[1] in _FILES:
+                if len(head) == 3:
+                    vars_[head[1]] = _file_list(head[2], work_dir or Path(tcl_path).parent)
+                continue
+            words = _tcl_words(
+                st, strict=head[0] == "lappend" and len(head) >= 2 and head[1] in _FILES
+            )
             cmd, args = words[0], words[1:]
 
             if cmd == "set" and len(args) >= 2:
-                # tokenizer already stripped braces; join+split = TCL list
-                # semantics for `set SDC_FILE {p1 p2}` vs a bare scalar
-                vars_[args[0]] = " ".join(args[1:]).split()
+                vars_[args[0]] = args[1:]
                 continue
             if cmd == "lappend" and len(args) >= 2:
                 lst = vars_.setdefault(args[0], [])
@@ -301,6 +353,8 @@ def parse_tcl(tcl_path: str) -> dict:
     if "RTL_FILES" in vars_:
         file_lists["FILE_SRC"] = [resolve(p) for p in vars_["RTL_FILES"] if p]
     # strict inverse within an expressed section: option line absent -> default
+    for cmd in incomplete:
+        seen[cmd] = False
     if seen["ta.set"]:
         for key in ("GLOBAL_1", "GLOBAL_2", "GLOBAL_3", "GLOBAL_6"):
             updates.setdefault(key, "false")
@@ -338,7 +392,9 @@ def _relativize(path: str, work_dir: str) -> str:
     """$WORK_DIR$-relative when under the project dir, else absolute (GUI/-add
     convention)."""
     p = path.replace("\\", "/")
-    ap = os.path.normpath(p)
+    if p.startswith("$WORK_DIR$"):
+        p = p[len("$WORK_DIR$") :].lstrip("/")
+    ap = os.path.normpath(os.path.join(work_dir, p))
     try:
         rel = os.path.relpath(ap, work_dir)
     except ValueError:  # different drives
@@ -357,7 +413,7 @@ def _first_value(lines: list, key: str) -> str | None:
 
 def sync_prj(tcl_path: str, hqprj_path: str) -> None:
     """Reverse-update hqprj_path in place from tcl_path and report changes."""
-    parsed = parse_tcl(tcl_path)
+    parsed = parse_tcl(tcl_path, work_dir=Path(hqprj_path).resolve().parent)
     for w in parsed["warnings"]:
         print(f"  [WARN] {w}")
 

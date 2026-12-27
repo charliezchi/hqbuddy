@@ -49,6 +49,24 @@ On a failed write playback the tool checks the tag, drive vector and forced inpu
 
 An active owner causes an immediate error. Read holder pid, command, started (local ISO time with offset) and held (seconds) from the error string or log. Legacy records may identify only the operation. An incomplete record is retried for up to three seconds. Never remove an active lock. A batch holds the project and JTAG locks through preparation, every sample, retries and all delays. Wait until the batch ends. External cable.exe and vendor GUIs bypass these locks. Do not mix them with a live session on the same board.
 
+## Recovery diagnostics (4.4.7)
+
+After a trigger timeout with successful restoration, expect `trigger_timeout`. Use `capture --force` only when an immediate snapshot is appropriate. A restoration failure takes precedence over a timeout.
+
+A failed VIO restore after capture returns `operation_failed` with the original failure or the raw VCD path. Treat the drive state as unconfirmed even if a waveform exists. Inspect the log and drive state before retrying. A failed write confirmed by readback without replay reports `recovered=true` and `write_retries=0` in that case. A later recovery does not reset prior replay counts. Total `retries` also includes read retries.
+
+## Staged publication recovery (4.4.5)
+
+Check the reported failure directory for `failure.txt`. Repeated IDs get separate directories. A remaining `.publish_pending` can mean an active publisher or interrupted recovery. Stop retries and check the owner first. Preserve the destination, `.build_prev` and `.publish_pending/previous` while verifying manifests and bitstream hashes. Never overwrite an occupied destination. After verified recovery, move the guard aside before retrying. The output must be on the work volume and cannot contain the work directory.
+
+## Capture time and sample count (4.4.4)
+
+Use `summary.samples` for hardware depth and `offset` as a zero-based index. The alias export omits a bare end timestamp beyond that depth. The vendor raw file and generic VCD readers retain it. Limit older exports to the recorded sample count.
+
+Ticks in `-vcd` and `iter_vcd_samples` are file-local integers. Multiply by `raw_tick_fs` for raw or `vcd_tick_fs` for signals.vcd to compare in femtoseconds. Missing scales are null. With older summaries read each file's timescale. For a fractional scale such as 5.9999988ns, round each absolute raw tick times 5999998.8 to the nearest femtosecond. Using nominal `period_ns` or rounding the period first causes drift.
+
+Vendor gtkwave_0.tcl marker and zoom settings can be offset. Check `trigger_event`, `offset` and `marker` together. A forced or overflow marker does not establish a hardware trigger.
+
 ## Derivative headers and write templates (4.4.3)
 
 Standalone XPN bitgen can omit the trailing letters after the package pin count. A base device ending in 7H676CI accepts 7H676 or the exact full name. A different explicit suffix, speed grade or package remains a mismatch. Confirm the probe layout independently before downloading.

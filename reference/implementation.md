@@ -135,10 +135,12 @@ hqbuddy -ooc -o build\my_net.v example/ddrc_native_demo.hqprj
 
 ### 反向同步 TCL → 工程（-sync_prj）
 
+Use UTF-8 (optional BOM) or GBK. A single spaced path can be braced or quoted. For multiple entries use `set RTL_FILES [list {src/a one.v} {src/b two.v}]` or initialize an empty list and append each path with `lappend`. This importer reads literal flow settings without executing Tcl. Unknown commands are skipped. Unknown options in mapped flag groups suppress implicit resets of omitted options. Duplicate scalar fields and output directories other than `hq_run` prevent writes.
+
 > `-sync_prj` 把 `-flow` 生成的 `run_hqprj.tcl`（hqprj2tcl 输出）**反向写回 `.hqprj`**：手改 TCL（effort、综合/时序选项、源文件清单、器件、top、bitgen 选项……）后一键同步回工程，GUI 打开即为 TCL 所描述的状态。
 
 ```bat
-hqbuddy -sync_prj                                        # TCL 缺省 <prj_dir>/hq_tcl/run_hqprj.tcl；.hqprj 缺省取 TCL 头注释里的源工程路径（其次自动检测 cwd）
+hqbuddy -sync_prj    # Detect the project in the current directory, then fall back to the Tcl header.
 hqbuddy -sync_prj script/run_hqprj.tcl prj/selftest.hqprj
 hqbuddy -sync_prj prj/selftest.hqprj                     # 只给工程：TCL 取 hq_tcl/run_hqprj.tcl
 ```

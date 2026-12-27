@@ -10,48 +10,7 @@ import sys
 import tempfile
 import time
 
-from . import __version__, build_selector, config, launcher
-from .analyze import run_analyze
-from .autosdc import run_autosdc
-from .bitinfo import run_bitinfo
-from .device import run_device
-from .docdl import cmd_doc
-from .doctor import run_doctor
-from .encrypt import run_encrypt
-from .ffloc import run_ffloc
-from .flow import (
-    TCL_DIR,
-    _check_bitstream,
-    _scan_flow_hooks,
-    existing_script,
-    flow_dir,
-    run_flow,
-    run_flow_bin_only,
-    run_flow_looptdo,
-)
-from .gatesim import run_gatesim
-from .heatmap import run_heatmap
-from .hqip_gen import run_gen_hqip
-from .hqprj_parser import extract_filelist
-from .insight import run_insight
-from .ipdoc import run_ipdoc
-from .ipgen import run_ipgen
-from .ipmgr import list_ip_files
-from .netlist import run_edf2v, run_netlist_build
-from .ooc import run_ooc
-from .pincsv import run_csv2upc, run_pin2csv, run_ucf2upc
-from .pinmap import run_pinmap
-from .pinplan import run_pinplan
-from .pmic import run_pmic
-from .regression import run_regression
-from .report import run_report
-from .serv import run_serv
-from .simlib import run_simlib
-from .soc.project import refresh_hqprj_times as _refresh_hqprj_times
-from .syncprj import prj_from_header, run_sync_prj
-from .synopt import run_synopt
-from .udev import run_udev
-from .viewer import run_floorplan, run_routing
+from . import __version__, config, launcher
 
 
 def show_help():
@@ -123,6 +82,8 @@ def _parse_args_with_output(args: list[str]) -> tuple[str | None, str | None]:
 
 def cmd_filelist(args):
     """Extract and save FILE_SRC filelist."""
+    from .hqprj_parser import extract_filelist
+
     hqprj_path, output_file = _parse_args_with_output(args)
 
     if not os.path.isfile(hqprj_path):
@@ -173,6 +134,8 @@ def _scan_flow_mode(args: list) -> tuple:
 
 def cmd_flow(args):
     """Run hqprj2tcl flow via hqfpga."""
+    from .flow import _scan_flow_hooks, run_flow, run_flow_bin_only, run_flow_looptdo
+
     looptdo, bin_only_mode, bin_only_name, filtered = _scan_flow_mode(args)
     filtered, hooks, hook_file = _scan_flow_hooks(filtered)
 
@@ -192,6 +155,9 @@ def cmd_flow(args):
 
 def cmd_sync_prj(args):
     """Reverse-update .hqprj from a hqprj2tcl-generated flow TCL."""
+    from .flow import existing_script
+    from .syncprj import prj_from_header, run_sync_prj
+
     tcl_arg = next((a for a in args if a.lower().endswith(".tcl")), None)
     prj_arg = next((a for a in args if a.lower().endswith(".hqprj")), None)
     unknown = [a for a in args if a not in (tcl_arg, prj_arg)]
@@ -209,7 +175,10 @@ def cmd_sync_prj(args):
         print("Usage: hqbuddy -sync_prj [<tcl>] [<.hqprj>]")
         sys.exit(1)
     if prj_arg is None:
-        prj_arg = prj_from_header(tcl_arg)
+        try:
+            prj_arg = prj_from_header(tcl_arg)
+        except (ValueError, OSError) as exc:
+            sys.exit(f"Error: Failed to read Tcl header: {exc}")
         if prj_arg:
             print(f"Project from TCL header: {prj_arg}")
     if prj_arg is None:
@@ -333,6 +302,9 @@ def cmd_clean(force: bool = False):
 
 def cmd_update_ip(args):
     """Regenerate IP netlists for all .hqip files referenced by the project."""
+    from .ipgen import run_ipgen
+    from .ipmgr import list_ip_files
+
     hqprj_path = _resolve_hqprj(args[0] if args else None)
 
     if not os.path.isfile(hqprj_path):
@@ -430,6 +402,8 @@ def cmd_copy_prj(args):
     """Copy a project (sources + constraints + .hqprj) to a new directory and
     rewrite every FILE_SRC/FILE_TC/FILE_PC to $WORK_DIR$/... of the copy, so
     the copied project builds from its own files (R29: absolute-path carry-over)."""
+    from .soc.project import refresh_hqprj_times as _refresh_hqprj_times
+
     if not args or len(args) > 2 or args[0].startswith("-"):
         print("Usage: hqbuddy -copy_prj <src.hqprj> <dst_dir>")
         sys.exit(1)
@@ -527,6 +501,15 @@ def cmd_copy_prj(args):
 
 def cmd_build_fpga(args):
     """Run the full FPGA implementation flow (generate run_hqprj.tcl, execute)."""
+    from .flow import (
+        _check_bitstream,
+        _scan_flow_hooks,
+        flow_dir,
+        run_flow,
+        run_flow_bin_only,
+        run_flow_looptdo,
+    )
+
     looptdo, bin_only, bin_name, filtered = _scan_flow_mode(args)
     if looptdo:
         from .opt import command_looptdo_build
@@ -568,6 +551,8 @@ def cmd_heatmap(args):
 
     Position-independent flags like -xpn: -no_open, -lang <chs|eng>;
     one positional .xpn (single .xpn in cwd auto-detected); -o <file>."""
+    from .heatmap import run_heatmap
+
     open_viewer = "-no_open" not in args
     lang = "chs"
     xpn_path = None
@@ -665,6 +650,8 @@ def cmd_floorplan(args):
 
     Position-independent flags like -heatmap: -no_open, -lang <chs|eng>;
     one positional .xpn; -o <prefix> for the cdev/cexpn output prefix."""
+    from .viewer import run_floorplan
+
     xpn_path, output, open_viewer, lang = _parse_viewer_args(args, "-floorplan")
     run_floorplan(xpn_path, output, open_viewer=open_viewer, lang=lang)
 
@@ -674,6 +661,8 @@ def cmd_routing(args):
 
     Position-independent flags like -heatmap: -no_open, -lang <chs|eng>;
     one positional .xpn; -o <file>."""
+    from .viewer import run_routing
+
     xpn_path, output, open_viewer, lang = _parse_viewer_args(args, "-routing")
     run_routing(xpn_path, output, open_viewer=open_viewer, lang=lang)
 
@@ -683,6 +672,8 @@ def cmd_ffloc(args):
 
     Positional: <clk_net> then optional .xpn (single .xpn in cwd
     auto-detected); -o <file>."""
+    from .ffloc import run_ffloc
+
     clk = None
     xpn_path = None
     output_name = None
@@ -728,6 +719,8 @@ def cmd_udev(args):
     interactive part picker).  Flags: --arch/--iotype/--pkg (default all),
     -o <dir>, --fmt text|csv|html (arch rendering, html default),
     --json (emit one summary JSON object on stdout; report files are still written)."""
+    from .udev import run_udev
+
     sections = []
     out_dir = None
     fmt = "html"
@@ -790,6 +783,8 @@ def cmd_udev(args):
 
 def cmd_edf2v(args):
     """Convert a third-party EDIF netlist to a Verilog netlist."""
+    from .netlist import run_edf2v
+
     edif_path = None
     output_v = None
     device = None
@@ -815,6 +810,8 @@ def cmd_edf2v(args):
 
 def cmd_netlist_build(args):
     """Run netlist P&R + bitgen for a third-party EDIF netlist."""
+    from .netlist import run_netlist_build
+
     edif_path = None
     upc_path = None
     sdc_path = None
@@ -848,13 +845,15 @@ def cmd_netlist_build(args):
 
 def cmd_get_device(args):
     """Show device part of an .hqprj."""
+    from .device import run_device
+
     hqprj_path = _resolve_hqprj(args[0] if args else None)
     run_device(hqprj_path, None)
 
 
 def cmd_set_device(args):
     """Set device part of an .hqprj (interactive picker if no part given)."""
-    from .device import get_device, pick_device_interactive
+    from .device import get_device, pick_device_interactive, run_device
 
     if not args:
         # No part/hqprj given: launch interactive device picker
@@ -982,6 +981,8 @@ def cmd_get_pin_bank(args):
 
 def cmd_simlib(args):
     """Compile XiST simulation library."""
+    from .simlib import run_simlib
+
     hqfpga_root = None
     if args:
         hqfpga_root = args[0]
@@ -990,6 +991,8 @@ def cmd_simlib(args):
 
 def cmd_build():
     """Interactive build selection."""
+    from . import build_selector
+
     build_selector.run_build_selector()
 
 
@@ -1070,6 +1073,8 @@ def cmd_launch_cmd(args):
 
     '-q' (quiet) is only supported with '-e': it filters the banner and
     all 'Info:' lines from the output."""
+    from .flow import TCL_DIR, existing_script
+
     version = launcher.require_hqfpga_version()
 
     if args and args[0] == "-e":
@@ -1342,11 +1347,15 @@ def _dispatch(args: list[str]) -> None:
 
     # Eval-board power management chip over UART
     if first == "-pmic":
+        from .pmic import run_pmic
+
         run_pmic(args[1:])
         return
 
     # Official website document/attachment catalog + download
     if first in ("-doclist", "-docget"):
+        from .docdl import cmd_doc
+
         cmd_doc([first[1:]] + args[1:])
         return
 
@@ -1367,16 +1376,22 @@ def _dispatch(args: list[str]) -> None:
 
     # Project health check
     if first == "-doctor":
+        from .doctor import run_doctor
+
         run_doctor(args[1:])
         return
 
     # Synthesis option overrides
     if first == "-synopt":
+        from .synopt import run_synopt
+
         run_synopt(args[1:])
         return
 
     # Pin planning helper
     if first == "-pinplan":
+        from .pinplan import run_pinplan
+
         run_pinplan(args[1:])
         return
 
@@ -1394,60 +1409,84 @@ def _dispatch(args: list[str]) -> None:
         return
 
     if first == "-pinmap":
+        from .pinmap import run_pinmap
+
         run_pinmap(args[1:])
         return
 
     # Pin table exchange: UPC <-> CSV
     if first == "-pin2csv":
+        from .pincsv import run_pin2csv
+
         run_pin2csv(args[1:])
         return
 
     if first == "-csv2upc":
+        from .pincsv import run_csv2upc
+
         run_csv2upc(args[1:])
         return
 
     # Xilinx UCF -> UPC migration (vendor ucf2upc wrapper)
     if first == "-ucf2upc":
+        from .pincsv import run_ucf2upc
+
         run_ucf2upc(args[1:])
         return
 
     # Auto-generate SDC from elaborated design
     if first == "-autosdc":
+        from .autosdc import run_autosdc
+
         run_autosdc(args[1:])
         return
 
     # Pre-implementation design analysis (synthesize once, report family)
     if first == "-analyze":
+        from .analyze import run_analyze
+
         run_analyze(args[1:])
         return
 
     # Out-of-context synthesis: one Verilog netlist, no IO buffer inserted
     if first == "-ooc":
+        from .ooc import run_ooc
+
         run_ooc(args[1:])
         return
 
     # Bitstream header info (pure python, no hqfpga session)
     if first == "-bitinfo":
+        from .bitinfo import run_bitinfo
+
         run_bitinfo(args[1:])
         return
 
     # IP manual locator (ipdepot UG*.pdf)
     if first == "-ipdoc":
+        from .ipdoc import run_ipdoc
+
         run_ipdoc(args[1:])
         return
 
     # Gate-level timing simulation (SDF annotate via ModelSim)
     if first == "-gatesim":
+        from .gatesim import run_gatesim
+
         run_gatesim(args[1:])
         return
 
     # Resident hqfpga session (eval-server channel)
     if first == "-serv":
+        from .serv import run_serv
+
         run_serv(args[1:])
         return
 
     # Regression suite
     if first == "-regression":
+        from .regression import run_regression
+
         run_regression(args[1:])
         return
 
@@ -1543,6 +1582,8 @@ def _dispatch(args: list[str]) -> None:
             else:
                 print(f"Error: unknown -ipgen argument: {args[i]}")
                 sys.exit(1)
+        from .ipgen import run_ipgen
+
         sys.exit(run_ipgen(hqip_arg, lang))
 
     # Update all IP netlists for project
@@ -1557,11 +1598,15 @@ def _dispatch(args: list[str]) -> None:
 
     # HDL encryption
     if first == "-encrypt":
+        from .encrypt import run_encrypt
+
         run_encrypt(args[1:])
         return
 
     # Generate default .hqip from IP meta XML
     if first == "-gen_hqip":
+        from .hqip_gen import run_gen_hqip
+
         run_gen_hqip(args[1:])
         return
 
@@ -1587,14 +1632,20 @@ def _dispatch(args: list[str]) -> None:
 
     # HqInsight
     if first == "-insight":
+        from .insight import run_insight
+
         run_insight(args[1:])
         return
 
     # Main-flow report digest
     if first == "-status":
+        from .report import run_report
+
         run_report(["status", *args[1:]])
         return
     if first == "-report":
+        from .report import run_report
+
         run_report(args[1:])
         return
 

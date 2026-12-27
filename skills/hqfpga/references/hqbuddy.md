@@ -51,7 +51,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 - `hqbuddy -get_pin_bank <pin> [<pin> ...] [-device <part>] [--json]` — 查询一个或多个球位所属 IO bank（底层 `dv.get_pin_bank`，多球位合并到单个会话；`--json` 输出单个 JSON `{"device": ..., "banks": {...}}`，失败时为 `{"device": ..., "error": ...}` 或非零退出码；无工程时用 `-device` 绕过）
 - `hqbuddy -refresh_time [<.hqprj>]` — 重建 `FILE_TIME`/`FILE_TIME_CST` 条目（数目不一致时 GUI 打不开工程，用这个修）
 - `hqbuddy -copy_prj <src.hqprj> <dst_dir>` — 复制工程到新目录：源文件/约束按原结构拷贝，FILE 路径改写为 `$WORK_DIR$` 相对引用，时间戳重建（解决"拷目录后工程仍引用旧绝对路径"）
-- `hqbuddy -sync_prj [<tcl>] [<.hqprj>]` — 反向同步：把人在 `-flow` 产物 TCL 里手改的实现参数写回 `.hqprj`（映射关系是 hqprj2tcl 实测行为，非文档）
+- `hqbuddy -sync_prj [<tcl>] [<.hqprj>]` reads generated flow scripts in GBK or UTF-8 with optional BOM. Use `set SDC_FILE {con/timing constraints.sdc}` or `set RTL_FILES [list {rtl/a one.v} {rtl/b two.v}]`. Use one `lappend` per file if ambiguous. Paths are relative to the project. Resolve duplicate scalar fields manually. Only `OUT_DIR=hq_run` supports safe writes. Unknown Tcl commands are skipped. Check warnings before relying on imported settings.
 - `hqbuddy -filelist [<file>] [-o <out>]` — 提取 FILE_SRC 列表
 - `hqbuddy -clean [-force]` — 按内置清单清理工程目录（保留 .hqprj）
 - `hqbuddy -doctor [<.hqprj>] [--json]` — **接管陌生工程先跑这个**：源文件存在性/重复模块/时间戳一致性/器件合法性+授权（license.query）/UPC 引脚预检/HqInsight 状态，一次全查；任一 FAIL 退出码 1；`--json` 机器可读。UPC 引脚预检按 TCL 求值分支（同 `-pin2csv`）：FAIL 包括非法球号、两信号撞同一球号、同一信号约束到多个球号、时钟不在 P 侧、时钟差分/配对互补 N 侧被其他非时钟信号占用（build 报 `PHY-CHK-029`）；WARN（不改退出码）包括顶层 IO 端口未写显式 `phycst.pin.set`（bitgen 报 `BIT-11`，参数化位宽端口不猜测只跳过；UPC TCL 求值失败会回退字面行解析并告警）
@@ -77,7 +77,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 - `hqbuddy -report [<dir>|<.hqprj>] [-paths N] [--json] [--diff <dirB>]` — **主流程报告摘要（agent 必用）**：Fmax（各时钟）/WNS（MET/VIOLATED）/资源利用率（IO/SLICE/LUT/FF/BRAM/DSP）/bit 文件；`-paths N` 提取最差 N 条违例路径；`--diff` 两轮对比；`--json` 机器可读
 - `hqbuddy -analyze [<.hqprj>] [-n N] [-detail] [-toggle_rate X] [-o <dir>]` — **实现前设计体检**：综合一次（不 P&R），六类报告落 `<工程根>/analysis/`（clocks/fanout/clkdom/hier/power/loop.rpt，重跑只覆盖本工具 .rpt）+ stdout 摘要。FT110126 实测格式：`nl.clock.detect`/`ta.clock.list` 是返回值式（已 puts 捕获）、扇出排行需先 `nl.flatten -nmnc`、功耗需布线后设计（优雅降级）、`nl.hier.report` 该版本无输出；每段 catch 防护
-- `hqbuddy -autosdc <src.hqprj> [-period ns] [-o out.sdc]` — **FT110126 上不可用**（tc.autogen 批处理会话静默无输出，疑似厂商变更）；用 `-analyze` 的 clocks.rpt 按时钟清单手写 SDC 替代
+- `hqbuddy -autosdc <src.hqprj> [-period ns] [-o out.sdc]` requests `tc.autogen -print` even with a period. A failed tool exit or missing clock leaves the existing SDC intact. FT110126 batch mode can return no output. Use `--detect` for a skeleton and review the clocks. Verify IO delays separately.
 - XPN 可视化三件套（均从布线后 XPN，`-no_open` 静默、`-lang chs|eng`）：`-heatmap`（rtheatmap 热力图 JSON，只布局的 XPN 出全零图）、`-floorplan`（ChipEditor 布局图，只需布局）、`-routing`（rtviewer 布线图）；`-ffloc <clk_net> [<.xpn>]` — 导出某时钟域全部 SLICE FF 物理位置（官方 extr_slice_ff_loc 移植）
 - `hqbuddy -xpn [工程] [-ins|-ins_x] [--build] --json` — 导出到 hq_xpn/。网表分析与修改见 [XPN 与 ECO](xpn.md)。
 - `hqbuddy -xpn2bin [文件.xpn] [-o 文件.bin]` — 只生成。确认需要下载后加 `--dl`。
