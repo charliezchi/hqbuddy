@@ -334,8 +334,8 @@ nl.write <filename> [-eqn] [-phy] [-sdf] [-loc] [-lib <lib_value>]
 |------|------|--------|------|
 | filename | 字符串 | 无 | 指定要输出的 Verilog 网表文件名称。 |
 | eqn | 开关 | 无 | 缺省输出结构化网表，即网表中仅包含元件例示（instance）及连线，对组合逻辑元件只输出元件名称和端口连接，而不输出逻辑功能。指定本参数后，对组合逻辑元件将输出其逻辑表达式。 |
-| sdf | 开关 | 无 | 指定时输出与 Verilog 文件对应的 SDF 文件，SDF 文件的主名称与 Verilog 文件相同（仅扩展名不同）。【注】本参数与参数 `phy` 或参数 `lib` 互斥。 |
-| phy | 开关 | 无 | 指定在 Verilog 网表中输出物理层次（如果存在）信息。物理层次指目标 FPGA 器件上的硬件网表层次，例如对 SEALION 器件，根据配置信息的不同，一个 SLICE 可能由 LUT、FF、CCU、RAM、ROM 等元件组成。未指定时，输出的 Verilog 文件中看不到 SLICE；指定时，SLICE 将作为 Verilog 的模块（module）输出。 |
+| sdf | 开关 | 无 | 指定时输出与 Verilog 文件对应的 SDF 文件，SDF 文件的主名称与 Verilog 文件相同（仅扩展名不同）。 |
+| phy | Flag | None | Request physical hierarchy. On FT122026 (SL2-12E-8F256), plain and `-phy` Verilog were byte-identical after packing and after routing. Both included SLICE modules. Use `-loc` for location comments. |
 | loc | 开关 | 无 | 指定在 Verilog 网表中输出元件实例（instance）的物理位置信息（如果存在）。 |
 | lib | 字符串 | 无 | 缺省情况下输出顶层设计单元的网表；指定时输出相应名称库（Library）中所有单元的网表。 |
 
@@ -345,8 +345,7 @@ nl.write <filename> [-eqn] [-phy] [-sdf] [-loc] [-lib <lib_value>]
   - 未指定 `-eqn` 时输出：`MY_AND2 and2_inst (.A(a), .B(b), .O(y));`
   - 指定 `-eqn` 时输出：`assign y = a & b;`
 - 【注】`phy` 仅当设计在目标器件上实现之后才起作用，例如在组装（packing）操作完成之后。
-- 【注】`phy` 与 `sdf` 互斥。
-- `sdf` 与 `phy`、`lib` 互斥。
+- The manual treats `-sdf` as incompatible with `-phy` or `-lib`. After routing on FT122026 (SL2-12E-8F256), `nl.write bad.v -phy -sdf` produced both `out/bad.v` and `out/bad.sdf` without a diagnostic. Use separate exports for portability. File creation alone does not verify physical annotations or delay accuracy.
 
 ### 示例
 

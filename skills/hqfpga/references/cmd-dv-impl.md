@@ -34,19 +34,21 @@ dv.info <what> [-orgdev]
 **示例**
 
 ```txt
-[> dv.setup sealion sl2-7v-6f256
+[> dv.setup sealion sl2-12e-8f256
 ...
 [> dv.info name
-SL2-7V-6F256
+SL2-12E-8F256
 [> dv.info die
-SL2-7V
+SL2-12E
 [> dv.info package
 F256
 [> dv.info speedgrade
-6
+8
 ```
 
 ## dv.query
+
+> Check installed names with `dv.query` before setup. FT122026 rejected the legacy `sl2-7v-6f256`.
 
 查询所支持的目标器件信息。
 
@@ -111,12 +113,14 @@ dv.setup <family> [<dev>]
 **示例**
 
 ```txt
-dv.setup sealion sl2-12v-6f256
+dv.setup sealion sl2-12e-8f256
 ```
 
-指定 SEALION 器件族的 SL2-12V-6F256 器件为目标器件。
+指定 SEALION 器件族的 SL2-12E-8F256 器件为目标器件。
 
 ## edif.read
+
+> FT122026 on SL2-12E-8F256 could not reload EDIF exported immediately after RTL synthesis (UDM001). Export after `design.tdomap` instead. With `-outdir out`, run `edif.write top.edif -family SEALION`, then `design.reset` and `edif.read out/top.edif -family SEALION`.
 
 读入 EDIF 网表文件。
 
@@ -226,6 +230,8 @@ impl.decomp -max_cut 2
 
 ## impl.guide.query
 
+> **Crash risk on FT122026 (SL2-12E-8F256)** — Both query and set with `-fanout_limit` and no object crashed the process (0xC0000005). A register argument returned GD017. Avoid this option in automated flows.
+
 查询各种设计实现引导(guide)。
 
 **语法**
@@ -264,6 +270,8 @@ impl.guide.query -dont_touch u1/and3
 
 ## impl.guide.set
 
+> **Crash risk on FT122026 (SL2-12E-8F256)** — Both query and set with `-fanout_limit` and no object crashed the process (0xC0000005). A register argument returned GD017. Avoid this option in automated flows.
+
 设置各种设计实现引导(design guides/directives)。
 
 **语法**
@@ -301,6 +309,8 @@ impl.guide.set -dont_touch u1/and3
 不可改变元件实例 `u1/and3`。
 
 ## impl.guide.unset
+
+> FT122026 returned GD010 for `impl.guide.unset -all` after setting `-keep_hier`. Use `impl.guide.unset -keep_hier` and verify with `impl.guide.query -keep_hier`.
 
 取消设置各种设计实现引导(guide)。
 
@@ -436,7 +446,7 @@ HqFpga 缺省的优化策略是在保证时序优化的前提下尽量少占用 
 1. 指定 `-area` 参数：以面积最小为优化目标。副作用是可能使布线非常困难、后续布不通，因此需要一种在"面积最优"和"时序最优"之间折衷的机制。
 2. 指定 `-ratio <资源利用率>` 参数。例如：直接运行 `design.pack` 时组装结果超出目标器件资源，而用 `-area` 时占用 80% 资源但后续布线无法布通，则可尝试：
 
-   $$\text { design.pack - ratio } 9 0$$
+   `design.pack -area -ratio 90` (FT122026 requires `-area`, otherwise ARGF024).
 
    此时 HqFpga 将在资源占用率不超过 90% 的前提下以优化时序，即可有 10% 的面积"余量"用于时序优化，从而既避免资源溢出、又能保证布线布通。
 
@@ -445,7 +455,7 @@ HqFpga 缺省的优化策略是在保证时序优化的前提下尽量少占用 
 ### 示例
 
 ```txt
-design.pack -ratio 90
+design.pack -area -ratio 90
 ```
 
 组装在资源占用率不超过 90% 的前提下以优化时序。

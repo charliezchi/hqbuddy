@@ -28,19 +28,21 @@ impl.place -effort high
 
 ## impl.route（§15.30）
 
+> FT122026 on SL2-12E-8F256 rejected `-effort extra` with ARGF010. Choose `low`, `std` or `high` even on this SEALION part.
+
 完成布线（routing）工作。
 
 **语法**
 
 ```txt
-impl.route [-effort <effort_value>]
+impl.route [-effort <effort_value>] [-mpi]
 ```
 
 **参数**
 
 | 参数 | 类型 | 缺省值 | 说明 |
 |------|------|--------|------|
-| effort | 枚举（low\|std\|high\|extra） | std | 布线强度，越高结果越优化但运行时间越长 |
+| effort | 枚举（low\|std\|high） | std | 布线强度，越高结果越优化但运行时间越长 |
 
 **说明**
 
@@ -49,12 +51,10 @@ FPGA 芯片中 90% 的资源用于布线，布线通常非常耗时。-effort �
 - `low`：快速寻找布线通路，运行时间短，但最终时序可能较差。
 - `std`：平衡时序优化结果与运行时间。
 - `high`：尽最大可能优化时序，运行时间可能很长。
-- `extra`：采用最激进的优化策略，但会牺牲可布通率。
 
 注意：
 
 - 当 effort 为 low 时，HqFpga 布线时强制忽略时序约束（如果用户给定了时序约束）；如果用户未指定时序约束，则布线时强制使用 `-effort low`（忽略用户指定的 effort 值）。
-- `extra` 仅适用于 Sealion 器件。通常 extra 模式的优化性能（FMAX）比 std 平均高 8%，但运行时间平均是 std 的两倍，且会牺牲可布通率。
 
 **示例**
 
@@ -66,9 +66,17 @@ impl.route -effort high
 
 ## ioh.get_attrs（§15.31）
 
+```txt
+ioh.get_attrs [-upc]
+```
+
 列出器件支持的属性名。用 `hqbuddy -io demo.hqprj -attrs -json`，或在 HqFpga 中执行无参数命令 `ioh.get_attrs`。
 
 ## ioh.get_attr_val（§15.32）
+
+```txt
+ioh.get_attr_val <port_name> <io_std> <attr_name> [-loc <loc_value>]
+```
 
 优先用 [IO Explorer](hqbuddy.md#io-explorer-420)（hqbuddy 4.2.0+）按器件、方向和电平标准查候选值。省略属性名可查看该标准的全部属性。
 
@@ -90,6 +98,12 @@ ioh.get_attr_val {lpddr3_dq[0]} upc VREF
 
 ## ioh.get_iotype（§15.33）
 
+> Query ports after `rtl.elaborate` or RTL synthesis. On FT122026 (SL2-12E-8F256) an analysis-only query exited with code 4294967295 without an error message.
+
+```txt
+ioh.get_iotype <port_name> [-bankvcc <bankvcc_value>] [-loc <loc_value>]
+```
+
 用 `ioh.get_iotype <port_name>` 列出端口可用的 IO_TYPE，例如 `ioh.get_iotype {in[1]}`。
 按管脚和 Bank 电压筛选可用 `hqbuddy -io demo.hqprj -dir INOUT -pin C1 -vccio 1.2 -json`。结果为 `unknown` 时，工具无法确认该组合。
 
@@ -100,7 +114,7 @@ ioh.get_attr_val {lpddr3_dq[0]} upc VREF
 **语法**
 
 ```txt
-info.get_default_iotype
+ioh.get_default_iotype
 ```
 
 **参数**：无
@@ -108,8 +122,8 @@ info.get_default_iotype
 **示例**
 
 ```txt
-info.set_default_iotype LVCMOS18
-info.get_default_iotype
+ioh.set_default_iotype LVCMOS18
+ioh.get_default_iotype
 ```
 
 上述命令执行后返回值为：`LVCMOS18`
@@ -121,7 +135,7 @@ info.get_default_iotype
 **语法**
 
 ```txt
-info.get_default_pullmode
+ioh.get_default_pullmode
 ```
 
 **参数**：无
@@ -129,20 +143,22 @@ info.get_default_pullmode
 **示例**
 
 ```txt
-info.set_default_pullmode KEEPER
-info.get_default_pullmode
+ioh.set_default_pullmode KEEPER
+ioh.get_default_pullmode
 ```
 
 上述命令执行后返回值为：`KEEPER`
 
 ## ioh.get_ports（§15.36）
 
+> Query ports after `rtl.elaborate` or RTL synthesis. On FT122026 (SL2-12E-8F256) an analysis-only query exited with code 4294967295 without an error message.
+
 获取当前设计顶层端口列表。
 
 **语法**
 
 ```txt
-info.get_ports <dir>
+ioh.get_ports <dir>
 ```
 
 **参数**

@@ -85,7 +85,9 @@
 
 ## Synplify 兼容指令（非 UG1103 指令，第三方生态兼容名）
 
-官方 IP 与 skill 文档在用的兼容指令，HQ 综合可识别（`keep` 类受 `rtl.set -enable_third_party_keep` 控制，缺省开）：
+> FT122026 (SL2-12E-8F256) ignored `syn_keep` by default with SFE-W-126. Set `rtl.set -enable_third_party_keep on` before synthesis, then inspect the synthesized netlist for the intended net. Absence of the warning alone does not prove preservation.
+
+官方 IP 与 skill 文档在用的兼容指令，HQ 综合可识别（`keep` 类受 `rtl.set -enable_third_party_keep` 控制）：
 
 | 指令 | 作用对象 | 作用 | 实证 |
 |---|---|---|---|

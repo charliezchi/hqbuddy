@@ -1,18 +1,18 @@
 ## 二、U 命令概览（§11）
 
-> HqFpga 将 FPGA 设计各项功能集成在单一可执行文件中，不同功能通过执行不同命令完成。命令按功能分为设计实现、时序分析与报告、数据接口等几大类。以下为命令地图（"详见章节"为原文标注的 15.x 节号）。
+> HqFpga 将 FPGA 设计各项功能集成在单一可执行文件中，不同功能通过执行不同命令完成。命令按功能分为设计实现、时序分析与报告、数据接口等几大类。以下为命令地图。
 
 ### 11.1 FPGA 设计实现
 
 | 功能 | 相关命令 | 详见章节 |
 |---|---|---|
 | 设定目标器件 | `dv.setup` | 15.18 |
-| Verilog 源文件解析 | `design.analyze` | 15.74 |
-| Verilog 源文件包含路径设定/清除 | `rtl.incpath.set/clear` | 15.78 / 15.79 |
-| Verilog 源文件解析宏定义/消除 | `rtl.macro.define/undefined` | 15.80 / 15.81 |
-| RTL 综合及逻辑优化 | `design.rtlsyn` | 15.77 |
+| Verilog 源文件解析 | `design.analyze` | 15.1 |
+| Verilog 源文件包含路径设定/清除 | `rtl.incpath.add` / `rtl.incpath.clear` | 15.78 / 15.79 |
+| Verilog 源文件解析宏定义/消除 | `rtl.macro.define` / `rtl.macro.undef` | 15.80 / 15.81 |
+| RTL 综合及逻辑优化 | `design.rtlsyn` | 15.12 |
 | 综合优化选项设置 | `rtl.set` | 15.82 |
-| 时序驱动优化及工艺映射 | `design.tdomap` | 15.7 |
+| 时序驱动优化及工艺映射 | `design.tdomap` | 15.14 |
 | 组装（packing） | `design.pack` | 15.8 |
 | 布局 | `design.place` | 15.9 |
 | 布线 | `design.route` | 15.11 |
@@ -39,7 +39,7 @@
 | 清空当前内存的所有设计数据 | `design.reset` | 15.10 |
 | 读入 EDIF 文件 | `edif.read` | 15.19 |
 | 输出 EDIF 文件 | `edif.write` | 15.20 |
-| 读入 Verilog 网表 | `nvg.read` | 15.60 |
+| 读入 Verilog 网表 | `nvlg.read` | 15.60 |
 | 输出 Verilog 网表 | `nl.write` | 15.59 |
 | 读入 XPN 物理网表 | `xpn.read` | 15.98 |
 | 输出 XPN 物理网表 | `xpn.write` | 15.99 |
@@ -61,14 +61,14 @@
 | 设置外部参考电压 | `phycst.extvref.set` | 15.64 |
 | 指定封装管脚位置 | `phycst.pin.set` | 15.68 |
 | 设置位置约束 | `phycst.loc.set` | 15.66 |
-| 检查位置约束合法性 | `phycst.loc.check` | 15.64 (原文如此) |
+| 检查位置约束合法性 | `phycst.loc.check` | 15.65 |
 | 定义区域 | `phycst.region.create` | 15.70 |
 | 指派区域 | `phycst.region.set` | 15.71 |
 | 检查区域合法性 | `phycst.region.check` | 15.69 |
 | 设置全局连线资源 | `phycst.net.set` | 15.67 |
 | 设置 IO BANK 电压 | `phycst.vccio.set` | 15.73 |
 | 合封 DDR RAM 器件自动约束 | `phycst.ddr` | 15.62 |
-| 物理规则设置 | `phyrule.set` | 15.74 |
+| 物理规则设置 | `phyrule.set` | 15.75 |
 | 物理规则设置查询 | `phyrule.query` | 15.74 |
 
 **物理约束中 IO 属性处理命令：**
@@ -127,6 +127,6 @@
 |---|---|---|
 | 设置界面语言 | `lang.set` | 15.41 |
 | 查询内存占用信息 | `info.memusage` | 15.40 |
-| 消息显示与关闭 | `msg` | 15.45 |
+| 消息显示与关闭 | `msg` | 15.46 |
 | 设置输出目录 | `outdir.set` | 15.61 |
-| 查询 HqFpga 根目录 | `root.query` | 15.74 (原文如此) |
+| 查询 HqFpga 根目录 | `root.query` | 15.83 |

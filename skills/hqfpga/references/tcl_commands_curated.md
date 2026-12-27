@@ -18,7 +18,7 @@
 
 ## 2. 器件/管脚查询（只 dv.setup，无需加载设计）
 
-【实测】示例（`dv.setup <family> <device_part>` 之后全部可用）：
+> FT122026 returned bank 2 and location PT61B for G10 on SA5Z-30-D2-8U256CI. An invalid pin triggered an assertion. On SL2-12E-8F256 both bank and location queries exited silently in separate tests. Check package pins before querying.
 
 ```tcl
 dv.setup SEAL SA5Z-30-D2-8U256CI
@@ -65,7 +65,7 @@ sdc.end
 | `nl.hier.report -inc_devcnt` | 层次化资源统计——**按 module 看面积占用**，找资源大头 |
 | `nl.power.report [-toggle_rate 0.15]` | 功耗估算；`nl.power.params.report` 导出参数 |
 | `ta.clock.list [-uncst_only]` / `ta.clock.report` | 已定义时钟清单（`-uncst_only` 找漏约束的时钟）/ 时钟汇总表 |
-| `ta.slack.report [-n 20] [-rptf worst.rpt]` | 最差路径 slack 排行（缺省前 10）；`extr_wns` 直接取 WNS 数值 |
+| `ta.slack.report [-n 20] [-rptf worst.rpt]` | Report worst paths. FT122026 requires `extr_wns ta_rptf setup_wns hold_wns` for the internal helper. |
 | `nl.loop.report` / `nl.loop.brkpnt.set` | 组合环报告与打断点 |
 
 ## 5. 综合选项精调（rtl.set 全参数见 tcl_commands_help.md；rtl.query 同名参数查询）
@@ -104,15 +104,15 @@ postsyn.areaopt               ;# 执行综合后面积优化
 |---|---|
 | `lo.cdc_sync_reg.insert [-from_clk a] [-to_clk b] [-regcnt 2] [-inc_reg sig]` | **自动插 CDC 同步寄存器链**（默认 2 级），可指定例外 from/to |
 | `design.tmr` | 三模冗余（TMR），无 help 条目，属内部流程命令，谨慎使用 |
-| `design.saveSdb <file>` / `design.loadSdb <file>` | 设计数据库快照/恢复（长流程断点） |
+| `design.saveSdb <file>` / `design.loadSdb <file>` | FT122026 reported an empty SDB after RTL synthesis (ELAB-E-101). Verify a snapshot before relying on recovery. |
 | `macro.flatten [<nview>]` | 展平宏单元（区别于 design.flatten 的全网表展平） |
-| `dconv.xpn2chipedit <file.xpn>` | XPN 转 ChipEdit 格式（可视化逐器件检查布线结果） |
-| `xdl.write <file> [nmmap] [formality\|lec]` | 导出网表给**形式验证**（Formality/LEC 等价性检查） |
+| `dconv.xpn2chipedit <file.xpn>` | **Avoid on FT122026**. A placed XPN after device setup crashed the converter (0xC0000005). |
+| `xdl.write <file> [nmmap] [formality\|lec]` | 导出网表给**形式验证**（Formality/LEC 等价性检查） FT122026 reported no IOBs (XDLW301) even after routing on SL2-12E. |
 | `flowcfg.algo.set -packer <std\|lpp> -placer <std\|ap\|lpp>` | 换打包/布图算法引擎（同一设计换算法对比 QoR） |
-| `tarc.derate.set <cell> <factor>` | 对单元设时序降额因子（guard-band） |
+| `tarc.derate.set <cell> <factor>` | 对单元设时序降额因子（guard-band） FT122026 rejected a bare register name as a cell (FOBJ019). |
 | `opcond.set <cond>` / `opcond.query names\|detail` | 设置/查询工作条件（工艺角） |
 | `ucf2upc <in.ucf> <out.upc> [-conv_instloc]` | **Xilinx UCF 转物理约束**（老工程迁移） |
-| `csv2upc <in.csv> <out.upc>` / `pin2csv <out.csv>` | CSV 管脚表 ↔ UPC 互转（用 Excel 管管脚分配） |
+| `csv2upc <in.csv> <out.upc>` / `pin2csv <out.csv>` | CSV 管脚表 ↔ UPC 互转（用 Excel 管管脚分配） SL2-12E rejected `pin2csv` (PTC001). |
 | `insight.svf_generator.start <svf> <die> [-ddf x.ddf]` | 生成 JTAG 链编程 SVF 文件 |
 | `eco.init` → `eco.place` → `eco.route`（另有 eco.set_clock/eco.read/eco.report_pin_delay 等） | ECO 小改动流程：改时钟/少量布线后局部重布，不必全流程重跑 |
 

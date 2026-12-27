@@ -9,6 +9,8 @@
 
 ## 15.60 nvlg.read
 
+> FT122026 on SL2-12E-8F256 raised an internal assertion (EXC-001, UCMD020) with `-family SEALION`. After `dv.setup SEALION SL2-12E-8F256`, use `nvlg.read top_netlist.v -top top` and check `nl.report`.
+
 读入网表型 Verilog 文件。
 
 **语法**
@@ -30,18 +32,20 @@ nvlg.read <filename> [-family <family_value>]
 **示例**
 
 ```txt
-nvlg.read a.v -lib /mylib
-# 读入 a.v，结果存于 /mylib 库中
+nvlg.read a.v -tolib /work
+# 读入 a.v，结果存于 /work 库中
 
 nvlg.read multi_add.v -top add18
 # 读取 multi_add.v，并将其中名为 add18 的 module 设为顶层模块
 ```
 
-> 疑点：示例用 `-lib`，而语法/参数表用 `-tolib`（原文如此）。
+> Use an existing library with `-tolib`. A fresh FT122026 session rejected `/mylib` with FOBJ001 and accepted `/work`.
 
 ---
 
 ## 15.61 outdir.set
+
+> Create the directory first, for example `file mkdir alt_out` followed by `outdir.set ./alt_out`. A missing directory triggered FILE000 on FT122026.
 
 设置输出文件目录。缺省情况下 HqFpga 的输出文件（网表、报告等）产生在当前目录，本命令可将其输出到指定目录。
 
@@ -105,11 +109,17 @@ phycst.pin.set ... -force
 
 ## 15.63 phycst.end
 
+```txt
+phycst.end
+```
+
 结束物理约束分析器。详见 §15.72 `phycst.start` 命令说明（与 `phycst.start` 配对使用）。
 
 ---
 
 ## 15.64 phycst.extvref.set
+
+> FT122026 accepts `5.0V` and rejects `5V` (ARGF010). Parser acceptance does not establish electrical compatibility.
 
 设置外部参考电压信息（指定外部参考电压源引脚及其电压值）。
 
@@ -124,7 +134,7 @@ phycst.extvref.set <loc> <vccio>
 | 参数 | 类型 | 缺省值 | 说明 |
 |------|------|--------|------|
 | loc | 字符串 | 无 | 作为外部参考电压源的引脚位置。 |
-| vccio | 枚举(0.9V\|1.2V\|1.5V\|1.8V\|2.5V\|3.3V\|5V) | 无 | 外部参考电压值。 |
+| vccio | 枚举(0.9V\|1.2V\|1.5V\|1.8V\|2.5V\|3.3V\|5.0V) | 无 | 外部参考电压值。 |
 
 **示例**
 
@@ -547,6 +557,8 @@ phyrule.query chk_clkio
 ---
 
 ## 15.75 phyrule.set
+
+> On FT122026 with SL2-12E-8F256, `phyrule.query bgen_padloc` still returned `off` after `phyrule.set -bgen_padloc on`. Verify pin coverage separately. Bit generation succeeded with and without pin constraints in both settings, with no BIT-10 or BIT-11 diagnostic.
 
 设置物理规则。
 

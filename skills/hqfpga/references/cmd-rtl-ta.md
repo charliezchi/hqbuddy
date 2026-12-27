@@ -139,7 +139,7 @@ rtl.elaborate
 取消 `rtl.macro.define` 所产生的宏定义。
 
 ```txt
-rtl.macro.undefine <macro>
+rtl.macro.undef <macro>
 ```
 
 | 参数 | 类型 | 缺省值 | 说明 |
@@ -154,24 +154,18 @@ rtl.macro.undefine <macro>
 
 ```tcl
 rtl.set [-bmul_min_size <bmul_min_size_value>]
+    [-enable_third_party_keep <on|off>]
     [-expr_opt <expr_opt_value>]
     [-fsm_opt <fsm_opt_value>]
     [-infer_ram <infer_ram_value>]
     [-infer_rom <infer_rom_value>]
     [-infer_srl <infer_srl_value>]
     [-mux_opt <mux_opt_value>]
-    [-ram <ram_value>]
     [-ram_infer_min_size <ram_infer_min_size_value>]
     [-ramb_min_addr <ramb_min_addr_value>]
     [-ramb_min_size <ramb_min_size_value>]
     [-reset_all]
-    [-rom <rom_value>]
     [-share_opt <share_opt_value>]
-    [-srl <srl_value>]
-    [-tmp <tmp_value>]
-    [-tmp_dir <tmp_dir_value>]
-    [-utilize_muxf <utilize_muxf_value>]
-    [-ver <ver_value>]
 ```
 
 | 参数 | 类型 | 缺省值 | 说明 |
@@ -189,7 +183,7 @@ rtl.set [-bmul_min_size <bmul_min_size_value>]
 | share_opt | 枚举(on\|off) | on | 是否进行资源共享优化 |
 | reset_all | 开关 | 无 | 将上述所有参数恢复为缺省值 |
 
-> 原文中语法还列出了 `ram`、`rom`、`srl`、`tmp`、`tmp_dir`、`utilize_muxf`、`ver` 等参数，但正文参数说明未逐一解释（原文如此）。
+> FT122026 help omits the legacy options `-ram`, `-rom`, `-srl`, `-tmp`, `-tmp_dir`, `-utilize_muxf` and `-ver`. The syntax above is a subset. Use `help rtl.set` for the installed build.
 
 ```batch
 rtl.set -mux_opt off -fsm_opt off
@@ -520,6 +514,8 @@ ta.run
 
 ## ta.set
 
+> Check `taset.query -ira` before analysis. Set `ta.set -io_reg_analysis on` explicitly if needed.
+
 设置时序分析选项。
 
 > **注**：HqFpga 中时序分析与优化使用同一引擎，本命令的设置也会影响核心例程（如布局、布线）的结果。
@@ -540,7 +536,7 @@ ta.set
 | analysis_type（-at） | 枚举(setup\|hold\|both) | setup | 分析类型：setup 只做建立分析；hold 只做保持分析；both 同时做建立/保持分析。设为 both 运行时间较长，运行核心例程前一般不推荐 |
 | cross_clkdom_analysis（-cca） | 枚举(on\|off) | off | 是否分析跨时钟域的路径 |
 | dynamic_loop_breaking（-dlb） | 枚举(on\|off) | off | 是否对组合回路动态截断。缺省 off 即静态截断，静态截断可能漏掉一些路径；动态截断不遗漏路径但运行时间变长 |
-| io_reg_analysis（-ira） | 枚举(on\|off) | on | 是否分析未加约束 IO 与时钟之间的路径。为 on 时，自动对每个未加约束输入端口相对每个时钟设置零输入延迟（input delay），对每个未加约束输出端口相对每个时钟设置零输出延迟（output delay） |
+| io_reg_analysis (-ira) | on or off | off (FT122026, manual says on) | 是否分析未加约束 IO 与时钟之间的路径。为 on 时，自动对每个未加约束输入端口相对每个时钟设置零输入延迟（input delay），对每个未加约束输出端口相对每个时钟设置零输出延迟（output delay） |
 | see_thru_usr_hier（-stuh） | 枚举(on\|off) | on | 时序分析时是否“看穿”用户层次模块，即是否仅考虑“叶子”节点而忽略用户层次模块 |
 | time_unit（-tu） | 枚举(1ps\|10ps\|100ps\|1ns\|10ns\|100ns\|1us\|10us\|100us\|1ms\|10ms\|100ms\|1s) | 1ns | 时序约束中使用的时间值单位。例：time_unit 设为 100ps 时，`create_clock -period 50` 中 "50" 实际为 50×100ps=5000ps |
 | reset_all | 开关 | 无 | 将上述所有设置恢复为缺省值 |
@@ -617,8 +613,8 @@ tc.autogen [-force] [-idly <idly_value>]
 
 ```txt
 tc.autogen                        # 时钟周期 10ns，不产生输入/输出延迟约束
-tc.autogen -period 8 -idly 0.4 -odly 0.5
-# 时钟周期 8ns，输入延迟 0.4ns，输出延迟 0.5ns
+tc.autogen -period 8 -idly 0.4 -odly 0.5 -print
+# FT122026 printed clock settings only, even with -allio. Check IO delays separately.
 ```
 
 ---
