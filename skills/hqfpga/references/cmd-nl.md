@@ -350,10 +350,10 @@ nl.write <filename> [-eqn] [-phy] [-sdf] [-loc] [-lib <lib_value>]
 ### 示例
 
 ```txt
-nl.write mylib.v -lib mylib
+nl.write libwork.v -lib /work
 ```
 
-对库"mylib"中的所有单元，输出它们的网表到文件"mylib.v"中。
+Use an existing library. On FT122026, `-lib /work` produced the file after mapping. In a fresh session `-lib mylib` failed with FOBJ023.
 
 ```txt
 nl.write aft_pl.v -loc -sdf

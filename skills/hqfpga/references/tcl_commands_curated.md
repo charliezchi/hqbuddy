@@ -13,7 +13,7 @@
 | `rtl.module.list` / `rtl.topmodule.list` | 综合解析后列出所有 module / 顶层候选，确认顶层选对了没 |
 | `nl.stat.check <is_mapped\|is_packed\|is_placed\|is_routed>` | 检查网表当前处于流程哪个阶段（脚本里判断断点恢复） |
 | `tc.query ifany` / `tc.query clocks` | 查询是否有时序约束 / 已定义的时钟——跑时序前先确认约束真的加载了 |
-| `tc.autogen [-period 10] [-idly 2] [-odly 2] [-print]` | **无约束设计自动生成时序约束**（所有时钟缺省 10ns），bring-up 神器；`-print` 打印将生成的内容 |
+| `tc.autogen -period 8 -print` | Preview clock constraints. On FT122026 IO delays had no observable timing effect. See [timing details](cmd-rtl-ta.md#tcautogen). |
 | `license.query` | 【实测】打印授权类型、各 key 有效期与授权器件清单 |
 
 ## 2. 器件/管脚查询（只 dv.setup，无需加载设计）
@@ -48,6 +48,7 @@ sdc.end
 | 命令 | 说明 |
 |---|---|
 | `get_cells / get_nets / get_pins / get_ports / get_clocks` | SDC 风格对象查询，支持 `-regexp -nocase -hierarchical -of_objects` |
+| `-regexp -nocase` | Pair these flags on FT122026 (ARGF024 otherwise). Avoid `-level_sensitive`, `-edge_triggered` and `-clock` on `all_inputs` and `all_outputs` (ARGF017). |
 | `xsdc.get_regs <patterns>` | 按模式找**寄存器**（同风格参数） |
 | `create_clock [-period 10] [-name clk] [-waveform {...}] [源端口]` | 交互式建时钟 |
 | `set_input_delay <val> <ports> [-clock clk] [-max/-min]` / `set_output_delay ...` | IO 延迟约束 |
@@ -103,21 +104,24 @@ postsyn.areaopt               ;# 执行综合后面积优化
 | 命令 | 用途 |
 |---|---|
 | `lo.cdc_sync_reg.insert [-from_clk a] [-to_clk b] [-regcnt 2] [-inc_reg sig]` | **自动插 CDC 同步寄存器链**（默认 2 级），可指定例外 from/to |
-| `design.tmr` | 三模冗余（TMR），无 help 条目，属内部流程命令，谨慎使用 |
-| `design.saveSdb <file>` / `design.loadSdb <file>` | FT122026 reported an empty SDB after RTL synthesis (ELAB-E-101). Verify a snapshot before relying on recovery. |
+| `design.tmr` | FT122026 failed because `impl.tmr` was missing (CMD-0). |
+| `design.saveSdb <file>` / `design.loadSdb <file>` | Before `design.rtlsyn`, run `set ::HQ.DEBUG.STEP.Sdb.Init { design.saveSdb sdb0.dump }` in a disposable session. Direct saves after analysis, synthesis or mapping failed (ELAB-E-101). After reset, `design.loadSdb out/sdb0.dump` succeeded. Full flow recovery remains unverified. |
 | `macro.flatten [<nview>]` | 展平宏单元（区别于 design.flatten 的全网表展平） |
 | `dconv.xpn2chipedit <file.xpn>` | **Avoid on FT122026**. A placed XPN after device setup crashed the converter (0xC0000005). |
 | `xdl.write <file> [nmmap] [formality\|lec]` | 导出网表给**形式验证**（Formality/LEC 等价性检查） FT122026 reported no IOBs (XDLW301) even after routing on SL2-12E. |
 | `flowcfg.algo.set -packer <std\|lpp> -placer <std\|ap\|lpp>` | 换打包/布图算法引擎（同一设计换算法对比 QoR） |
-| `tarc.derate.set <cell> <factor>` | 对单元设时序降额因子（guard-band） FT122026 rejected a bare register name as a cell (FOBJ019). |
+| `tarc.derate.set <cell> <factor>` | Use a library cell. With HQ_ADD present, run `set c [obj.get /work/HQ_ADD]`, then `tarc.derate.set $c 1.05` and `tarc.derate.query $c`. An instance or its name failed (FOBJ019). |
 | `opcond.set <cond>` / `opcond.query names\|detail` | 设置/查询工作条件（工艺角） |
 | `ucf2upc <in.ucf> <out.upc> [-conv_instloc]` | **Xilinx UCF 转物理约束**（老工程迁移） |
-| `csv2upc <in.csv> <out.upc>` / `pin2csv <out.csv>` | CSV 管脚表 ↔ UPC 互转（用 Excel 管管脚分配） SL2-12E rejected `pin2csv` (PTC001). |
-| `insight.svf_generator.start <svf> <die> [-ddf x.ddf]` | 生成 JTAG 链编程 SVF 文件 |
-| `eco.init` → `eco.place` → `eco.route`（另有 eco.set_clock/eco.read/eco.report_pin_delay 等） | ECO 小改动流程：改时钟/少量布线后局部重布，不必全流程重跑 |
+| `csv2upc` / `pin2csv` | On SL2-12E native CSV import rejected plain CSV (PTC006) and a header variant produced no file. Use the hqbuddy `-csv2upc` converter for its supported format. Native `pin2csv` failed (PTC001). |
+| `insight.svf_generator.start <svf> <die> [-ddf x.ddf]` | FT122026 exited successfully without an SVF on SL2-12E without a DDF. Check for a fresh nonempty file. For bitstream conversion only, `xist_bit2svf in.bit out.svf` produced output. |
+| `eco.init` / `eco.place` | **Avoid this sequence on FT122026 SL2-12E**. Placement crashed after successful initialization (0xC0000005). Routing was not reached. |
+| `bank.dci_cascade` | Unsupported on SL2-12E. Check exit status even without an ERROR line. |
+| `lpp.grid_report` / `lpp.export_conn` | Missing SL2-12E.pdv caused file errors followed by a JSON parse error. Check device data first. |
+| `obj.psview.info` | Check for a nonempty psview in `nview.info` first. None was observed after packing or routing. |
 
 ## 7. 使用注意
 
 - 需要设计上下文的命令（nl.*、ta.*、obj.*、sdc 对象访问）要先 `design.load` 或跑过综合；器件查询类（dv.*、license.query）只要 `dv.setup`。
-- 无 help 条目的命令（如 `design.tmr`、`extr_wns`、`xist_bit2svf`）仍可直接调用，参数靠试或查内部脚本 `hqprj2tcl` 产物中的用法。
+- Verify internal commands against installed scripts and check output artifacts before automation.
 - `'` 开头的命令是内部隐藏命令（222 个），不稳定且随时可能变更，不要写进交付脚本。

@@ -178,24 +178,24 @@ rtl.set [-bmul_min_size <bmul_min_size_value>]
 | infer_srl | 枚举(on\|off) | on | 是否进行移位寄存器识别与优化 |
 | mux_opt | 枚举(on\|off) | on | 是否进行多路选择器识别与优化 |
 | ram_infer_min_size | 整数 | 16 | 识别 RAM 的最小位数；小于此值不识别为 RAM。【注】仅当 infer_ram 为 on 时起作用 |
-| ramb_min_addr | 整数 | 8 | 使用 Block-RAM 的最小地址位宽；地址位数 ≤ 此值则不用 Block RAM（可用分布式 RAM 或寄存器实现）。【注】仅当 infer_ram 为 on 时起作用 |
+| ramb_min_addr | Integer | 8 | FT122026 retained settings 7, 8, 9 and 12 in both RTL and design flows. All produced one xsBRAM8KS for synchronous 256x8 RAM at minimum size 1024. Raising minimum size to 4096 removed BRAM at address threshold 8. See [RAM mapping](synthesis_directives.md). |
 | ramb_min_size | 整数 | 1024 | 使用 Block-RAM 的最小位数；位数小于此值则不用 Block RAM（可用分布式 RAM 或寄存器阵列实现）。【注】仅当 infer_ram 为 on 时起作用 |
 | share_opt | 枚举(on\|off) | on | 是否进行资源共享优化 |
 | reset_all | 开关 | 无 | 将上述所有参数恢复为缺省值 |
 
-> FT122026 help omits the legacy options `-ram`, `-rom`, `-srl`, `-tmp`, `-tmp_dir`, `-utilize_muxf` and `-ver`. The syntax above is a subset. Use `help rtl.set` for the installed build.
+> FT122026 accepts seven options omitted from help. `-ram on`, `-rom on` and `-srl on` read back as their `-infer_*` equivalents. `-ver on` returns `-inter_ver on`. Use `-tmp_dir tmp_out` for a directory. The alias `-tmp on` reads back as `-tmp_dir on`, so avoid treating it as a boolean. `-utilize_muxf on` also reads back. Synthesis effects require separate checks.
 
 ```batch
 rtl.set -mux_opt off -fsm_opt off
 rtl.set -ramb_min_addr 4 -ramb_min_size 512
 ```
 
-示例：设 `-ramb_min_addr 4 -ramb_min_size 512` 后，以下三个可综合成 RAM 的变量仅 `mem3` 用 BlockRAM 实现：
+Manual threshold illustration only. Verify the mapped primitives on your build.
 
 ```txt
-reg[31:0]mem1[3:0];   // addr bits=4 (<=ramb_min_addr), total bits=512  -> 不用 BlockRAM
-reg[7:0]mem2[4:0];    // addr bits=5, total bits=256 (<ramb_min_size)    -> 不用 BlockRAM
-reg[15:0]mem3[4:0];   // addr bits=5, total bits=512                     -> 用 BlockRAM
+reg [31:0] mem1 [0:15];  // 4 address bits, 512 bits total
+reg [7:0]  mem2 [0:31];  // 5 address bits, 256 bits total
+reg [15:0] mem3 [0:31];  // 5 address bits, 512 bits total
 ```
 
 ---
@@ -356,11 +356,11 @@ FMAX 计算要点：
 > **注意**：用户必须先给定时序约束，才能进行时序报告。
 
 ```txt
-ta.report [-exclude <exclude_value>]
+ta.report
     [-fields <fields_value>]
     [-from <from_value>]
     [-from_clk <from_clk_value>]
-    [-inside_phy_hier/-iph <inside_phy_hier_value>]
+    [-iph]
     [-max_common_paths/-m <max_common_paths_value>]
     [-max_common_start/-ms <max_common_start_value>]
     [-max_paths/-n <max_paths_value>]
@@ -368,24 +368,20 @@ ta.report [-exclude <exclude_value>]
     [-to <to_value>]
     [-to_clk <to_clk_value>]
     [-no_header]
-    [-rpt_only]
     [-type <type_value>]
 ```
 
 ### 参数
 
-**exclude** — 类型：字符串，缺省值：无
+> **FT122026 assertion risk** — Avoid `ta.report -exclude`. A valid pin pattern triggered EXC-001 at ta_path(1191). Use `-iph` as a switch. Both `-inside_phy_hier on` and `-rpt_only` returned ARGF017.
+
+**exclude** (manual syntax only)
 指定要报告的时序路径**不能经过**的时序节点名称列表。名称可为引脚、元件实例或连线名。类型限定符：
 - `p'`（小写 p 加单引号）→ 引脚（pin）
 - `I'`（大写 I 加单引号）→ 元件实例（instance）
 - `N'`（大写 N 加单引号）→ 连线（net）
 
 若名称不含限定符，按【引脚→元件实例→连线】顺序查找。名称可含通配符 `*` 或 `?`（同 unix 文件系统通配符含义）。
-
-```txt
-ta.report ... -exclude {N'xornet* p'mymux?/S}
-# 路径不能经过名字形如 "xornet*" 的连线，及名字形如 "mymux?/" 的元件实例的 "S" 端引脚
-```
 
 **fields**（原文参数名亦写作 field）— 类型：字符串，缺省值：None
 指定报告字段，为如下关键字组合：
@@ -401,7 +397,7 @@ ta.report ... -exclude {N'xornet* p'mymux?/S}
 - `FANOUT` — 与时序节点相关的连线的扇出数
 - `TYPE` — 前一时序节点到当前时序节点的延迟类型：单元延迟还是连线延迟
 
-未指定时默认字段为 `{NODE CELL DELAY AT TYPE LOC FANOUT}`。
+FT122026 prints `NODE CELL DELAY AT TYPE LOC NET FO#` by default. Parse the report header before selecting columns.
 
 **from** — 类型：字符串，缺省值：无
 指定时序路径的**起始点**名称列表。合法起始点包括：外部输入或双向端口、时序元件上被时钟触发的输出引脚（如触发器 Q 端）。类型限定符：
@@ -558,7 +554,6 @@ taset.query
 [-analysis_type/-at <analysis_type_value>]
 [-cross_clkdom_analysis/-cca <cross_clkdom_analysis_value>]
 [-dynamic_loop_breaking/-dlb <dynamic_loop_breaking_value>]
-[-inside_phy_hier/-iph <inside_phy_hier_value>]
 [-io_reg_analysis/-ira <io_reg_analysis_value>]
 [-see_thru_usr_hier/-stuh <see_thru_usr_hier_value>]
 [-time_unit/-tu <time_unit_value>]
@@ -570,7 +565,7 @@ taset.query
 | analysis_type（-at） | setup / hold / both |
 | cross_clkdom_analysis | on 或 off（是否分析跨时钟域路径） |
 | dynamic_loop_breaking | on 或 off（是否动态截断组合回路） |
-| inside_phy_hier（-iph） | on 或 off（是否分析物理层次内的时序路径） |
+| inside_phy_hier | FT122026 rejects `taset.query -inside_phy_hier` (ARGF017). |
 | io_reg_analysis（-ira） | on 或 off（是否分析未加约束 IO 与时钟之间的路径） |
 | see_thru_usr_hier（-stuh） | on 或 off（是否“看穿”用户层次模块，仅考虑叶子节点） |
 | time_unit（-tu） | 1ps\|10ps\|100ps\|1ns\|10ns\|100ns\|1us\|10us\|100us\|1ms\|10ms\|100ms\|1s |
@@ -594,6 +589,8 @@ taset.query -all
 ---
 
 ## tc.autogen
+
+> FT122026 on SL2-12E used the requested 8 ns clock in timing reports. Adding `-idly 2.0 -odly 3.0` left the tested IO path timings unchanged even with `-force`. Treat the delay descriptions below as manual intent. Check explicit IO constraints against timing paths. `-print` previews clocks without applying them. `tc.query clocks` was empty after autogeneration. The sample option `-ccf` returned ARGF017.
 
 自动产生时序约束。
 

@@ -128,6 +128,8 @@
 
 > 支持 SDC 1.7 常用命令。对象访问命令按格式 `[-hierarchical][-hsc separator][-regexp][-nocase] ... [-of_objects objects] patterns` 共用一组通用选项。
 
+> On FT122026 use `-regexp -nocase` together. Standalone `-nocase` returned ARGF024.
+
 ### 14.1 对象访问命令
 
 #### 获取单元/连线/引脚 get_cells / get_nets / get_pins
@@ -183,9 +185,11 @@ all_clocks
 
 #### 所有输入/输出 all_inputs / all_outputs
 
+> FT122026 rejected all three manual filters below on both commands (ARGF017): `-level_sensitive`, `-edge_triggered` and `-clock`.
+
 ```
-all_inputs  [-level_sensitive] [-edge_triggered] [-clock clock_name]
-all_outputs [-level_sensitive] [-edge_triggered] [-clock clock_name]
+all_inputs
+all_outputs
 ```
 
 | 参数 | 说明 |

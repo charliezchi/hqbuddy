@@ -353,14 +353,10 @@ design.map
 ### 语法
 
 ```txt
-design.unmap [<nview>]
+design.unmap
 ```
 
-### 参数
-
-| 参数 | 类型 | 缺省值 | 说明 |
-| --- | --- | --- | --- |
-| nview | 对象引用 | 无 | 指定要反映射的模块（对应的网表视图 netlist view）；若未指定，则对顶层设计网表进行反映射 |
+> FT122026 accepts the no-argument command for the top design. Passing the manual's optional netlist view produces a Tcl argument-count error.
 
 ### 示例
 

@@ -25,7 +25,7 @@ nvlg.read <filename> [-family <family_value>]
 | 参数 | 类型 | 缺省值 | 说明 |
 |------|------|--------|------|
 | filename | 字符串 | 无 | 要读入的网表型 Verilog 文件名。程序先在当前目录按名称搜寻，若不存在，则根据 `srchpath.config` 指定的目录下按名称搜寻。 |
-| family | 字符串 | 无 | 网表型 Verilog 文件所基于的器件族。若未指定，程序认为基于 `dv.setup` 所设定的器件族；若此前既未指定本参数、也未运行 `dv.setup` 设定目标器件，则本命令报错。 |
+| family | String | None | FT122026 imported `nvlg.read top_netlist.v -top top` as `/work/top` in a fresh session without either `dv.setup` or `-family`. For device-specific work select the target explicitly with `dv.setup` before import. |
 | tolib | 对象引用 | 无 | 将网表读入指定库中；未指定时读入 `/work` 库。 |
 | top | 字符串 | 无 | 指定顶层模块名。当文件中含有多个未被例化的 module 时，用本参数指定其一为顶层；否则第一个这样的 module 自动成为顶层。 |
 

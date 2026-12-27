@@ -50,6 +50,8 @@ o node
 
 ## eco.place
 
+> **Crash risk on FT122026** — On routed SL2-12E, `eco.init` succeeded but `eco.place` crashed in `IRT::Design::cstToGraph` (0xC0000005). Skip this sequence on that configuration. The subsequent `eco.route` was never reached.
+
 ```
 [Syntax]
    eco.place 

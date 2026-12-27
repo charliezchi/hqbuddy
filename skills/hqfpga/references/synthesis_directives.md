@@ -17,7 +17,7 @@
 
 | 指令 | 作用对象 | 取值 | 作用 |
 |---|---|---|---|
-| `syn_ramstyle` / `ram_style` | RAM 信号声明处 | `block` / `block_ram`、`distributed` / `distributed_ram`、`registers`、`no_rw_check` | 指定 RAM 用 Block RAM / 分布式 RAM / 寄存器阵列实现；`no_rw_check` 不做读写冲突检查（官方 HqInsight 插桩 RAM、官方 RAM 模板在用） |
+| `syn_ramstyle` / `ram_style` | RAM declaration | `block` / `block_ram`, `distributed` / `distributed_ram`, `registers` | FT122026 ignored `syn_ramstyle = "no_rw_check"` (SFE-W-119). Do not rely on it for collision behavior. |
 | `hq_romstyle` / `syn_romstyle` | **ROM 所在 module** | `block`、`distributed`、`logic` | 指定 ROM 用 Block ROM / 分布式 ROM / LUT+FF 逻辑 ROM |
 | `syn_dspstyle` | module 或 net | `block`、`logic` | 乘法器/加减法用 DSP 硬核或分散逻辑 |
 | `syn_srlstyle` / `srl_style` | 信号或 module | `registers`、`srl`（仅 Seal 器件）、`ram` | 移位寄存器用寄存器链 / SRL16/SRL32 原语 / RAM-based |
@@ -33,7 +33,7 @@
 
 ### syn_ramstyle
 
-- 缺省策略：容量 ≥1K（对应缺省 `ramb_min_size 1024`，且地址位宽须 > `ramb_min_addr 8`）用 Block RAM，否则分布式 RAM。
+- FT122026 on SL2-12E mapped a synchronous 256x8 RAM to one xsBRAM8KS with `-ramb_min_size 1024` at each `-ramb_min_addr` setting (7, 8, 9, 12). Both direct RTL and design wrapper flows retained the settings. With size 4096 and address threshold 8, both used 32 xsRAM16X4S and no BRAM. Check actual resources for each design.
 - **坑**：`block_ram` 但 RAM 规模 <128 位时仍用 DRAM 实现，需配合 `rtl.set -ramb_min_size 512`（或更小值）强制 BRAM。
 
 ### syn_romstyle / hq_romstyle
@@ -87,13 +87,13 @@
 
 > FT122026 (SL2-12E-8F256) ignored `syn_keep` by default with SFE-W-126. Set `rtl.set -enable_third_party_keep on` before synthesis, then inspect the synthesized netlist for the intended net. Absence of the warning alone does not prove preservation.
 
-官方 IP 与 skill 文档在用的兼容指令，HQ 综合可识别（`keep` 类受 `rtl.set -enable_third_party_keep` 控制）：
+Compatibility depends on the directive and synthesis flow. The observations below apply to FT122026 on SL2-12E-8F256.
 
 | 指令 | 作用对象 | 作用 | 实证 |
 |---|---|---|---|
 | `syn_keep` | wire/net | 同 HQ_KEEP 的 net 保留 | 官方 GDDR7 IP：`/* synthesis syn_keep = 1 */` |
-| `syn_preserve` | reg | 保留寄存器不被优化/合并 | 官方 DDR IP FSM 状态、`dll_reset` 等复位寄存器 |
-| `syn_noprune` | module/例化 | 防止模块被优化删除 | VLA 等只有输入端口的 IP 例化必加；见 [thirdparty_synthesis.md](thirdparty_synthesis.md) |
+| `syn_preserve` | reg | Intended to prevent merging | With the synthesis comment before the declaration and third-party keep enabled, the unused duplicate register was removed just as in the baseline (one DFF). Both observable register pairs already retained two DFFs without the directive, so merge prevention remains unverified. |
+| `syn_noprune` | module or instance | Intended to retain unused logic | A comment before the child module declaration did not retain a child with an unconnected output. The child was absent after synthesis and mapping with third-party keep on or off and in the baseline. Verify instance annotations separately. See [external synthesis](thirdparty_synthesis.md). |
 | `syn_black_box` | module 声明 | 黑盒模块（只声明端口、无实现） | 原语/IP 包装壳写法见 [primitives.md](primitives.md) |
 
 ## 语言级 pragma（用户手册 11.24，非本表指令）
