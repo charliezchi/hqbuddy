@@ -1,6 +1,5 @@
 """Headless HqFPGA project stages and checked GUI handoff."""
 
-import hashlib
 import json
 import os
 import re
@@ -13,7 +12,7 @@ from pathlib import Path
 
 from . import launcher, projectfile
 from .artifacts import dependency_paths
-from .utils import wait_process
+from .utils import sha256_file, wait_process
 
 STAGES = ("syn", "route", "bit")
 PROCS = ("Synthesis", "Routing", "Bitgen")
@@ -31,11 +30,7 @@ def require(ok, reason):
 
 
 def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for block in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
+    return sha256_file(path)
 
 
 def write(path, data):

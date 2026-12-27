@@ -22,6 +22,7 @@ from pathlib import Path
 
 from . import projectfile
 from .hqprj_parser import parse_hqprj
+from .utils import sha256_file
 
 MANIFEST_NAME = ".build_manifest.json"
 CONSTRAINT_CONTENT = "Constraint file content changed: "
@@ -37,11 +38,7 @@ _IP_SCAN_SKIP_DIRS = {"hqins_x", "hqins_run", "hq_run", "seed_sweep", "seed_swee
 
 def _sha256(path: str) -> str | None:
     try:
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-        return h.hexdigest()
+        return sha256_file(path)
     except OSError:
         return None
 

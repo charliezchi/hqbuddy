@@ -21,6 +21,7 @@ import subprocess
 import sys
 
 from . import device, launcher
+from .utils import read_text
 
 
 def _resolve_part(target: str | None) -> str | None:
@@ -94,7 +95,7 @@ def _run_hqfpga_sections(family: str, part: str, sections: list, base: str) -> d
             if not os.path.isfile(out_path):
                 print(f"Error: section '{name}' produced no file ({out_path}).")
                 _die_section(name, proc)
-            sections_out[name] = open(out_path, encoding="utf-8", errors="replace").read()
+            sections_out[name] = read_text(out_path)
             continue
 
         lines = []
@@ -320,28 +321,31 @@ def run_udev(
     result: dict = {"device": part, "family": family, "sections": list(sections_out.keys())}
     if "arch" in sections_out:
         p = base + "_arch.txt"
-        open(p, "w", encoding="utf-8").write(sections_out["arch"].strip("\n") + "\n")
+        with open(p, "w", encoding="utf-8") as handle:
+            handle.write(sections_out["arch"].strip("\n") + "\n")
         written.append(p)
         text = sections_out["arch"]
         tile_grid, site_grid = _parse_grids(text)
         result["arch_counts"] = {k: int(v) for k, v in _parse_counts(text)}
         if arch_fmt == "html":
             p = base + "_arch.html"
-            open(p, "w", encoding="utf-8").write(
-                _render_html(part, tile_grid, site_grid, _parse_counts(text))
-            )
+            with open(p, "w", encoding="utf-8") as handle:
+                handle.write(_render_html(part, tile_grid, site_grid, _parse_counts(text)))
             written.append(p)
         elif arch_fmt == "csv":
             p = base + "_arch_tiles.csv"
-            open(p, "w", encoding="utf-8").write(_grid_csv(tile_grid))
+            with open(p, "w", encoding="utf-8") as handle:
+                handle.write(_grid_csv(tile_grid))
             written.append(p)
             if site_grid:
                 p = base + "_arch_sites.csv"
-                open(p, "w", encoding="utf-8").write(_grid_csv(site_grid))
+                with open(p, "w", encoding="utf-8") as handle:
+                    handle.write(_grid_csv(site_grid))
                 written.append(p)
     if "iotype" in sections_out:
         p = base + "_iotype.txt"
-        open(p, "w", encoding="utf-8").write(sections_out["iotype"].strip("\n") + "\n")
+        with open(p, "w", encoding="utf-8") as handle:
+            handle.write(sections_out["iotype"].strip("\n") + "\n")
         written.append(p)
         if not as_json:
             # Echo the table to the terminal as well (immediate output in addition to the file)
@@ -352,7 +356,8 @@ def run_udev(
         written.append(base + "_pkg.txt")
         p = base + "_pkg.csv"
         csv_text = _pkg_csv(sections_out["pkg"])
-        open(p, "w", encoding="utf-8").write(csv_text)
+        with open(p, "w", encoding="utf-8") as handle:
+            handle.write(csv_text)
         written.append(p)
         result["pkg_pins"] = [
             {

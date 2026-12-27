@@ -765,6 +765,27 @@ def test_c18_real_discovery_with_isolated_user_config(tmp_path):
     assert not (tmp_path / "appdata" / "hqbuddy" / "config.json").exists()
 
 
+def test_fast_fixed_selection_skips_discovery(tmp_path, monkeypatch):
+    from hqbuddy import launcher, scanner
+
+    fixed = make_install(tmp_path / "fixed")
+    cfg = {"selected_path": str(fixed), "scan_path": [str(tmp_path / "other")]}
+    calls = []
+
+    def fake_discover(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("discovery must not run for a valid fixed path")
+
+    monkeypatch.setattr(scanner, "discover", fake_discover)
+    version = scanner.resolve_selected_version(cfg)
+    assert version["path"] == str(fixed)
+    assert launcher.resolve_hqfpga_version(cfg)["path"] == str(fixed)
+    assert calls == []
+    missing = {"selected_path": str(tmp_path / "gone")}
+    assert scanner.resolve_selected_version(missing) is None
+    assert calls == []
+
+
 def test_explicit_roots_outrank_newer_system_candidates(tmp_path, monkeypatch):
     from hqbuddy import scanner
 

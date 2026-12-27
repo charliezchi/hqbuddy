@@ -20,6 +20,7 @@ import tempfile
 from typing import Optional
 
 from .. import config as config_mod
+from ..utils import read_text, sha256_file
 from . import artifacts, preflight
 from . import project as project_mod
 from . import runner as runner_mod
@@ -486,14 +487,10 @@ SRAM_BIST_SCOPE = (
 
 
 def _file_sha256(path: str) -> str:
-    digest = hashlib.sha256()
     try:
-        with open(path, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                digest.update(chunk)
+        return sha256_file(path)
     except OSError:
         return ""
-    return digest.hexdigest()
 
 
 def sram_bist_capability(model_path: str) -> dict:
@@ -643,7 +640,7 @@ def _parse_trace_file(path: str) -> dict:
     events: list[tuple[float, str]] = []
     info: dict = {"events": events}
     try:
-        text = open(path, "r", encoding="utf-8", errors="replace").read()
+        text = read_text(path)
     except OSError:
         return info
     for line in text.splitlines():
@@ -704,7 +701,8 @@ def _log_has_error(text: str) -> list[str]:
 
 def _read_log_text(path: str) -> str:
     try:
-        data = open(path, "rb").read()
+        with open(path, "rb") as handle:
+            data = handle.read()
         return runner_mod.decode_output(data)
     except OSError:
         return ""
@@ -760,7 +758,8 @@ def run_star_sim(
             raise SocError(
                 "BAD_ARGUMENT", f"Firmware file does not exist: {fw_path}", stage="firmware"
             )
-        raw = open(fw_abs, "rb").read()
+        with open(fw_abs, "rb") as handle:
+            raw = handle.read()
         fw_info = validate_firmware(raw, project.spec, path=fw_abs)
     # Preflight (for firmware, validate firmware BEFORE probing preload so bad
     # images get deterministic input errors even if model lacks preload).
@@ -852,7 +851,8 @@ def run_star_sim(
             stage="adapter",
             target="sk7z80",
         )
-    orig_bytes = open(wrapper_path, "rb").read()
+    with open(wrapper_path, "rb") as handle:
+        orig_bytes = handle.read()
     orig_sha = hashlib.sha256(orig_bytes).hexdigest()
     wrapper_text = runner_mod.decode_output(orig_bytes)
     adapted = adapt_star_wrapper(wrapper_text, source_name=os.path.basename(wrapper_path))
@@ -865,11 +865,7 @@ def run_star_sim(
         )
     # Build TB (custom protocol or generated)
     if tb_path:
-        tb_src_text = (
-            open(tb_path, "r", encoding="utf-8", errors="replace").read()
-            if os.path.isfile(tb_path)
-            else ""
-        )
+        tb_src_text = read_text(tb_path) if os.path.isfile(tb_path) else ""
         if not tb_src_text:
             raise SocError(
                 "BAD_ARGUMENT", f"TB file does not exist or is empty: {tb_path}", stage="tb"
@@ -897,7 +893,7 @@ def run_star_sim(
     install_ini = os.path.join(ms_root, "modelsim.ini")
     ini_text = ""
     if os.path.isfile(install_ini):
-        ini_text = open(install_ini, "r", encoding="utf-8", errors="replace").read()
+        ini_text = read_text(install_ini)
     local_ini = os.path.join(work_dir, "modelsim.ini")
     with open(local_ini, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(ini_text)
@@ -1080,7 +1076,7 @@ def run_star_sim(
                 details={"uart": dec.to_dict()},
             )
         expected_sha = orig_sha
-        post_orig_sha = hashlib.sha256(open(wrapper_path, "rb").read()).hexdigest()
+        post_orig_sha = sha256_file(wrapper_path)
         if post_orig_sha != expected_sha:
             raise SocError(
                 "ASSERTION_FAILED",

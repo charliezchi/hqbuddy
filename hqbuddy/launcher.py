@@ -36,10 +36,11 @@ def resolve_selection(cfg: dict | None = None) -> dict:
     return scanner.resolve_selection(cfg)
 
 
-def resolve_hqfpga_version() -> dict | None:
+def resolve_hqfpga_version(cfg: dict | None = None) -> dict | None:
     """Resolve the selected installation version dict, or None when unavailable."""
-    selection = scanner.resolve_selection(config.load_config())
-    return selection.get("version")
+    if cfg is None:
+        cfg = config.load_config()
+    return scanner.resolve_selected_version(cfg)
 
 
 def resolve_hqfpga_root() -> str | None:

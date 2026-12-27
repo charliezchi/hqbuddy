@@ -38,8 +38,7 @@ def _parse_key_value(line: str) -> tuple[str, str] | None:
 def _get_device_list_xml() -> ET.Element:
     """Parse and return the dv_list.xml root element from the selected HqFPGA version."""
     cfg = config.load_config()
-    selection = launcher.resolve_selection(cfg)
-    version = selection.get("version")
+    version = launcher.resolve_hqfpga_version(cfg)
     if not version:
         launcher.die_no_versions()
     dv_list_path = os.path.join(version["path"], "build", "common", "device", "dv_list.xml")

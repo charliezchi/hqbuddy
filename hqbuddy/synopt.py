@@ -10,6 +10,8 @@ import json
 import os
 import sys
 
+from .utils import read_text
+
 # option key -> ("rtl"|"slo"|"fsm"|"postsyn", ...)
 #   rtl/slo  : "onoff" boolean switches (rtl.set / lo.slo.set -key on|off)
 #   fsm      : FSM re-encoding choice -> fsm.set -encoding <v> (pre-synthesis)
@@ -43,7 +45,7 @@ def load_overrides(hqprj_path: str) -> dict:
     p = sidecar_path(hqprj_path)
     if os.path.isfile(p):
         try:
-            return json.load(open(p, encoding="utf-8"))
+            return json.loads(read_text(p, encoding="utf-8", errors="strict"))
         except (json.JSONDecodeError, OSError):
             print(f"Warning: Cannot parse {p}; ignoring synthesis option overrides")
     return {}
@@ -215,7 +217,7 @@ def run_synopt(args: list) -> None:
     cur = {}
     if os.path.isfile(p):
         try:
-            cur = json.load(open(p, encoding="utf-8"))
+            cur = json.loads(read_text(p, encoding="utf-8", errors="strict"))
         except (json.JSONDecodeError, OSError):
             cur = {}
 

@@ -22,6 +22,7 @@ from typing import Optional
 
 from .. import config as config_mod
 from .. import launcher
+from ..utils import read_text
 from . import artifacts, preflight
 from . import build as build_mod
 from . import project as project_mod
@@ -267,7 +268,8 @@ def cmd_bin(
     if fw_abs.lower().endswith(".elf"):
         riscv = _resolve_tool_for_project(project, "riscv", cfg, runner, "mcu")
         fw_abs = _elf_to_bin(fw_abs, riscv.get("objcopy") or "", runner)
-    data = open(fw_abs, "rb").read()
+    with open(fw_abs, "rb") as handle:
+        data = handle.read()
     out = os.path.abspath(out_dir or (os.path.join(os.path.dirname(fw_abs), "rom")))
     lanes = split_fw_bin(data, ram_size, out)
     return {
@@ -486,7 +488,7 @@ def cmd_fw(
 
 def _tb_references_module(tb_path: str, module: str) -> bool:
     try:
-        text = open(tb_path, "r", encoding="utf-8", errors="replace").read()
+        text = read_text(tb_path)
     except OSError:
         return False
     return bool(re.search(r"\b" + re.escape(module) + r"\s+(\w+)\s*\(", text))
@@ -751,9 +753,7 @@ def sim_tinysoc(
             vsim_args += [f"-gTB_BITP={bitp}"]
         vsim_args += ["-voptargs=+acc", "work.tb_tinysoc", "-do", do_path]
         r_sim, l_sim = _run_ms(vsim_args, "vsim.log", timeout)
-        text = "\n".join(
-            open(p, "r", encoding="utf-8", errors="replace").read() for p in (l_v1, l_v2, l_sim)
-        )
+        text = "\n".join(read_text(p) for p in (l_v1, l_v2, l_sim))
         # Never use pre-existing log content; only outputs from this run.
         errs = [ln for ln in text.splitlines() if re.search(r"\*\*\s*(Error|Fatal)", ln, re.I)]
         if errs:

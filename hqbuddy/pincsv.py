@@ -35,6 +35,7 @@ import sys
 
 from . import device, launcher
 from .hqprj_parser import parse_hqprj
+from .utils import read_text
 
 _PIN_SET = "phycst.pin.set"
 
@@ -477,7 +478,7 @@ def run_ucf2upc(args: list) -> None:
     # IOSTANDARD= comes through verbatim and the flow rejects it with
     # ERROR(PHY-CST-084): Unknown ATTR iostandard (P&R fails, no bitstream).
     # Normalize to the accepted attribute name (R12-D01, board-verified).
-    txt = open(out_path, encoding="utf-8", errors="replace").read()
+    txt = read_text(out_path)
     fixed, n_fix = re.subn(r"\bIOSTANDARD\s*=", "IO_TYPE=", txt, flags=re.IGNORECASE)
     if n_fix:
         with open(out_path, "w", encoding="utf-8", newline="") as f:
@@ -487,9 +488,7 @@ def run_ucf2upc(args: list) -> None:
             " (vendor template attribute name; otherwise the flow reports PHY-CST-084 and place-and-route fails)"
         )
     n_pins = sum(
-        1
-        for ln in open(out_path, encoding="utf-8", errors="replace")
-        if ln.strip().startswith("phycst.pin.set")
+        1 for ln in read_text(out_path).splitlines() if ln.strip().startswith("phycst.pin.set")
     )
     if n_pins == 0:
         print(

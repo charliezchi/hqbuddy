@@ -1,8 +1,47 @@
-"""Utility functions for version parsing and comparison."""
+"""Utility functions for version parsing, file reading and hashing."""
 
+import hashlib
+import os
 import re
 import subprocess
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
+
+
+def read_text(
+    path: str | os.PathLike[str],
+    encoding: str = "utf-8",
+    errors: str = "replace",
+) -> str:
+    """Read a whole text file with an explicit encoding and a closed handle."""
+    with open(path, "r", encoding=encoding, errors=errors) as handle:
+        return handle.read()
+
+
+def read_text_fallback(
+    path: str | os.PathLike[str],
+    encodings: Sequence[str] = ("utf-8", "gbk"),
+    *,
+    errors: str = "strict",
+) -> str:
+    """Read text trying encodings in order; raise the last decode error."""
+    last_error: Optional[UnicodeDecodeError] = None
+    for encoding in encodings:
+        try:
+            return read_text(path, encoding=encoding, errors=errors)
+        except UnicodeDecodeError as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+    raise ValueError("encodings must not be empty")
+
+
+def sha256_file(path: str | os.PathLike[str], *, chunk_size: int = 1 << 20) -> str:
+    """Return the hex SHA-256 of a file without loading it whole into memory."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def wait_process(proc: subprocess.Popen, grace: int = 5) -> None:

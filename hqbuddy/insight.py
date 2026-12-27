@@ -14,8 +14,8 @@ import xml.etree.ElementTree as ET
 
 from . import buildman, jtag, launcher, stageflow
 from . import probes as probes_mod
-from .hqprj_parser import extract_filelist, parse_hqprj
-from .utils import wait_process
+from .hqprj_parser import extract_filelist, parse_hqprj, read_ddf_depth
+from .utils import read_text, sha256_file, wait_process
 
 # sample_type encoding in .hqins [SIGNAL JSON INFO]
 SAMPLE_TYPES = {2: "sample", 3: "trigger", 4: "sample+trigger"}
@@ -194,12 +194,7 @@ def show_status(proj: dict) -> None:
 
     print(f"Project : {proj['hqins']}")
     print(f"Top     : {proj['top']}   Die: {proj['die']}")
-    ddf_depth = None
-    if os.path.isfile(proj["ddf"]):
-        _m = re.search(
-            r"<depth>(\d+)</depth>", open(proj["ddf"], encoding="utf-8", errors="replace").read()
-        )
-        ddf_depth = int(_m.group(1)) if _m else None
+    ddf_depth = read_ddf_depth(proj["ddf"]) if os.path.isfile(proj["ddf"]) else None
     depth_txt = depth or "?"
     if ddf_depth is not None and str(ddf_depth) != str(depth):
         depth_txt += f"  (Note: instrumented bit actual depth is {ddf_depth}, which differs from .hqins; align first with -depth {ddf_depth})"
@@ -1494,14 +1489,12 @@ def run_capture(
     prog_match = False
     if os.path.isfile(stamp_path_prog) and bit_paths:
         try:
-            prog = json.load(open(stamp_path_prog, "r", encoding="utf-8"))
+            prog = json.loads(read_text(stamp_path_prog, encoding="utf-8", errors="strict"))
         except (OSError, json.JSONDecodeError):
             prog = None
         if prog:
-            import hashlib
-
             newest_bit_path2 = max(bit_paths, key=os.path.getmtime)
-            h_now = hashlib.sha256(open(newest_bit_path2, "rb").read()).hexdigest()
+            h_now = sha256_file(newest_bit_path2)
             prog_match = h_now == prog.get("bin_sha256")
             if not prog_match:
                 print(
@@ -1526,7 +1519,7 @@ def run_capture(
     stamp_path = os.path.join(import_dir, ".bit_stamp")
     if bit_paths and os.path.isfile(stamp_path):
         try:
-            stamp_bit_mtime = float(open(stamp_path).read().strip() or 0)
+            stamp_bit_mtime = float(read_text(stamp_path).strip() or 0)
         except ValueError:
             stamp_bit_mtime = 0
         newest_bit = max(os.path.getmtime(b) for b in bit_paths)
@@ -1566,20 +1559,18 @@ def run_capture(
     # Storage-architecture guard (R32): the instrumented bit's real depth lives
     # in the ddf (<depth>N</depth>); -run does NOT consume the .hqins depth yet,
     # so a mismatch means capture would silently produce misplaced data.
-    if os.path.isfile(proj["ddf"]):
-        ddf_txt = open(proj["ddf"], encoding="utf-8", errors="replace").read()
-        m_ddf_depth = re.search(r"<depth>(\d+)</depth>", ddf_txt)
-        if m_ddf_depth:
-            ddf_depth = int(m_ddf_depth.group(1))
-            if ddf_depth != depth:
-                print(
-                    f"Error: .hqins depth ({depth}) does not match instrumented bit actual depth ({ddf_depth}, "
-                    f"see ddf); -run does not consume the .hqins depth yet, so capture would silently misread."
-                    f" Align first with `-insight -depth {ddf_depth}`, or wait for the depth chain to be wired."
-                )
-                sys.exit(1)
+    ddf_txt = read_text(proj["ddf"]) if os.path.isfile(proj["ddf"]) else ""
+    m_ddf_depth = re.search(r"<depth>(\d+)</depth>", ddf_txt)
+    if m_ddf_depth and int(m_ddf_depth.group(1)) != depth:
+        ddf_depth = int(m_ddf_depth.group(1))
+        print(
+            f"Error: .hqins depth ({depth}) does not match instrumented bit actual depth ({ddf_depth}, "
+            f"see ddf); -run does not consume the .hqins depth yet, so capture would silently misread."
+            f" Align first with `-insight -depth {ddf_depth}`, or wait for the depth chain to be wired."
+        )
+        sys.exit(1)
     m_ddf_win = None
-    if os.path.isfile(proj["ddf"]):
+    if ddf_txt:
         m_ddf_win = re.search(r"<window_num>(\d+)</window_num>", ddf_txt)
     hqins_win = int(_section_value(sections.get("TRIGGER MULTI-WINDOW", [])) or 1)
     if m_ddf_win and hqins_win != int(m_ddf_win.group(1)):
@@ -1914,7 +1905,7 @@ def _extract_sdc_periods(sdc_files: list) -> dict:
     for f in sdc_files:
         if not os.path.isfile(f):
             continue
-        txt = open(f, "r", encoding="utf-8", errors="replace").read()
+        txt = read_text(f)
         for m in re.finditer(r"(?m)^[ \t]*create_clock[ \t]+([^#\n]*)", txt):
             spec = m.group(1)
             name = None
@@ -1995,7 +1986,7 @@ def sync_sample_freq(proj: dict, explicit_period: float | None = None) -> str | 
     canonical = f"<period>{period_txt}ns</period>"
     ddf_changed = False
     if os.path.isfile(proj["ddf"]):
-        ddf_txt = open(proj["ddf"], encoding="utf-8", errors="replace").read()
+        ddf_txt = read_text(proj["ddf"])
         m = re.search(r"<period>([\d.]+)(ns|ps)</period>", ddf_txt)
         if m:
             cur_ns = float(m.group(1)) * (0.001 if m.group(2) == "ps" else 1)
@@ -2090,17 +2081,13 @@ def run_flow(
         # artifacts (bin) still match the manifest hash.  Re-running -run
         # then changes nothing (a rebuilt bin would even invalidate the
         # programmed stamp), so the whole build is skipped.
-        import hashlib as _hashlib
-
         published_ok = False
         if old_manifest and artifacts_ok:
             out0 = old_manifest.get("outputs", {})
             b0 = out0.get("bin")
             if b0 and os.path.isfile(b0) and out0.get("bin_sha256"):
                 try:
-                    published_ok = (
-                        _hashlib.sha256(open(b0, "rb").read()).hexdigest() == out0["bin_sha256"]
-                    )
+                    published_ok = sha256_file(b0) == out0["bin_sha256"]
                 except OSError:
                     published_ok = False
         if fresh and artifacts_ok and published_ok:
@@ -2214,9 +2201,7 @@ def run_program(proj: dict, allow_violation: bool = False) -> None:
             f"Error: accepted bitstream does not exist: {bin_path} (deleted or moved)—re-run -run."
         )
         sys.exit(1)
-    import hashlib
-
-    h = hashlib.sha256(open(bin_path, "rb").read()).hexdigest()
+    h = sha256_file(bin_path)
     if h != outputs.get("bin_sha256"):
         print(f"Error: bitstream content does not match build manifest ({bin_path})—")
         print(f"       manifest sha256={outputs.get('bin_sha256')}, file sha256={h}.")
@@ -2330,7 +2315,7 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
         wdir = proj["work_dir"].replace(os.sep, "/").rstrip("/")
         netlist_mtime = os.path.getmtime(netlist)
         newer = 0
-        for ln in open(flist, encoding="utf-8", errors="replace"):
+        for ln in read_text(flist).splitlines():
             ln = ln.strip()
             if not ln:
                 continue
@@ -2354,7 +2339,7 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
 
     # insight flows must produce a .bin (for download acceptance). GUI-created projects often have BGEN_1/2
     # false (producing only .bit); enable them here and write back to .hqprj.
-    _hqprj_lines = open(proj["hqprj"], encoding="utf-8", errors="replace").read().splitlines()
+    _hqprj_lines = read_text(proj["hqprj"]).splitlines()
     _changed = False
     _out_lines = []
     for _ln in _hqprj_lines:
@@ -2463,9 +2448,9 @@ def run_flow_legacy(proj: dict, require_bin: bool = True) -> None:
         # could never trigger and GBK logs decoded as mojibake (regex still
         # matched by luck on ASCII anchors); strict makes the fallback real
         try:
-            log_txt = open(log_path, "r", encoding="utf-8").read()
+            log_txt = read_text(log_path, encoding="utf-8", errors="strict")
         except UnicodeDecodeError:
-            log_txt = open(log_path, "r", encoding="gbk", errors="replace").read()
+            log_txt = read_text(log_path, encoding="gbk")
         except OSError:
             continue
         for m in re.finditer(r"Convert\s+\S+\s+(\S+__INS_\S+)\s", log_txt):
@@ -2528,7 +2513,7 @@ def run_refresh(proj: dict) -> None:
     for pf in _vfiles_from_hqins(proj):
         prj_files.add(os.path.normcase(os.path.normpath(pf)))
     outside = []
-    for ln in open(tcl, "r", encoding="utf-8", errors="replace"):
+    for ln in read_text(tcl).splitlines():
         ln = ln.strip()
         m = re.match(r"^lappend vfiles \{([A-Za-z]:[/\\][^}]*)\}$", ln)
         if not m:
@@ -2842,7 +2827,7 @@ def _preflight_check(proj: dict) -> None:
     die = fields.get("DIE", "")
     for h in hqips:
         try:
-            for line in open(h, encoding="utf-8", errors="replace"):
+            for line in read_text(h).splitlines():
                 if line.startswith("device="):
                     dev = line.split("=", 1)[1].strip()
                     # .hqip device carries the full part (package/speed suffix)
@@ -3108,7 +3093,7 @@ def set_sample_params(proj: dict, args: list) -> None:
     # the "already at requested values" check covers both files.
     ddf_depth = ddf_windows = ddf_level = ddf_offset = None
     if os.path.isfile(proj["ddf"]):
-        ddf_txt = open(proj["ddf"], encoding="utf-8", errors="replace").read()
+        ddf_txt = read_text(proj["ddf"])
         m = re.search(r"<depth>(\d+)</depth>", ddf_txt)
         ddf_depth = int(m.group(1)) if m else None
         m = re.search(r"<window_num>(\d+)</window_num>", ddf_txt)
@@ -3143,7 +3128,7 @@ def set_sample_params(proj: dict, args: list) -> None:
     # The flow consumes the DDF, not the .hqins depth (R43: flow crashes without
     # ddf; a .hqins-only depth edit never reaches ddf/netlist). Patch ddf tags too.
     if os.path.isfile(proj["ddf"]):
-        ddf_txt = open(proj["ddf"], encoding="utf-8", errors="replace").read()
+        ddf_txt = read_text(proj["ddf"])
         ddf_changed = False
         if depth is not None and ddf_depth != depth:
             ddf_txt = re.sub(r"<depth>\d+</depth>", f"<depth>{depth}</depth>", ddf_txt, count=1)
@@ -3650,7 +3635,7 @@ def _write_ddf_from_la(proj: dict, la_info: dict) -> None:
     if "TRIGGER MULTI-WINDOW" not in sections and os.path.isfile(proj["ddf"]):
         m_win = re.search(
             r"<window_num>(\d+)</window_num>",
-            open(proj["ddf"], encoding="utf-8", errors="replace").read(),
+            read_text(proj["ddf"]),
         )
         if m_win:
             win = m_win.group(1)
@@ -3764,7 +3749,8 @@ def _rebuild_instrumented(proj: dict, sig_info: dict, la_info: dict) -> None:
             "Tip: if a selected signal no longer exists (RTL hierarchy changed), run -insight -del and retry."
         )
         sys.exit(1)
-    open(os.path.join(proj["hqins_dir"], ".hq_ins.chk_ok"), "w").close()
+    with open(os.path.join(proj["hqins_dir"], ".hq_ins.chk_ok"), "w"):
+        pass
     la = la_info["la_list"][0]
 
     # Trigger nets repeat once per comparator and are independent of data.
@@ -3840,25 +3826,43 @@ def run_selftest(proj: dict, signal: str, eq_value: int) -> None:
                 f.write(data)
 
     vcd = os.path.join(proj["hqins_dir"], "hq_import", f"{proj['top']}_insight_0_ww.vcd")
-    txt = open(vcd, encoding="utf-8", errors="replace").read()
-    head, body = txt.split("$enddefinitions", 1)
-    sig_id = None
-    width = 0
-    for m in re.finditer(r"\$var\s+\w+\s+(\d+)\s+(\S+)\s+(\S+)", head):
-        if m.group(3).split("/")[-1].startswith(f"{signal}["):
-            sig_id = m.group(2)
-            width = int(m.group(1))
-    if sig_id is None:
-        print(f"FAIL: signal {signal} not found in VCD")
-        sys.exit(1)
-    samples = []
-    t = 0
-    for line in body.splitlines():
-        line = line.strip()
-        if line.startswith("#"):
-            t = int(line[1:])
-        elif line.startswith("b") and sig_id in line.split()[1:]:
-            samples.append((t, line.split()[0][1:]))
+    head_parts: list[str] = []
+    body_prefix = ""
+    with open(vcd, encoding="utf-8", errors="replace") as stream:
+        for raw in stream:
+            if "$enddefinitions" in raw:
+                before, _, after = raw.partition("$enddefinitions")
+                head_parts.append(before)
+                body_prefix = after
+                break
+            head_parts.append(raw)
+        else:
+            raise ValueError("$enddefinitions marker missing from VCD")
+        head = "".join(head_parts)
+        sig_id = None
+        width = 0
+        for m in re.finditer(r"\$var\s+\w+\s+(\d+)\s+(\S+)\s+(\S+)", head):
+            if m.group(3).split("/")[-1].startswith(f"{signal}["):
+                sig_id = m.group(2)
+                width = int(m.group(1))
+        if sig_id is None:
+            print(f"FAIL: signal {signal} not found in VCD")
+            sys.exit(1)
+        samples = []
+        t = 0
+
+        def consume_body_line(text: str) -> None:
+            nonlocal t
+            line = text.strip()
+            if line.startswith("#"):
+                t = int(line[1:])
+            elif line.startswith("b") and sig_id in line.split()[1:]:
+                samples.append((t, line.split()[0][1:]))
+
+        for line in body_prefix.splitlines():
+            consume_body_line(line)
+        for line in stream:
+            consume_body_line(line)
     if len(samples) < 2:
         print("FAIL: no sample data")
         sys.exit(1)

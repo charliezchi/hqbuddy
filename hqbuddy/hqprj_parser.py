@@ -8,8 +8,21 @@ Provides GUI-parity project understanding:
 """
 
 import os
+import re
 
 from . import projectfile
+
+_DDF_DEPTH_RE = re.compile(r"<depth>(\d+)</depth>")
+
+
+def read_ddf_depth(path: str) -> int | None:
+    """Return the instrumented depth from an Insight .ddf file, if present."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            match = _DDF_DEPTH_RE.search(handle.read())
+    except OSError:
+        return None
+    return int(match.group(1)) if match else None
 
 
 def _to_forward_slash(path: str) -> str:

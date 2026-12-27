@@ -6,6 +6,7 @@ import os
 import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,13 @@ def run_cli(args, *, cwd=None, appdata=None, timeout=60):
 
 def _text(proc) -> str:
     return proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
+
+
+def _run_cli_many(argv_list, *, cwd, appdata, workers=8):
+    """Run independent read-only help probes concurrently, preserving order."""
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(argv_list)))) as pool:
+        futures = [pool.submit(run_cli, argv, cwd=cwd, appdata=appdata) for argv in argv_list]
+        return [future.result() for future in futures]
 
 
 _CJK_CLASS = "".join(
@@ -124,18 +132,23 @@ def test_h02_index_covers_every_public_command_and_group():
                 assert not pattern.search(text), (entry["name"], group)
 
 
-def test_h03_command_help_for_every_command():
+def test_h03_command_help_for_every_command(tmp_path):
     main_text = help_mod.main_help()
-    for entry in commands.public_commands():
+    entries = commands.public_commands()
+    probes = _run_cli_many(
+        [["-h", entry["name"]] for entry in entries],
+        cwd=tmp_path,
+        appdata=tmp_path / "appdata",
+    )
+    for entry, proc in zip(entries, probes):
         name = entry["name"]
-        a = run_cli(["-h", name])
-        b = run_cli([name, "-h"])
-        c = run_cli([name, "--help"]) if name not in ("-h",) else None
-        assert a.returncode == 0, (name, _text(a))
-        text_a = a.stdout.decode("utf-8")
-        assert b.returncode == 0 and b.stdout.decode("utf-8") == text_a, name
-        if c is not None:
-            assert c.returncode == 0 and c.stdout.decode("utf-8") == text_a, name
+        assert proc.returncode == 0, (name, _text(proc))
+        text_a = proc.stdout.decode("utf-8").replace("\r\n", "\n")
+        b = help_mod.route_help([name, "-h"])
+        assert b == (0, text_a), name
+        if name != "-h":
+            c = help_mod.route_help([name, "--help"])
+            assert c == (0, text_a), name
         assert not _has_cjk(text_a), name
         assert text_a != main_text, name
         assert "Usage:" in text_a or "usage:" in text_a, name
@@ -145,7 +158,7 @@ def test_h03_command_help_for_every_command():
             assert example in text_a, (name, example)
 
 
-def test_h04_nested_command_help():
+def test_h04_nested_command_help(tmp_path):
     soc_subs = (
         "list",
         "doctor",
@@ -160,15 +173,19 @@ def test_h04_nested_command_help():
         "ocd",
         "boardtest",
     )
-    for sub in soc_subs:
-        proc = run_cli(["-soc", sub, "--help"])
+    probes = _run_cli_many(
+        [["-soc", sub, "--help"] for sub in soc_subs],
+        cwd=tmp_path,
+        appdata=tmp_path / "appdata",
+    )
+    for sub, proc in zip(soc_subs, probes):
         text = proc.stdout.decode("utf-8")
         assert proc.returncode == 0, (sub, _text(proc))
         assert not _has_cjk(text)
         assert "usage: hqbuddy -soc" in text.lower(), sub
         assert "--json" in text, sub
         assert "Traceback" not in text
-    for args, needle in (
+    cases = (
         (["-rtl", "-h"], "hqbuddy -rtl"),
         (["-fsm", "-h"], "hqbuddy -fsm"),
         (["-insight_x", "--help"], "status"),
@@ -177,8 +194,9 @@ def test_h04_nested_command_help():
         (["-wave", "--help"], "hqbuddy -wave"),
         (["-native", "--help"], "hqbuddy -native"),
         (["-report", "--help"], "hqbuddy -report"),
-    ):
-        proc = run_cli(args)
+    )
+    probes = _run_cli_many([args for args, _ in cases], cwd=tmp_path, appdata=tmp_path / "appdata")
+    for (args, needle), proc in zip(cases, probes):
         text = proc.stdout.decode("utf-8") + proc.stderr.decode("utf-8")
         assert proc.returncode == 0, (args, _text(proc))
         assert not _has_cjk(text)
@@ -262,6 +280,29 @@ def test_h06_passthrough_help_not_intercepted(monkeypatch):
         monkeypatch.setattr(sys, "argv", ["hqbuddy", *argv])
         entry.main()
         assert calls.get(key) == expected, argv
+
+
+def test_dispatch_tables_cover_public_commands():
+    import importlib
+
+    import hqbuddy.__main__ as entry
+
+    module_handlers = set(entry._MODULE_HANDLERS)
+    local_handlers = set(entry._LOCAL_HANDLERS)
+    special = set(entry._SPECIAL_COMMANDS)
+    assert not (module_handlers & local_handlers)
+    assert not (module_handlers & special)
+    assert not (local_handlers & special)
+    for item in commands.public_commands():
+        name = item["name"]
+        if name == "-h":
+            continue
+        assert name in module_handlers or name in local_handlers or name in special, name
+    for module_name, function_name in entry._MODULE_HANDLERS.values():
+        module = importlib.import_module(f".{module_name}", "hqbuddy")
+        assert callable(getattr(module, function_name))
+    for function_name in entry._LOCAL_HANDLERS.values():
+        assert callable(getattr(entry, function_name))
 
 
 def test_h07_examples_are_parseable_and_consistent():

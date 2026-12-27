@@ -260,7 +260,9 @@ def compile_simlib(
             )
         log_text = ""
         try:
-            log_text = runner_mod.decode_output(open(log_path, "rb").read())
+            with open(log_path, "rb") as handle:
+                log_data = handle.read()
+            log_text = runner_mod.decode_output(log_data)
         except OSError:
             log_text = r.output or ""
         # Also analyze stdout/stderr in case runner log missing

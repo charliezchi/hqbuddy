@@ -10,6 +10,7 @@ import re
 from typing import Optional
 
 from .. import config as config_mod
+from ..utils import read_text, sha256_file
 from . import tools as tools_mod
 
 MODELSIM_TOOLS = ("vlib", "vmap", "vlog", "vopt", "vsim")
@@ -22,11 +23,7 @@ FAMILY_MODEL_FILES = {
 
 
 def _sha256(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return sha256_file(path)
 
 
 def _find_tools_in_dir(directory: str) -> dict:
@@ -112,12 +109,7 @@ def resolve_modelsim(
         vfile = os.path.join(root, ".version.txt")
         if os.path.isfile(vfile):
             try:
-                version = (
-                    open(vfile, "r", encoding="utf-8", errors="replace")
-                    .read()
-                    .strip()
-                    .splitlines()[0]
-                )
+                version = read_text(vfile).strip().splitlines()[0]
             except Exception:
                 version = ""
         if not version:
@@ -182,7 +174,7 @@ def resolve_simlib(model_root: str, family: str) -> dict:
         return info
     mapping = None
     try:
-        text = open(ini, "r", encoding="utf-8", errors="replace").read()
+        text = read_text(ini)
         for line in text.splitlines():
             m = re.match(r"^\s*" + re.escape(lib) + r"\s*=\s*(.+?)\s*$", line)
             if m:
@@ -220,7 +212,7 @@ def resolve_simlib(model_root: str, family: str) -> dict:
         )
         return info
     try:
-        rec = json.load(open(record_path, "r", encoding="utf-8"))
+        rec = json.loads(read_text(record_path, encoding="utf-8", errors="strict"))
     except Exception as exc:
         info["message"] = f"{lib} compile record is corrupted: {exc}"
         return info

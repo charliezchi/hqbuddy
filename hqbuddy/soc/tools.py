@@ -768,7 +768,7 @@ def resolve_hqfpga(cfg: Optional[dict] = None) -> Optional[dict]:
 
     cfg = cfg if cfg is not None else config_mod.load_config()
     try:
-        return scanner.resolve_selection(cfg).get("version")
+        return scanner.resolve_selected_version(cfg)
     except Exception:
         return None
 

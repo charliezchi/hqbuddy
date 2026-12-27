@@ -8,7 +8,7 @@ import sys
 
 from . import launcher
 from .hqprj_parser import parse_hqprj
-from .utils import wait_process
+from .utils import read_text, wait_process
 
 TCL_DIR = "hq_tcl"
 
@@ -140,7 +140,7 @@ def _apply_flow_hooks(full_tcl: str, hooks: list, hook_file: str | None) -> None
         lines = f.readlines()
     ins = ["# hqbuddy flow debug hooks", ""]
     if hook_file:
-        ins += open(hook_file, encoding="utf-8", errors="replace").read().splitlines()
+        ins += read_text(hook_file).splitlines()
         ins.append("")
     for step, body in hooks:
         ins.append(f"set ::HQ.DEBUG.STEP.{step} {{ {body} }}")
@@ -372,7 +372,7 @@ def _inject_synopt_if_present(flow_tcl: str, hqprj_path: str) -> None:
     from .synopt import inject_synopt, load_overrides
 
     if os.path.isfile(flow_tcl) and load_overrides(hqprj_path):
-        lines = open(flow_tcl, encoding="gbk", errors="replace").read().splitlines()
+        lines = read_text(flow_tcl, encoding="gbk").splitlines()
         lines = inject_synopt(lines, hqprj_path)
         with open(flow_tcl, "w", encoding="gbk", newline="") as f:
             f.write(chr(10).join(lines) + chr(10))

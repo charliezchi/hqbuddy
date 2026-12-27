@@ -21,19 +21,15 @@ from typing import Optional
 
 from .artifacts import locations, project_context, provenance
 from .diagnostics import _log_groups, constraint_scope, error_report, log_lines
+from .utils import read_text_fallback
 
 
 def _read(path: str) -> str:
     """Read a report; try UTF-8 then GBK (Chinese-locale reports are GBK)."""
-    for enc in ("utf-8", "gbk"):
-        try:
-            with open(path, "r", encoding=enc, errors="strict") as f:
-                return f.read()
-        except UnicodeDecodeError:
-            continue
-        except OSError:
-            return ""
-    return ""
+    try:
+        return read_text_fallback(path, ("utf-8", "gbk"))
+    except (UnicodeDecodeError, OSError):
+        return ""
 
 
 def _report_roots(work: str) -> list:

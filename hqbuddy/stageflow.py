@@ -27,6 +27,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .hqprj_parser import parse_hqprj
+from .utils import read_text
 
 # stage name -> (opening command prefixes, closing artifact requirements).
 # Report/dump commands (nl.report/xpn.write/ta.*) attach to the most recent
@@ -237,7 +238,7 @@ def write_derived_project(
         override = [_tcl_path(f) for f in file_src_override]
     elif main_mode:
         override = None
-        src_lines = open(proj["hqprj"], "r", encoding="utf-8", errors="replace").read().splitlines()
+        src_lines = read_text(proj["hqprj"]).splitlines()
     else:
         override = None
         netlist = os.path.join(proj["hqins_dir"], "hq_import", "hq_import_with_bscan.v")
@@ -249,7 +250,7 @@ def write_derived_project(
                 )
                 sys.exit(1)
         src_lines = []
-        for ln in open(proj["hqprj"], "r", encoding="utf-8", errors="replace").read().splitlines():
+        for ln in read_text(proj["hqprj"]).splitlines():
             stripped = ln.strip()
             if stripped.startswith(("FILE_SRC", "FILE_SRC_DISABLED", "FILE_TIME", "FILE_TIME_CST")):
                 continue
@@ -261,11 +262,7 @@ def write_derived_project(
 
     prj = parse_hqprj(proj["hqprj"])
     out_lines = []
-    for ln in (
-        src_lines
-        if not file_src_override
-        else open(proj["hqprj"], "r", encoding="utf-8", errors="replace").read().splitlines()
-    ):
+    for ln in src_lines if not file_src_override else read_text(proj["hqprj"]).splitlines():
         stripped = ln.strip()
         if stripped.startswith("BGEN_1=false"):
             out_lines.append("BGEN_1=true")

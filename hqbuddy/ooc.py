@@ -45,7 +45,7 @@ from . import device, launcher
 from .hqprj_parser import parse_hqprj
 from .report import _read
 from .stageflow import _first_word, _split_commands
-from .utils import wait_process
+from .utils import read_text, wait_process
 
 # IO cells of the seal/sealion/shark primitive libraries
 # (build/common/sim/verilog/XIST/<family>): xsIOBI/xsIOBO/xsIOBB/xsIOBT with
@@ -235,7 +235,7 @@ def _write_throwaway_project(path: str, part: str, family: str, top: str, source
         "TOP_MODULE": top,
     }
     out = []
-    for ln in open(tpl, encoding="utf-8").read().splitlines():
+    for ln in read_text(tpl).splitlines():
         key = ln.split("=", 1)[0]
         if key in repl:
             out.append(f"{key}={repl[key]}")
@@ -284,7 +284,7 @@ def _hqprj2tcl(hqfpga_path: str, hqprj: str, out_dir: str) -> list[str]:
         for ln in tail:
             print("  " + ln)
         sys.exit(1)
-    lines = open(flow, encoding="gbk", errors="replace").read().splitlines()
+    lines = read_text(flow, encoding="gbk").splitlines()
     if (
         not lines
         or not lines[0].startswith("#[hqprj2tcl]")

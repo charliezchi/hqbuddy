@@ -33,6 +33,7 @@ from .downloader import read_bitstream_header
 from .hqprj_parser import parse_hqprj
 from .native import require, write
 from .physical import Index
+from .utils import read_text, sha256_file
 
 OPT_DIR = "hq_opt"
 SUMMARY_JSON = "summary.json"
@@ -68,11 +69,7 @@ class OptError(Exception):
 
 
 def _sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    return sha256_file(path)
 
 
 def _sha_bytes(data):
@@ -505,7 +502,7 @@ def _parse_vendor_list(path, kind):
     if not os.path.isfile(path):
         return result
     try:
-        text = open(path, "r", encoding="utf-8-sig", errors="replace").read()
+        text = read_text(path, encoding="utf-8-sig")
     except OSError:
         return result
     for raw in text.splitlines():
@@ -576,7 +573,8 @@ def _check_xpn(path, meta, since=None):
     if os.path.basename(path).lower() in ("aft_pack.xpn", "aft_place.xpn"):
         return False, "intermediate XPN (aft_pack/aft_place) cannot be used", None
     try:
-        idx = Index(open(path, "rb").read())
+        with open(path, "rb") as handle:
+            idx = Index(handle.read())
     except Exception as exc:
         return False, f"XPN parse failed: {exc}", None
     if idx.info.get("design") != meta["top"]:
@@ -1282,8 +1280,10 @@ def _publish_staged(opt_root, staging, best_stage, flow, best_dir=None):
                 if had_old and os.path.isdir(backup) and not os.path.isdir(target_best):
                     os.replace(backup, target_best)
                 raise
-        summary_json = open(os.path.join(staging, SUMMARY_JSON), "rb").read()
-        summary_csv = open(os.path.join(staging, SUMMARY_CSV), "rb").read()
+        with open(os.path.join(staging, SUMMARY_JSON), "rb") as handle:
+            summary_json = handle.read()
+        with open(os.path.join(staging, SUMMARY_CSV), "rb") as handle:
+            summary_csv = handle.read()
         _commit_summary(
             opt_root,
             {
@@ -1310,7 +1310,11 @@ def _commit_summary(opt_root, changes):
     try:
         for path, data in changes.items():
             require(not os.path.islink(path), f"refusing to write to link {path}")
-            previous = open(path, "rb").read() if os.path.exists(path) else None
+            if os.path.exists(path):
+                with open(path, "rb") as handle:
+                    previous = handle.read()
+            else:
+                previous = None
             _atomic_bytes(path, data)
             old[path] = previous
     except BaseException:
@@ -2051,8 +2055,8 @@ def _looptdo_parse_results(
         # elapsed from job.info/job.done if available
         elapsed = None
         try:
-            info = [int(x) for x in open(os.path.join(task_dir, "job.info")).read().split()]
-            done = [int(x) for x in open(os.path.join(task_dir, "job.done")).read().split()]
+            info = [int(x) for x in read_text(os.path.join(task_dir, "job.info")).split()]
+            done = [int(x) for x in read_text(os.path.join(task_dir, "job.done")).split()]
             if info and done and done[0] >= info[-1]:
                 elapsed = float(done[0] - info[-1])
         except (OSError, ValueError, IndexError):
@@ -2939,7 +2943,8 @@ def _invocation_log(opt_root, name):
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, f"{name}_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}.log")
     try:
-        open(path, "ab").close()
+        with open(path, "ab"):
+            pass
     except OSError:
         return None
     return path

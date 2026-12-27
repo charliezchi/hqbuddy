@@ -13,6 +13,7 @@ import re
 import sys
 
 from . import launcher
+from .utils import read_text
 
 
 def _board_table(board: str) -> list:
@@ -51,7 +52,7 @@ def _board_table(board: str) -> list:
         print(f"       Available: {', '.join(sorted(os.listdir(os.path.dirname(md))))}")
         sys.exit(1)
     pairs = []
-    for ln in open(md, encoding="utf-8", errors="replace"):
+    for ln in read_text(md).splitlines():
         m = re.match(r"^\|\s*([A-Za-z0-9_\-\.]+)\s*\|\s*([A-Za-z0-9_]+)\s*(\||$)", ln)
         if m and m.group(1).upper() not in ("NET",):
             pairs.append((m.group(1), m.group(2)))
@@ -64,13 +65,13 @@ def _elab_ports(hqfpga_path: str, work: str, hqprj: str, top: str) -> list:
     import tempfile
 
     fields = {}
-    for line in open(hqprj, encoding="utf-8", errors="replace"):
+    for line in read_text(hqprj).splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
             fields.setdefault(k.strip(), v.strip())
     family = fields.get("FAMILY") or "SEAL"
     srcs = []
-    for ln in open(hqprj, encoding="utf-8", errors="replace"):
+    for ln in read_text(hqprj).splitlines():
         ln = ln.strip()
         if ln.startswith("FILE_SRC=") and ln != "FILE_SRC=NONE":
             srcs.append(ln.split("=", 1)[1].replace("$WORK_DIR$", work.replace(os.sep, "/") + "/"))
@@ -150,7 +151,7 @@ def run_pinplan(args: list) -> None:
         sys.exit(1)
     work = os.path.dirname(hqprj)
     top = None
-    for ln in open(hqprj, encoding="utf-8", errors="replace"):
+    for ln in read_text(hqprj).splitlines():
         if ln.startswith("TOP_MODULE="):
             top = ln.split("=", 1)[1].strip()
     if not top:

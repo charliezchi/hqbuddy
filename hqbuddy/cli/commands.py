@@ -59,7 +59,6 @@ def _cmd(
     writes: str = "none",
     json_support: str = "no",
     exit_codes: str = "0,1",
-    handler: str = "",
     help_provider: str | None = None,
     provider_args: list[str] | None = None,
     internal: bool = False,
@@ -78,7 +77,6 @@ def _cmd(
         "writes": writes,
         "json": json_support,
         "exit_codes": exit_codes,
-        "handler": handler,
         "help_provider": help_provider,
         "provider_args": list(provider_args or []),
         "internal": internal,
@@ -102,7 +100,6 @@ COMMANDS: list[dict[str, Any]] = [
         ],
         examples=["hqbuddy -h", "hqbuddy -h all", "hqbuddy -h -soc"],
         exit_codes="0,2",
-        handler="hqbuddy.__main__:main",
     ),
     _cmd(
         "-v",
@@ -111,7 +108,6 @@ COMMANDS: list[dict[str, Any]] = [
         "hqbuddy -v",
         examples=["hqbuddy -v"],
         exit_codes="0",
-        handler="hqbuddy.__main__:show_version",
     ),
     _cmd(
         "-cfg",
@@ -143,7 +139,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="config.json on add/remove/use/auto/edit only",
         json_support="yes",
         exit_codes="0,2,3,4",
-        handler="hqbuddy.cli.config_cmd:run_cfg",
         help_provider="hqbuddy.cli.config_cmd:help_text",
     ),
     _cmd(
@@ -155,7 +150,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -root"],
         needs_install="yes",
         exit_codes="0,3,4",
-        handler="hqbuddy.launcher:resolve_hqfpga_root",
     ),
     _cmd(
         "-build_sel",
@@ -167,7 +161,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="config.json selection fields",
         exit_codes="0,4",
-        handler="hqbuddy.build_selector:run_build_selector",
     ),
     _cmd(
         "-hqui",
@@ -179,7 +172,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="GUI state managed by HqFpga",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_gui",
         dangerous=False,
     ),
     # -------------------------------------------------------------- project
@@ -197,7 +189,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="new .hqprj file in the current directory",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_new_prj",
     ),
     _cmd(
         "-prj",
@@ -216,7 +207,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="hqbuddy.toml, .hqprj, .gitignore",
         json_support="partial",
         exit_codes="0,1",
-        handler="hqbuddy.projectfile:run_project_tool",
         dangerous=False,
     ),
     _cmd(
@@ -228,7 +218,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -add test.v timing.sdc", "hqbuddy -add test.v demo.hqprj"],
         writes=".hqprj (atomic write with project lock)",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_project",
     ),
     _cmd(
         "-remove",
@@ -238,7 +227,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -remove spare.v"],
         writes=".hqprj",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_project",
     ),
     _cmd(
         "-disable",
@@ -248,7 +236,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -disable spare.sv"],
         writes=".hqprj",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_project",
     ),
     _cmd(
         "-enable",
@@ -258,7 +245,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -enable spare.sv"],
         writes=".hqprj",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_project",
     ),
     _cmd(
         "-set_top",
@@ -268,7 +254,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -set_top my_top", "hqbuddy -set_top my_top demo.hqprj"],
         writes=".hqprj",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_project",
     ),
     _cmd(
         "-refresh_time",
@@ -278,7 +263,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -refresh_time"],
         writes=".hqprj",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_project",
     ),
     _cmd(
         "-copy_prj",
@@ -288,7 +272,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -copy_prj demo.hqprj copy"],
         writes="new project directory",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_copy_prj",
     ),
     _cmd(
         "-sync_prj",
@@ -303,7 +286,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -sync_prj", "hqbuddy -sync_prj hq_tcl/run_hqprj.tcl demo.hqprj"],
         writes=".hqprj",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_sync_prj",
     ),
     _cmd(
         "-filelist",
@@ -314,7 +296,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -filelist", "hqbuddy -filelist demo.hqprj -o filelist.f"],
         writes="optional output file",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_filelist",
     ),
     _cmd(
         "-get_device",
@@ -323,7 +304,6 @@ COMMANDS: list[dict[str, Any]] = [
         "hqbuddy -get_device [<.hqprj>]",
         examples=["hqbuddy -get_device"],
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_get_device",
     ),
     _cmd(
         "-set_device",
@@ -333,7 +313,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -set_device SA5T-100-D0-7F676CI"],
         writes=".hqprj and matching .hqip device= fields",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_set_device",
     ),
     _cmd(
         "-get_pin_bank",
@@ -351,7 +330,6 @@ COMMANDS: list[dict[str, Any]] = [
         ],
         json_support="yes",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_get_pin_bank",
     ),
     _cmd(
         "-udev",
@@ -373,7 +351,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="report files in the output directory",
         json_support="yes",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_udev",
     ),
     _cmd(
         "-synopt",
@@ -388,7 +365,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -synopt -show", "hqbuddy -synopt -set fsm_encoding=onehot"],
         writes=".hqprj when setting or clearing options",
         exit_codes="0,1",
-        handler="hqbuddy.synopt:run_synopt",
     ),
     # ------------------------------------------------------------ implement
     _cmd(
@@ -407,7 +383,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="hq_tcl/ scripts",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_flow",
     ),
     _cmd(
         "-build",
@@ -429,7 +404,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="hq_tcl/ or hq_opt/ outputs",
         json_support="partial",
         exit_codes="0,1,2",
-        handler="hqbuddy.__main__:cmd_build_fpga",
     ),
     _cmd(
         "-native",
@@ -446,7 +420,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="hq_run/ and project state",
         exit_codes="0,1",
-        handler="hqbuddy.native:command",
     ),
     _cmd(
         "-ooc",
@@ -463,7 +436,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="ooc_synth/<top>_rtl.v plus reports/tcl",
         exit_codes="0,1",
-        handler="hqbuddy.ooc:run_ooc",
     ),
     _cmd(
         "-ipgen",
@@ -475,7 +447,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="IP netlist files",
         exit_codes="0,1",
-        handler="hqbuddy.ipgen:run_ipgen",
     ),
     _cmd(
         "-gen_hqip",
@@ -492,7 +463,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="ipcore_dir/<IP>/xsIP_<IP>.hqip",
         exit_codes="0,1",
-        handler="hqbuddy.hqip_gen:run_gen_hqip",
     ),
     _cmd(
         "-update_ip",
@@ -503,7 +473,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="IP netlists",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_update_ip",
     ),
     _cmd(
         "-encrypt",
@@ -519,7 +488,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="encrypted files",
         exit_codes="0,1",
-        handler="hqbuddy.encrypt:run_encrypt",
     ),
     _cmd(
         "-simlib",
@@ -531,7 +499,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="ModelSim library directories and modelsim.ini mappings",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_simlib",
     ),
     # ------------------------------------------------------------- analysis
     _cmd(
@@ -548,7 +515,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="rtl.html for view; optional -o output",
         json_support="yes",
         exit_codes="0,1,2",
-        handler="hqbuddy.rtl:run",
         help_provider="hqbuddy.rtl:help_text",
     ),
     _cmd(
@@ -562,7 +528,6 @@ COMMANDS: list[dict[str, Any]] = [
         ],
         json_support="yes",
         exit_codes="0,1,2",
-        handler="hqbuddy.fsm:run",
         help_provider="hqbuddy.fsm:help_text",
     ),
     _cmd(
@@ -582,7 +547,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -report demo.hqprj", "hqbuddy -report errors demo.hqprj --json"],
         json_support="yes",
         exit_codes="0,1",
-        handler="hqbuddy.report:run_report",
     ),
     _cmd(
         "-status",
@@ -593,7 +557,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -status demo.hqprj --json"],
         json_support="yes",
         exit_codes="0,1",
-        handler="hqbuddy.report:run_report",
     ),
     _cmd(
         "-doctor",
@@ -611,7 +574,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="temporary diagnostic logs",
         json_support="yes",
         exit_codes="0,1",
-        handler="hqbuddy.doctor:run_doctor",
     ),
     _cmd(
         "-analyze",
@@ -622,7 +584,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="<prj_dir>/analysis/*.rpt and digest",
         exit_codes="0,1",
-        handler="hqbuddy.analyze:run_analyze",
     ),
     _cmd(
         "-autosdc",
@@ -638,7 +599,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="output SDC file",
         exit_codes="0,1",
-        handler="hqbuddy.autosdc:run_autosdc",
     ),
     _cmd(
         "-xpn",
@@ -660,7 +620,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="hq_xpn/ workspace and exported files",
         json_support="partial",
         exit_codes="0,1,2",
-        handler="hqbuddy.xpn:run",
         help_provider="hqbuddy.xpn:help_text",
         provider_args=["-xpn"],
     ),
@@ -681,7 +640,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="output BIN; downloader only with --dl",
         exit_codes="0,1,2",
-        handler="hqbuddy.xpn:run",
         help_provider="hqbuddy.xpn:help_text",
         provider_args=["-xpn2bin"],
     ),
@@ -704,7 +662,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="ECO netlists/bin/workspace",
         json_support="yes",
         exit_codes="0,1,2",
-        handler="hqbuddy.xpn:run",
         help_provider="hqbuddy.xpn:help_text",
         provider_args=["-eco"],
     ),
@@ -731,7 +688,6 @@ COMMANDS: list[dict[str, Any]] = [
         json_support="yes",
         writes="Local device cache and optional HTML",
         exit_codes="0,1,2",
-        handler="hqbuddy.ioexplorer:run_io",
     ),
     _cmd(
         "-ddrcheck",
@@ -748,7 +704,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="HTML, PDF, CSV, JSON and optional position-only UPC",
         exit_codes="0,1,2",
-        handler="hqbuddy.ddrreport:run_ddrcheck",
     ),
     _cmd(
         "-pinmap",
@@ -769,7 +724,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="pinmap HTML",
         exit_codes="0,1",
-        handler="hqbuddy.pinmap:run_pinmap",
     ),
     _cmd(
         "-pinplan",
@@ -779,7 +733,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -pinplan demo.hqprj -board SA5Z-30-D1"],
         writes="pin plan output",
         exit_codes="0,1",
-        handler="hqbuddy.pinplan:run_pinplan",
     ),
     _cmd(
         "-pin2csv",
@@ -790,7 +743,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="CSV output",
         exit_codes="0,1",
-        handler="hqbuddy.pincsv:run_pin2csv",
     ),
     _cmd(
         "-csv2upc",
@@ -801,7 +753,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="UPC output",
         exit_codes="0,1",
-        handler="hqbuddy.pincsv:run_csv2upc",
     ),
     _cmd(
         "-ucf2upc",
@@ -812,7 +763,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="UPC output",
         exit_codes="0,1",
-        handler="hqbuddy.pincsv:run_ucf2upc",
     ),
     _cmd(
         "-heatmap",
@@ -828,7 +778,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="viewer JSON; launches GUI unless -no_open",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_heatmap",
     ),
     _cmd(
         "-floorplan",
@@ -839,7 +788,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="floorplan cdev/cexpn files; launches GUI unless -no_open",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_floorplan",
     ),
     _cmd(
         "-routing",
@@ -850,7 +798,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="routing JSON; launches GUI unless -no_open",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_routing",
     ),
     _cmd(
         "-ffloc",
@@ -860,7 +807,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -ffloc wscanclk demo.xpn -o ffloc.txt"],
         writes="text output file",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_ffloc",
     ),
     _cmd(
         "-opt",
@@ -878,7 +824,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="best/ updates on select; removes old batch dirs on clean",
         json_support="yes",
         exit_codes="0,1,2",
-        handler="hqbuddy.opt:command_opt",
     ),
     _cmd(
         "-seed_sweep",
@@ -897,7 +842,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="hq_opt/ workspace",
         json_support="yes",
         exit_codes="0,1,2",
-        handler="hqbuddy.opt:command_seed_sweep",
     ),
     _cmd(
         "-edf2v",
@@ -908,7 +852,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="output Verilog",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_edf2v",
     ),
     _cmd(
         "-netlist_build",
@@ -919,7 +862,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="netlist_run/ reports and bitstream",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_netlist_build",
     ),
     _cmd(
         "-bitinfo",
@@ -929,7 +871,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -bitinfo bit.bin"],
         json_support="partial",
         exit_codes="0,1",
-        handler="hqbuddy.bitinfo:run_bitinfo",
     ),
     _cmd(
         "-ipdoc",
@@ -940,7 +881,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="optional PDF open",
         exit_codes="0,1",
-        handler="hqbuddy.ipdoc:run_ipdoc",
     ),
     # ----------------------------------------------------------- simulation
     _cmd(
@@ -951,7 +891,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -vcd sim.vcd --clock clk --when valid=1,ready=0 --signals data"],
         json_support="yes",
         exit_codes="0,2",
-        handler="hqbuddy.vcd:run",
         help_provider="hqbuddy.vcd:help_text",
     ),
     _cmd(
@@ -963,7 +902,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -wave", "hqbuddy -wave before.vcd after.vcd"],
         writes="HQWave GUI state under LOCALAPPDATA",
         exit_codes="0,1,2",
-        handler="hqbuddy.wave:run",
         help_provider="hqbuddy.wave:help_text",
     ),
     _cmd(
@@ -984,7 +922,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="gate simulation working files and report",
         exit_codes="0,1",
-        handler="hqbuddy.gatesim:run_gatesim",
     ),
     # ---------------------------------------------------------------- debug
     _cmd(
@@ -1007,7 +944,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="hqins_run/ project state and logs",
         exit_codes="0,1,2",
-        handler="hqbuddy.insight:run_insight",
     ),
     _cmd(
         "-insight_x",
@@ -1020,7 +956,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="hqins_x/ workspace, logs and captures",
         json_support="yes",
         exit_codes="0,1,2",
-        handler="hqbuddy.insight_x:run",
         help_provider="hqbuddy.insight_x:help_text",
     ),
     _cmd(
@@ -1033,7 +968,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="hqfpga session state and logs",
         exit_codes="0,1",
-        handler="hqbuddy.serv:run_serv",
     ),
     _cmd(
         "-cmd",
@@ -1045,7 +979,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="hqfpga session logs",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_launch_cmd",
     ),
     _cmd(
         "-cable",
@@ -1057,7 +990,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="hardware access via cable.exe",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_cable",
         dangerous=True,
     ),
     _cmd(
@@ -1070,7 +1002,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="yes",
         writes="downloads only after user action in GUI/hqdnload",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_dl",
         dangerous=True,
     ),
     # ------------------------------------------------------------------ soc
@@ -1085,7 +1016,6 @@ COMMANDS: list[dict[str, Any]] = [
         writes="project files, build outputs, logs, toolchains (setup --install)",
         json_support="yes",
         exit_codes="0,2,3,4,5,6",
-        handler="hqbuddy.soc.cli:soc_main",
         help_provider="hqbuddy.soc.cli:help_text",
     ),
     # -------------------------------------------------------------- utility
@@ -1099,7 +1029,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -clean -force"],
         writes="deletes intermediate files/directories in the current directory",
         exit_codes="0,1",
-        handler="hqbuddy.__main__:cmd_clean",
         dangerous=True,
     ),
     _cmd(
@@ -1115,7 +1044,6 @@ COMMANDS: list[dict[str, Any]] = [
         examples=["hqbuddy -pmic status"],
         writes="hardware UART writes for set",
         exit_codes="0,1",
-        handler="hqbuddy.pmic:run_pmic",
         dangerous=True,
     ),
     _cmd(
@@ -1127,7 +1055,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="reads local documentation catalog cache",
         exit_codes="0,1",
-        handler="hqbuddy.docdl:cmd_doc",
     ),
     _cmd(
         "-docget",
@@ -1138,7 +1065,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="downloads documentation files",
         exit_codes="0,1",
-        handler="hqbuddy.docdl:cmd_doc",
         dangerous=True,
     ),
     _cmd(
@@ -1151,7 +1077,6 @@ COMMANDS: list[dict[str, Any]] = [
         needs_install="partial",
         writes="temporary regression outputs",
         exit_codes="0,1",
-        handler="hqbuddy.regression:run_regression",
     ),
     _cmd(
         "-dl_gui",
@@ -1160,7 +1085,6 @@ COMMANDS: list[dict[str, Any]] = [
         "hqbuddy -dl_gui",
         internal=True,
         needs_install="yes",
-        handler="hqbuddy.__main__:cmd_dl_gui",
     ),
 ]
 

@@ -14,6 +14,7 @@ from typing import Optional
 from zipfile import BadZipFile, ZipFile
 
 from .. import config as config_mod
+from ..utils import read_text
 from . import project as project_mod
 from . import targets as targets_mod
 from . import tools as tools_mod
@@ -662,7 +663,7 @@ def _create_tinysoc_project(
     constrain_dir = os.path.join(hq_dir, "constrain")
     os.makedirs(ip_dir, exist_ok=True)
     os.makedirs(constrain_dir, exist_ok=True)
-    tpl = open(os.path.join(TEMPLATES_ROOT, "project.hqprj"), "r", encoding="utf-8").read()
+    tpl = read_text(os.path.join(TEMPLATES_ROOT, "project.hqprj"), errors="strict")
     tpl = re.sub(r"^PROJ_NAME=.*$", f"PROJ_NAME={name}", tpl, flags=re.M)
     for k, v in dev_fields.items():
         tpl = re.sub(rf"^{k}=.*$", f"{k}={v}", tpl, flags=re.M)
@@ -687,9 +688,7 @@ def _create_tinysoc_project(
         fh.write("\n".join(out_lines) + "\n")
     project_mod.refresh_hqprj_times(hqprj)
     # .hqip template with device / RAM / peripherals
-    hqip_tpl = open(
-        os.path.join(TEMPLATES_ROOT, "tinysoc_default.hqip"), "r", encoding="utf-8"
-    ).read()
+    hqip_tpl = read_text(os.path.join(TEMPLATES_ROOT, "tinysoc_default.hqip"), errors="strict")
     hqip_lines = []
     for ln in hqip_tpl.splitlines():
         s = ln.strip()
@@ -824,7 +823,7 @@ def _attach_tinysoc_to_project(
     shutil.copyfile(stage_hqip, dst_hqip)
     # update BIN paths in copied hqip to point at published project's rom
     rom_src = os.path.join(published_root, "FPGA_Prj", "hq_prj", "ipcore_dir", "Tiny_SoC", "rom")
-    hqip_text = open(dst_hqip, "r", encoding="utf-8", errors="replace").read()
+    hqip_text = read_text(dst_hqip)
     for k in range(4):
         import re as _re
 

@@ -5,9 +5,9 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.13
+4.4.14
 
-Insight X 兼容性修复：`program --bin` 接受由同一工程 XPN 生成、仅省略封装引脚数后字母后缀的器件名（如 `7H676CI` → `7H676`）。显式后缀不同、速度等级或封装不符仍会拒绝。仍需 `--id` 和 `--confirm-layout`，文件头不能证明探针布局一致。VIO 写模板支持厂商全零掩码下的 TDI/TDO 镜像格式。升级后首次写入会自动重新验证旧模板，无需手动清理缓存。
+工程路径与文件读取优化：配置了有效 `selected_path` 时，常规命令（如 `-root`、器件查询、SoC 工具解析）只校验该固定目录，不再扫描其他安装根；`-cfg show`/`-cfg scan` 仍列出完整候选。文件读取统一使用显式编码并确保句柄关闭，位流校验与 Insight 自检改为分块或流式计算 SHA-256 与 VCD，降低大文件内存占用。`-doctor` 检查项与命令派发代码已拆分整理，输出与返回码不变；新增 `requirements-dev.txt` 与 pytest 配置。
 
 ## Agent 波形调试
 
@@ -62,7 +62,7 @@ hqbuddy -root
 
 ### 自动发现规则
 
-1. 固定选择优先：`selected_path`（精确路径）优于旧 `selected_build`；固定项失效时**不会静默切换版本**，命令返回非零并提示 `hqbuddy -cfg scan` / `-cfg use` / `-cfg auto`。
+1. 固定选择优先：`selected_path`（精确路径）优于旧 `selected_build`；固定项失效时**不会静默切换版本**，命令返回非零并提示 `hqbuddy -cfg scan` / `-cfg use` / `-cfg auto`。固定路径有效时，常规命令只校验该路径，不再扫描其他根；`-cfg show` / `-cfg scan` 仍显示全部候选和来源。
 2. 自动模式优先采用用户登记的扫描根中的有效安装。只在同一优先级内选最新版本。即使系统盘有更新的版本，也不会覆盖显式目录中的选择。
 3. 用户目录没有可用版本时，才从系统候选中选择。系统候选包括 PATH 中的安装根或其 build/win_x64/bin 目录、所有本机固定盘根和少量常见父目录。-cfg scan 仍列出所有来源，重复安装路径只列一次。不做全盘递归扫描，不访问默认网络盘，不执行候选工具。
 4. 使用 `hqbuddy demo.hqprj --help` 只显示工程打开方式，不会启动 GUI。
@@ -254,4 +254,4 @@ Windows 下，若仓库或 `%APPDATA%\hqbuddy` 中的旧 EXE 正在使用，构�
 python export.py -o dist_pkg
 ```
 
-- 开发检查（需要开发依赖 Ruff，运行时不依赖）：`py -3 -m ruff check .`、`py -3 -m ruff format --check .`、`py -3 tools/check_language.py`、`py -3 -m pytest -q tests`。仓库规则见 [AGENTS.md](AGENTS.md)。
+- 开发检查（先执行 `py -3 -m pip install -r requirements-dev.txt` 安装 Ruff 与 pytest，运行时不依赖）：`py -3 -m ruff check .`、`py -3 -m ruff format --check .`、`py -3 tools/check_language.py`、`py -3 -m pytest -q tests`。仓库规则见 [AGENTS.md](AGENTS.md)。

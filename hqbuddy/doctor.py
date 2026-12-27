@@ -12,12 +12,15 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
 from . import device as device_mod
-from .hqprj_parser import parse_hqprj
+from . import launcher
+from .hqprj_parser import parse_hqprj, read_ddf_depth
 from .ipmgr import list_ip_files
+from .utils import read_text
 
 _SITE_PARTNER = {"A": "B", "B": "A", "C": "D", "D": "C"}
 
@@ -237,39 +240,44 @@ def _clock_capable_balls(version_root, family, die, package):
         return None
 
 
-def run_doctor(args: list) -> None:
-    """Entry for 'hqbuddy -doctor [<.hqprj>] [--json]'."""
-    as_json = "--json" in args
-    args = [a for a in args if a != "--json"]
-    hqprj_path = os.path.abspath(args[0] if args else _detect_hqprj())
-    if not os.path.isfile(hqprj_path):
-        print(f"Error: file not found: {hqprj_path}")
-        sys.exit(1)
-    work_dir = os.path.dirname(hqprj_path)
-    info = parse_hqprj(hqprj_path)
-    fields = info["fields"]
-    file_src = info["sources"]
-    file_tc = info["tc"]
-    file_pc = info["pc"]
+def _run_side_session(
+    version: dict, script: str, *, prefix: str, timeout: int = 120
+) -> tuple[bytes, bool]:
+    """Run a temporary Tcl snippet in a side session; return (output, timed_out)."""
+    fd, tmp = tempfile.mkstemp(suffix=".tcl", prefix=prefix)
+    try:
+        with os.fdopen(fd, "w", encoding="gbk") as f:
+            f.write(script)
+        try:
+            proc = subprocess.run(
+                launcher.side_session_cmd(version["hqfpga_path"], tmp),
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return b"", True
+        return (proc.stdout or b"") + (proc.stderr or b""), False
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
-    fails: list = []
-    warns: list = []
-    oks: list = []
 
-    # -- 1. project identity -------------------------------------------------
-    name = fields.get("PROJ_NAME", "")
-    top = fields.get("TOP_MODULE", "")
-    die = fields.get("DIE", "")
-    if not name:
+def _check_identity(fields: dict, fails: list[str], oks: list[str]) -> None:
+    if not fields.get("PROJ_NAME", ""):
         fails.append("PROJ_NAME is empty")
+    top = fields.get("TOP_MODULE", "")
     if not top:
         fails.append("TOP_MODULE is empty--set it with hqbuddy -set_top <module>")
     else:
         oks.append(f"TOP_MODULE = {top}")
 
-    # -- 2. source files -----------------------------------------------------
-    resolved_src = []
-    seen = {}
+
+def _check_sources(info: dict, fails: list[str], warns: list[str], oks: list[str]) -> list[str]:
+    file_src = info["sources"]
+    resolved_src: list[str] = []
+    seen: dict[str, list[str]] = {}
     missing_src = 0
     for p in file_src:
         resolved_src.append(p)
@@ -278,24 +286,26 @@ def run_doctor(args: list) -> None:
             fails.append(f"FILE_SRC file does not exist: {p}")
             missing_src += 1
     dups = {k: v for k, v in seen.items() if len(v) > 1}
-    for k, v in dups.items():
+    for v in dups.values():
         fails.append(f"FILE_SRC registered {len(v)} times (duplicate): {v[0]}")
     if file_src and not dups and not missing_src:
         oks.append(f"FILE_SRC x{len(file_src)} all exist, no duplicates")
-    for f in file_src + file_tc + file_pc:
+    for f in file_src + info["tc"] + info["pc"]:
         base = os.path.basename(f)
         if "_sim.v" in base or "tb_" in base:
             warns.append(
                 f"source file looks like a testbench: {base} (duplicate declarations during synthesis)"
             )
+    return resolved_src
 
-    # -- 3. module declarations (R6: duplicate/ANSI class) -------------------
-    modules: dict = {}
+
+def _check_modules(resolved_src: list[str], top: str, fails: list[str], oks: list[str]) -> None:
+    modules: dict[str, list[str]] = {}
     for p in resolved_src:
         if not p.endswith((".v", ".sv")) or not os.path.isfile(p):
             continue
         try:
-            txt = open(p, encoding="utf-8", errors="replace").read()
+            txt = read_text(p)
         except OSError:
             continue
         for m in re.finditer(r"^\s*module\s+([A-Za-z_][A-Za-z0-9_$]*)", txt, re.M):
@@ -308,45 +318,38 @@ def run_doctor(args: list) -> None:
     elif top:
         oks.append(f"top {top} declaration found ({len(modules)} modules total)")
 
-    # -- 4. constraints & time entries (R15 defect class) --------------------
-    for kind, lst in (("FILE_TC", file_tc), ("FILE_PC", file_pc)):
-        for p in lst:
-            if not os.path.isfile(p):
-                fails.append(f"{kind} file does not exist: {p}")
-    if not file_pc:
-        warns.append("no pin constraints (FILE_PC=NONE)--bitgen will report BIT-11")
-    # disabled entries ALSO carry a FILE_TIME / FILE_TIME_CST line (GUI's
-    # alternating scheme) — count them, or a legitimately disabled project
-    # reads as corrupt (R11-D03)
+
+def _check_timestamps(info: dict, fails: list[str], oks: list[str]) -> int:
+    disabled = info.get("disabled") or []
     n_dis_src = sum(
-        1
-        for f in (info.get("disabled") or [])
-        if f.lower().endswith((".v", ".vh", ".edf", ".edif", ".edn", ".edi"))
+        1 for f in disabled if f.lower().endswith((".v", ".vh", ".edf", ".edif", ".edn", ".edi"))
     )
-    n_dis_cst = sum(1 for f in (info.get("disabled") or []) if f.lower().endswith((".sdc", ".upc")))
-    n_src = len(file_src) + n_dis_src
-    n_cst = len(file_tc) + len(file_pc) + n_dis_cst
+    n_dis_cst = sum(1 for f in disabled if f.lower().endswith((".sdc", ".upc")))
+    n_src = len(info["sources"]) + n_dis_src
+    n_cst = len(info["tc"]) + len(info["pc"]) + n_dis_cst
     n_time = len(info["times"])
     n_timecst = len(info["times_cst"])
+    # Disabled entries also carry FILE_TIME / FILE_TIME_CST lines (GUI's
+    # alternating scheme), so count them or a disabled project reads as corrupt.
     if n_time != n_src:
         fails.append(
             f"FILE_TIME entries ({n_time}) != FILE_SRC count ({n_src})"
-            f"--fix with hqbuddy -refresh_time"
+            "--fix with hqbuddy -refresh_time"
         )
     if n_timecst != n_cst:
         fails.append(
             f"FILE_TIME_CST entries ({n_timecst}) != FILE_TC+PC count ({n_cst})"
-            f"--fix with hqbuddy -refresh_time"
+            "--fix with hqbuddy -refresh_time"
         )
     if n_time == n_src and n_timecst == n_cst and n_src:
-        # report enabled/total explicitly when disabled entries exist — the
-        # raw counts otherwise read as inconsistent with the header (R12-D03)
         det = []
         if n_dis_src:
-            det.append(f"source files enabled {len(file_src)}/total {n_src} (disabled {n_dis_src})")
+            det.append(
+                f"source files enabled {len(info['sources'])}/total {n_src} (disabled {n_dis_src})"
+            )
         if n_dis_cst:
             det.append(
-                f"constraints enabled {len(file_tc) + len(file_pc)}/total {n_cst}"
+                f"constraints enabled {len(info['tc']) + len(info['pc'])}/total {n_cst}"
                 f" (disabled {n_dis_cst})"
             )
         suffix = ("; " + ", ".join(det)) if det else ""
@@ -354,8 +357,11 @@ def run_doctor(args: list) -> None:
             f"timestamp entries consistent (FILE_TIME x{n_time}, "
             f"FILE_TIME_CST x{n_timecst}{suffix})"
         )
+    return n_src
 
-    # -- 5. device legality --------------------------------------------------
+
+def _check_device(fields: dict, warns: list[str], oks: list[str]) -> None:
+    die = fields.get("DIE", "")
     part = fields.get("DEVICE", "")
     try:
         valid = device_mod._get_valid_devices()
@@ -374,217 +380,180 @@ def run_doctor(args: list) -> None:
             "HqFPGA version not configured; skipping device legality check (run hqbuddy -cfg scan or hqbuddy -cfg add <dir>)"
         )
 
-    # -- 5b. UPC pin pre-check (ball legality + clock-on-P-side) --------------
-    # PHY-CHK-030 / CDEV003 otherwise only surface mid-build; phycst.loc.check
-    # needs only dv.setup (no design), so we can validate before any build.
-    if file_pc:
-        pkg = fields.get("PACKAGES", "")
-        spd = fields.get("SPEEDS", "")
-        cond = fields.get("CONDITION", "")
-        family = fields.get("FAMILY", "SEAL")
-        part_full = f"{die}-{spd}{pkg}{cond}" if (die and pkg and spd and cond) else None
-        pins: dict[str, str] = {}
-        multi_ball_signals: set[str] = set()
-        for p in file_pc:
-            if not os.path.isfile(p):
-                continue
-            entries = None
-            try:
-                from .pincsv import parse_upc
 
-                with contextlib.redirect_stdout(io.StringIO()):
-                    entries, _ = parse_upc(p)
-            except SystemExit:
-                entries = None
-            if entries is not None:
-                for e in entries:
-                    sig, ball = e.get("signal"), e.get("ball")
-                    if not sig or not ball:
-                        continue
-                    if sig in pins and pins[sig] != ball:
-                        multi_ball_signals.add(f"{sig} ({pins[sig]}, {ball})")
-                    pins[sig] = ball
-            else:
-                warns.append(
-                    f"UPC Tcl evaluation failed for {os.path.basename(p)}--"
-                    "using literal phycst.pin.set lines for pin pre-check"
-                )
-                for ln in open(p, encoding="utf-8", errors="replace"):
-                    m = re.match(r"\s*phycst\.pin\.set\s+\{([^}]+)\}\s+(\S+)", ln)
-                    if m:
-                        pins[m.group(1).strip()] = m.group(2)
-        if multi_ball_signals:
-            fails.append(
-                "signal constrained to multiple package balls in UPC: "
-                + ", ".join(sorted(multi_ball_signals))
-            )
-        fails.extend(_duplicate_ball_issues(pins))
-
-        # clock ports (SDC create_clock get_ports) shared by P-side and complement checks
-        clk_nets: set[str] = set()
-        for s in file_tc:
-            if not os.path.isfile(s):
-                continue
-            for ln in open(s, encoding="utf-8", errors="replace"):
-                m3 = re.search(r"get_ports\s+\{?([^\s}\]]+)", ln)
-                if m3 and re.match(r"\s*create_clock\b", ln):
-                    clk_nets.add(m3.group(1).strip("{}"))
-
-        # Partial UPC check on resolved top-level IO ports (no HqFpga session needed)
-        if top and resolved_src:
-            ports, unresolved_ports = _parse_verilog_io_ports(resolved_src, top)
-            if ports:
-                missing_ports = [p for p in ports if p not in pins]
-                note = (
-                    f" ({unresolved_ports} parameterized-width port(s) skipped)"
-                    if unresolved_ports
-                    else ""
-                )
-                if missing_ports:
-                    preview = ", ".join(missing_ports[:12])
-                    if len(missing_ports) > 12:
-                        preview += " ..."
-                    warns.append(
-                        f"{len(missing_ports)} top-level IO port(s) lack explicit UPC"
-                        f" phycst.pin.set--bitgen reports BIT-11 for unconstrained pads{note}: "
-                        + preview
-                    )
-                else:
-                    oks.append(
-                        f"explicit UPC pin.set found for all {len(ports)} resolved top-level IO ports"
-                        + note
-                    )
-
-        if not pins:
-            oks.append("UPC has no phycst.pin.set entries--skipping pin pre-check")
-        elif not part_full:
-            warns.append(
-                "UPC pin pre-check skipped: .hqprj lacks PACKAGES/SPEEDS/CONDITION; "
-                "cannot determine the full part number"
-            )
-
-        else:
-            try:
-                from . import launcher
-
-                version = launcher.require_hqfpga_version()
-                import subprocess as _sp
-
-                balls = sorted(set(pins.values()))
-                tcl = (
-                    f"dv.setup {family} {part_full}\n"
-                    f"foreach b {{{' '.join(balls)}}} {{ "
-                    f'puts "LOCCHK $b [phycst.loc.check $b]" }}\nexit\n'
-                )
-                fd, tmp = tempfile.mkstemp(suffix=".tcl", prefix="hqbuddy_upcchk_")
-                try:
-                    with os.fdopen(fd, "w", encoding="gbk") as f:
-                        f.write(tcl)
-                    try:
-                        r = _sp.run(
-                            launcher.side_session_cmd(version["hqfpga_path"], tmp),
-                            capture_output=True,
-                            timeout=120,
-                        )
-                    except _sp.TimeoutExpired:
-                        warns.append("UPC pin pre-check timed out (120s)--skipping as no result")
-
-                        class _R:  # empty result: falls into the no-result path
-                            stdout = b""
-                            stderr = b""
-
-                        r = _R()
-                finally:
-                    try:
-                        os.remove(tmp)
-                    except OSError:
-                        pass
-                out = ((r.stdout or b"") + (r.stderr or b"")).decode("utf-8", errors="replace")
-                legal = {m2.group(1) for m2 in re.finditer(r"^LOCCHK (\S+) 1\b", out, re.M)}
-                bad = [b for b in balls if b not in legal]
-                if not legal and not bad:
-                    warns.append(
-                        f"pin pre-check returned no result (dv.setup {part_full} failed?), skipping"
-                    )
-                elif bad:
-                    bad_pins = sorted(p for p, b in pins.items() if b in bad)
-                    fails.append(
-                        f"UPC illegal pin ball(s) for {part_full}: {', '.join(bad)}"
-                        f" (pins: {', '.join(bad_pins)})"
-                        f"--verify package balls with phycst.loc.check"
-                    )
-                else:
-                    oks.append(f"all UPC pin balls are legal ({len(balls)} pins, {part_full})")
-                pad = _clock_capable_balls(version.get("path"), family, die, pkg)
-                if not pad:
-                    warns.append(
-                        "clock pin P-side check skipped: cannot read device pad table"
-                        f" ({die}/{pkg} .pdev)"
-                    )
-                else:
-                    misplaced, unknown = [], []
-                    for n in sorted(clk_nets & set(pins)):
-                        site = pad.get(pins[n])
-                        if site is None:
-                            unknown.append(f"{n}({pins[n]})")
-                        elif not site.upper().startswith("PT"):
-                            misplaced.append(f"{n}({pins[n]}->{site})")
-                    if misplaced:
-                        fails.append(
-                            "clock pins not on P-side clock balls"
-                            " (build will report PHY-CHK-030): " + ", ".join(misplaced)
-                        )
-                    elif unknown:
-                        warns.append(
-                            "clock pin ball not in device pad table; cannot determine P-side: "
-                            + ", ".join(unknown)
-                        )
-                    else:
-                        oks.append("all clock pins are on P-side balls")
-                    compl_issues = _clock_complement_issues(pins, clk_nets, pad)
-                    if compl_issues:
-                        fails.extend(compl_issues)
-                    else:
-                        oks.append("no clock complement ball conflicts")
-            except SystemExit:
-                warns.append(
-                    "HqFPGA version not configured; skipping pin pre-check (run hqbuddy -cfg scan or hqbuddy -cfg add <dir>)"
-                )
-
-    # -- 5c. license (license.query) ------------------------------------------
-    # Explains a failure class -set_device/-build can only hint at: device is
-    # legal in dv_list but not covered by any license key.  license.query must
-    # run bare (no dv.setup) — after device setup it prints nothing (FT110126).
-    try:
-        from . import launcher
-
-        version = launcher.require_hqfpga_version()
-        import subprocess as _sp
-
-        fd, tmp = tempfile.mkstemp(suffix=".tcl", prefix="hqbuddy_lic_")
+def _check_upc_pins(
+    fields: dict,
+    info: dict,
+    top: str,
+    resolved_src: list[str],
+    fails: list[str],
+    warns: list[str],
+    oks: list[str],
+) -> None:
+    file_pc = info["pc"]
+    if not file_pc:
+        return
+    file_tc = info["tc"]
+    die = fields.get("DIE", "")
+    pkg = fields.get("PACKAGES", "")
+    spd = fields.get("SPEEDS", "")
+    cond = fields.get("CONDITION", "")
+    family = fields.get("FAMILY", "SEAL")
+    part_full = f"{die}-{spd}{pkg}{cond}" if (die and pkg and spd and cond) else None
+    pins: dict[str, str] = {}
+    multi_ball_signals: set[str] = set()
+    for p in file_pc:
+        if not os.path.isfile(p):
+            continue
+        entries = None
         try:
-            with os.fdopen(fd, "w", encoding="gbk") as f:
-                f.write("license.query\n")
-            try:
-                r = _sp.run(
-                    launcher.side_session_cmd(version["hqfpga_path"], tmp),
-                    capture_output=True,
-                    timeout=120,
+            from .pincsv import parse_upc
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                entries, _ = parse_upc(p)
+        except SystemExit:
+            entries = None
+        if entries is not None:
+            for e in entries:
+                sig, ball = e.get("signal"), e.get("ball")
+                if not sig or not ball:
+                    continue
+                if sig in pins and pins[sig] != ball:
+                    multi_ball_signals.add(f"{sig} ({pins[sig]}, {ball})")
+                pins[sig] = ball
+        else:
+            warns.append(
+                f"UPC Tcl evaluation failed for {os.path.basename(p)}--"
+                "using literal phycst.pin.set lines for pin pre-check"
+            )
+            for ln in read_text(p).splitlines():
+                m = re.match(r"\s*phycst\.pin\.set\s+\{([^}]+)\}\s+(\S+)", ln)
+                if m:
+                    pins[m.group(1).strip()] = m.group(2)
+    if multi_ball_signals:
+        fails.append(
+            "signal constrained to multiple package balls in UPC: "
+            + ", ".join(sorted(multi_ball_signals))
+        )
+    fails.extend(_duplicate_ball_issues(pins))
+
+    # Clock ports (SDC create_clock get_ports) shared by P-side and complement checks.
+    clk_nets: set[str] = set()
+    for s in file_tc:
+        if not os.path.isfile(s):
+            continue
+        for ln in read_text(s).splitlines():
+            m3 = re.search(r"get_ports\s+\{?([^\s}\]]+)", ln)
+            if m3 and re.match(r"\s*create_clock\b", ln):
+                clk_nets.add(m3.group(1).strip("{}"))
+
+    # Partial UPC check on resolved top-level IO ports (no HqFpga session needed).
+    if top and resolved_src:
+        ports, unresolved_ports = _parse_verilog_io_ports(resolved_src, top)
+        if ports:
+            missing_ports = [p for p in ports if p not in pins]
+            note = (
+                f" ({unresolved_ports} parameterized-width port(s) skipped)"
+                if unresolved_ports
+                else ""
+            )
+            if missing_ports:
+                preview = ", ".join(missing_ports[:12])
+                if len(missing_ports) > 12:
+                    preview += " ..."
+                warns.append(
+                    f"{len(missing_ports)} top-level IO port(s) lack explicit UPC"
+                    f" phycst.pin.set--bitgen reports BIT-11 for unconstrained pads{note}: "
+                    + preview
                 )
-            except _sp.TimeoutExpired:
-                warns.append("license.query timed out (120s)--license check skipped")
+            else:
+                oks.append(
+                    f"explicit UPC pin.set found for all {len(ports)} resolved top-level IO ports"
+                    + note
+                )
 
-                class _R:  # empty result: no keys -> unknown-license warn
-                    stdout = b""
-                    stderr = b""
+    if not pins:
+        oks.append("UPC has no phycst.pin.set entries--skipping pin pre-check")
+        return
+    if not part_full:
+        warns.append(
+            "UPC pin pre-check skipped: .hqprj lacks PACKAGES/SPEEDS/CONDITION; "
+            "cannot determine the full part number"
+        )
+        return
 
-                r = _R()
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        lic_out = ((r.stdout or b"") + (r.stderr or b"")).decode("gbk", errors="replace")
+    try:
+        version = launcher.require_hqfpga_version()
+        balls = sorted(set(pins.values()))
+        tcl = (
+            f"dv.setup {family} {part_full}\n"
+            f"foreach b {{{' '.join(balls)}}} {{ "
+            f'puts "LOCCHK $b [phycst.loc.check $b]" }}\nexit\n'
+        )
+        out_bytes, timed_out = _run_side_session(version, tcl, prefix="hqbuddy_upcchk_")
+        if timed_out:
+            warns.append("UPC pin pre-check timed out (120s)--skipping as no result")
+        out = out_bytes.decode("utf-8", errors="replace")
+        legal = {m2.group(1) for m2 in re.finditer(r"^LOCCHK (\S+) 1\b", out, re.M)}
+        bad = [b for b in balls if b not in legal]
+        if not legal and not bad:
+            warns.append(
+                f"pin pre-check returned no result (dv.setup {part_full} failed?), skipping"
+            )
+        elif bad:
+            bad_pins = sorted(p for p, b in pins.items() if b in bad)
+            fails.append(
+                f"UPC illegal pin ball(s) for {part_full}: {', '.join(bad)}"
+                f" (pins: {', '.join(bad_pins)})"
+                "--verify package balls with phycst.loc.check"
+            )
+        else:
+            oks.append(f"all UPC pin balls are legal ({len(balls)} pins, {part_full})")
+        pad = _clock_capable_balls(version.get("path"), family, die, pkg)
+        if not pad:
+            warns.append(
+                f"clock pin P-side check skipped: cannot read device pad table ({die}/{pkg} .pdev)"
+            )
+        else:
+            misplaced, unknown = [], []
+            for n in sorted(clk_nets & set(pins)):
+                site = pad.get(pins[n])
+                if site is None:
+                    unknown.append(f"{n}({pins[n]})")
+                elif not site.upper().startswith("PT"):
+                    misplaced.append(f"{n}({pins[n]}->{site})")
+            if misplaced:
+                fails.append(
+                    "clock pins not on P-side clock balls"
+                    " (build will report PHY-CHK-030): " + ", ".join(misplaced)
+                )
+            elif unknown:
+                warns.append(
+                    "clock pin ball not in device pad table; cannot determine P-side: "
+                    + ", ".join(unknown)
+                )
+            else:
+                oks.append("all clock pins are on P-side balls")
+            compl_issues = _clock_complement_issues(pins, clk_nets, pad)
+            if compl_issues:
+                fails.extend(compl_issues)
+            else:
+                oks.append("no clock complement ball conflicts")
+    except SystemExit:
+        warns.append(
+            "HqFPGA version not configured; skipping pin pre-check (run hqbuddy -cfg scan or hqbuddy -cfg add <dir>)"
+        )
+
+
+def _check_license(fields: dict, warns: list[str], oks: list[str]) -> None:
+    # license.query must run bare (no dv.setup) - after device setup it prints nothing (FT110126).
+    die = fields.get("DIE", "")
+    try:
+        version = launcher.require_hqfpga_version()
+        lic_bytes, timed_out = _run_side_session(version, "license.query\n", prefix="hqbuddy_lic_")
+        if timed_out:
+            warns.append("license.query timed out (120s)--license check skipped")
+        lic_out = lic_bytes.decode("gbk", errors="replace")
         m_type = re.search(r"#\s*Type\s*:\s*(\S+)", lic_out)
         keys = re.findall(r"#\s*\[KEY\s*\]\s*(\S+)", lic_out)
         expiries = re.findall(r"#\s*\[Expire\s*\]\s*([0-9.]+)", lic_out)
@@ -620,15 +589,14 @@ def run_doctor(args: list) -> None:
                     warns.append(f"license key expired ({e})--implementation/download may fail")
                 elif (d - today).days <= 30:
                     warns.append(f"license key expires in {(d - today).days} days ({e})")
-            # authorized entries are DIE-PACKAGE (no speed/condition suffix);
-            # match the same composition
+            # Authorized entries are DIE-PACKAGE (no speed/condition suffix); match the same composition.
             pkg = fields.get("PACKAGES", "")
             if die and pkg and devices:
                 short = f"{die}-{pkg}"
                 if short not in devices:
                     warns.append(
                         f"device {short} not in license list (valid in dv_list != licensed)"
-                        f"--implementation may fail; check the Devices section of license.query"
+                        "--implementation may fail; check the Devices section of license.query"
                     )
                 else:
                     oks.append(f"device {short} is licensed")
@@ -637,21 +605,25 @@ def run_doctor(args: list) -> None:
             "HqFPGA version not configured; skipping license check (run hqbuddy -cfg scan or hqbuddy -cfg add <dir>)"
         )
 
-    # -- 6. IP consistency ---------------------------------------------------
+
+def _check_ip_files(hqprj_path: str, warns: list[str]) -> None:
     try:
         for h in list_ip_files(hqprj_path):
             warns.append(f".hqip present: {h} (remove if the IP is obsolete)")
     except Exception:
         pass
 
-    # -- 7. insight project state (R25/R32/R43 guards) ------------------------
+
+def _check_insight_state(
+    work_dir: str, top: str, resolved_src: list[str], warns: list[str], oks: list[str]
+) -> None:
     hqins = os.path.join(work_dir, "hqins_run", "hq_import.hqins")
     if os.path.isfile(hqins):
         oks.append("HqInsight project exists")
         ddf = os.path.join(work_dir, "hqins_run", "hq_import", f"{top}_insight.ddf")
         depth_txt = None
         in_sec = False
-        for ln in open(hqins, encoding="utf-8", errors="replace"):
+        for ln in read_text(hqins).splitlines():
             st = ln.strip()
             if st.startswith("["):
                 in_sec = st == "[MEMORY DEPTH INFO]"
@@ -662,74 +634,101 @@ def run_doctor(args: list) -> None:
         hqins_depth = int(depth_txt) if depth_txt else None
         if os.path.isfile(ddf):
             oks.append("ddf exists (authoritative flow configuration)")
-            m = re.search(
-                r"<depth>(\d+)</depth>", open(ddf, encoding="utf-8", errors="replace").read()
-            )
-            if m and hqins_depth and int(m.group(1)) != hqins_depth:
+            ddf_depth = read_ddf_depth(ddf)
+            if ddf_depth is not None and hqins_depth and ddf_depth != hqins_depth:
                 warns.append(
-                    f".hqins depth ({hqins_depth}) != ddf depth ({m.group(1)})"
-                    f"--capture will refuse to capture; align with -insight -depth {m.group(1)}"
+                    f".hqins depth ({hqins_depth}) != ddf depth ({ddf_depth})"
+                    f"--capture will refuse to capture; align with -insight -depth {ddf_depth}"
                 )
         else:
             warns.append(f"ddf missing: {ddf} (the flow requires it; crashes if missing)")
-        # signal-set stamp (R25)
-        stamp = os.path.join(os.path.dirname(ddf), ".bit_signals")
-        if os.path.isfile(stamp) and hqins_depth:
-            pass  # deep comparison lives in -capture; keep doctor light
     elif any(f.endswith(".v") for f in resolved_src):
         warns.append(
             "No HqInsight project yet (hqins_run does not exist)--for on-chip debug run "
             "-insight -init first"
         )
 
-    # -- 5c. Tiny_SoC pre-checks (3.46.0) -------------------------------------
-    ts_src = [p for p in file_src if "tinysoc" in os.path.basename(p).lower().replace("_", "")]
-    if ts_src:
-        oks.append(f"Tiny_SoC netlist: {os.path.basename(ts_src[0])}")
-        sdc_text = ""
-        for p in file_tc:
-            if os.path.isfile(p):
-                sdc_text += open(p, encoding="utf-8", errors="replace").read()
-        upc_text = ""
-        for p in file_pc:
-            if os.path.isfile(p):
-                upc_text += open(p, encoding="utf-8", errors="replace").read()
-        if not file_tc:
-            warns.append(
-                "Tiny_SoC: project has no SDC--io_sys_clk needs create_clock,"
-                " io_jtag_tck needs <=10MHz constraint (template: -soc new --target tinysoc generates "
-                "FPGA_Prj/hq_prj/constrain/tinysoc.sdc)"
-            )
-        else:
-            if not re.search(r"sys_?clk", sdc_text, re.I):
-                warns.append(
-                    "Tiny_SoC: SDC does not constrain sys_clk (wrapper top clock port)"
-                    "--CPU timing is not guaranteed"
-                )
-            mtck = re.search(r"jtag_?tck.*?period\s+(\d+\.?\d*)", sdc_text, re.I | re.S)
-            if mtck:
-                period = float(mtck.group(1))
-                if period < 100.0:
-                    warns.append(
-                        f"Tiny_SoC: jtag_tck period {period}ns >10MHz--"
-                        f"exceeds IP limit; relax to >=100ns"
-                    )
-                else:
-                    oks.append(f"jtag_tck constraint {period}ns (<=10MHz)")
-            if re.search(r"jtag_?tck", upc_text, re.I):
-                if "chk_clkio" not in sdc_text and "chk_clkio" not in upc_text:
-                    warns.append(
-                        "Tiny_SoC: jtag_tck is routed to a pin--unless it is a dedicated clock"
-                        " pin, compilation will report PHY-CHK-030; prevention: -flow --hook "
-                        '"BeforePlace=phyrule.set -chk_clkio off"'
-                    )
-        if file_pc and not re.search(r"uart0_txd|uart_?txd", upc_text, re.I):
-            warns.append(
-                "Tiny_SoC: UPC does not constrain uart0_txd--serial output pin floats randomly"
-                " (the board's official reference UPC is authoritative for pins; board docs have drifted before)"
-            )
 
-    # -- report ---------------------------------------------------------------
+def _check_tinysoc(info: dict, warns: list[str], oks: list[str]) -> None:
+    file_src = info["sources"]
+    file_tc = info["tc"]
+    file_pc = info["pc"]
+    ts_src = [p for p in file_src if "tinysoc" in os.path.basename(p).lower().replace("_", "")]
+    if not ts_src:
+        return
+    oks.append(f"Tiny_SoC netlist: {os.path.basename(ts_src[0])}")
+    sdc_text = ""
+    for p in file_tc:
+        if os.path.isfile(p):
+            sdc_text += read_text(p)
+    upc_text = ""
+    for p in file_pc:
+        if os.path.isfile(p):
+            upc_text += read_text(p)
+    if not file_tc:
+        warns.append(
+            "Tiny_SoC: project has no SDC--io_sys_clk needs create_clock,"
+            " io_jtag_tck needs <=10MHz constraint (template: -soc new --target tinysoc generates "
+            "FPGA_Prj/hq_prj/constrain/tinysoc.sdc)"
+        )
+    else:
+        if not re.search(r"sys_?clk", sdc_text, re.I):
+            warns.append(
+                "Tiny_SoC: SDC does not constrain sys_clk (wrapper top clock port)"
+                "--CPU timing is not guaranteed"
+            )
+        mtck = re.search(r"jtag_?tck.*?period\s+(\d+\.?\d*)", sdc_text, re.I | re.S)
+        if mtck:
+            period = float(mtck.group(1))
+            if period < 100.0:
+                warns.append(
+                    f"Tiny_SoC: jtag_tck period {period}ns >10MHz--"
+                    "exceeds IP limit; relax to >=100ns"
+                )
+            else:
+                oks.append(f"jtag_tck constraint {period}ns (<=10MHz)")
+        if re.search(r"jtag_?tck", upc_text, re.I):
+            if "chk_clkio" not in sdc_text and "chk_clkio" not in upc_text:
+                warns.append(
+                    "Tiny_SoC: jtag_tck is routed to a pin--unless it is a dedicated clock"
+                    " pin, compilation will report PHY-CHK-030; prevention: -flow --hook "
+                    '"BeforePlace=phyrule.set -chk_clkio off"'
+                )
+    if file_pc and not re.search(r"uart0_txd|uart_?txd", upc_text, re.I):
+        warns.append(
+            "Tiny_SoC: UPC does not constrain uart0_txd--serial output pin floats randomly"
+            " (the board's official reference UPC is authoritative for pins; board docs have drifted before)"
+        )
+
+
+def run_doctor(args: list) -> None:
+    """Entry for 'hqbuddy -doctor [<.hqprj>] [--json]'."""
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    hqprj_path = os.path.abspath(args[0] if args else _detect_hqprj())
+    if not os.path.isfile(hqprj_path):
+        print(f"Error: file not found: {hqprj_path}")
+        sys.exit(1)
+    work_dir = os.path.dirname(hqprj_path)
+    info = parse_hqprj(hqprj_path)
+    fields = info["fields"]
+
+    fails: list[str] = []
+    warns: list[str] = []
+    oks: list[str] = []
+
+    _check_identity(fields, fails, oks)
+    resolved_src = _check_sources(info, fails, warns, oks)
+    top = fields.get("TOP_MODULE", "")
+    _check_modules(resolved_src, top, fails, oks)
+    n_src = _check_timestamps(info, fails, oks)
+    _check_device(fields, warns, oks)
+    _check_upc_pins(fields, info, top, resolved_src, fails, warns, oks)
+    _check_license(fields, warns, oks)
+    _check_ip_files(hqprj_path, warns)
+    _check_insight_state(work_dir, top, resolved_src, warns, oks)
+    _check_tinysoc(info, warns, oks)
+
     if as_json:
         import json
 
@@ -747,6 +746,8 @@ def run_doctor(args: list) -> None:
             )
         )
     else:
+        name = fields.get("PROJ_NAME", "")
+        die = fields.get("DIE", "")
         print(f"Doctor: {hqprj_path}")
         print(f"  PROJ_NAME={name or '?'}  TOP={top or '?'}  DIE={die or '?'}  FILE_SRC x{n_src}")
         print()

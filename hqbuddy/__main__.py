@@ -2,6 +2,7 @@
 
 import fnmatch
 import glob
+import importlib
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import tempfile
 import time
 
 from . import __version__, config, launcher
+from .utils import read_text
 
 
 def show_help():
@@ -418,7 +420,7 @@ def cmd_copy_prj(args):
         print("Error: destination directory equals source directory")
         sys.exit(1)
 
-    src_lines = open(src_hqprj, encoding="utf-8", errors="replace").read().splitlines()
+    src_lines = read_text(src_hqprj).splitlines()
     src_work = os.path.dirname(src_hqprj)
     new_name = os.path.basename(dst_dir)
 
@@ -1236,9 +1238,100 @@ def _ensure_console_utf8():
         pass
 
 
+_MODULE_HANDLERS: dict[str, tuple[str, str]] = {
+    "-vcd": ("vcd", "run"),
+    "-wave": ("wave", "run"),
+    "-insight_x": ("insight_x", "run"),
+    "-fsm": ("fsm", "run"),
+    "-rtl": ("rtl", "run"),
+    "-native": ("native", "command"),
+    "-pmic": ("pmic", "run_pmic"),
+    "-doctor": ("doctor", "run_doctor"),
+    "-synopt": ("synopt", "run_synopt"),
+    "-pinplan": ("pinplan", "run_pinplan"),
+    "-io": ("ioexplorer", "run_io"),
+    "-ddrcheck": ("ddrreport", "run_ddrcheck"),
+    "-pinmap": ("pinmap", "run_pinmap"),
+    "-pin2csv": ("pincsv", "run_pin2csv"),
+    "-csv2upc": ("pincsv", "run_csv2upc"),
+    "-ucf2upc": ("pincsv", "run_ucf2upc"),
+    "-autosdc": ("autosdc", "run_autosdc"),
+    "-analyze": ("analyze", "run_analyze"),
+    "-ooc": ("ooc", "run_ooc"),
+    "-bitinfo": ("bitinfo", "run_bitinfo"),
+    "-ipdoc": ("ipdoc", "run_ipdoc"),
+    "-gatesim": ("gatesim", "run_gatesim"),
+    "-serv": ("serv", "run_serv"),
+    "-regression": ("regression", "run_regression"),
+    "-encrypt": ("encrypt", "run_encrypt"),
+    "-gen_hqip": ("hqip_gen", "run_gen_hqip"),
+    "-insight": ("insight", "run_insight"),
+    "-report": ("report", "run_report"),
+}
+
+_LOCAL_HANDLERS: dict[str, str] = {
+    "-hqui": "cmd_gui",
+    "-build": "cmd_build_fpga",
+    "-edf2v": "cmd_edf2v",
+    "-netlist_build": "cmd_netlist_build",
+    "-copy_prj": "cmd_copy_prj",
+    "-filelist": "cmd_filelist",
+    "-flow": "cmd_flow",
+    "-sync_prj": "cmd_sync_prj",
+    "-heatmap": "cmd_heatmap",
+    "-floorplan": "cmd_floorplan",
+    "-routing": "cmd_routing",
+    "-ffloc": "cmd_ffloc",
+    "-udev": "cmd_udev",
+    "-get_device": "cmd_get_device",
+    "-set_device": "cmd_set_device",
+    "-get_pin_bank": "cmd_get_pin_bank",
+    "-update_ip": "cmd_update_ip",
+    "-simlib": "cmd_simlib",
+    "-cmd": "cmd_launch_cmd",
+    "-dl": "cmd_dl",
+    "-cable": "cmd_cable",
+}
+
+_SPECIAL_COMMANDS = frozenset(
+    {
+        "-soc",
+        "-xpn",
+        "-xpn2bin",
+        "-eco",
+        "-v",
+        "-root",
+        "-build_sel",
+        "-clean",
+        "-prj",
+        "-new_prj",
+        "-add",
+        "-remove",
+        "-disable",
+        "-enable",
+        "-set_top",
+        "-refresh_time",
+        "-doclist",
+        "-docget",
+        "-seed_sweep",
+        "-opt",
+        "-cfg",
+        "-ipgen",
+        "-dl_gui",
+        "-status",
+    }
+)
+
+
+def _run_module_handler(module_name: str, function_name: str, args: list[str]) -> None:
+    module = importlib.import_module(f".{module_name}", __package__ or "hqbuddy")
+    getattr(module, function_name)(args)
+
+
 def _dispatch(args: list[str]) -> None:
     """Dispatch parsed command lines after help interception."""
     first = args[0]
+    rest = args[1:]
 
     # Handle file association: first arg is a .hqprj file path
     if not first.startswith("-") and first.lower().endswith(".hqprj") and os.path.isfile(first):
@@ -1249,46 +1342,17 @@ def _dispatch(args: list[str]) -> None:
     if first == "-soc":
         from .soc.cli import soc_main
 
-        raise SystemExit(soc_main(args[1:]))
+        raise SystemExit(soc_main(rest))
 
-    # Explicit HqFPGA GUI launch
-    if first == "-hqui":
-        cmd_gui(args[1:])
+    # Handlers that receive the remaining arguments verbatim.
+    module_handler = _MODULE_HANDLERS.get(first)
+    if module_handler is not None:
+        _run_module_handler(module_handler[0], module_handler[1], rest)
         return
-
-    if first in ("-xpn", "-xpn2bin", "-eco"):
-        from .xpn import run
-
-        run(first, args[1:])
+    local_handler = _LOCAL_HANDLERS.get(first)
+    if local_handler is not None:
+        globals()[local_handler](rest)
         return
-
-    if first == "-vcd":
-        from .vcd import run
-
-        run(args[1:])
-        return
-
-    if first == "-wave":
-        from .wave import run
-
-        run(args[1:])
-        return
-
-    if first == "-insight_x":
-        from .insight_x import run
-
-        run(args[1:])
-        return
-
-    if first == "-fsm":
-        from .fsm import run
-
-        return run(args[1:])
-
-    if first == "-rtl":
-        from .rtl import run
-
-        return run(args[1:])
 
     # Version
     if first == "-v":
@@ -1297,7 +1361,12 @@ def _dispatch(args: list[str]) -> None:
 
     # Root path
     if first == "-root":
-        selection = launcher.resolve_selection(config.load_config())
+        cfg = config.load_config()
+        version = launcher.resolve_hqfpga_version(cfg) if cfg.get("selected_path") else None
+        if version:
+            print(version["path"])
+            return
+        selection = launcher.resolve_selection(cfg)
         version = selection.get("version")
         if version:
             print(version["path"])
@@ -1320,7 +1389,7 @@ def _dispatch(args: list[str]) -> None:
         cmd_clean(force)
         return
 
-    # New project
+    # New project and project editing
     if first in (
         "-prj",
         "-new_prj",
@@ -1331,237 +1400,42 @@ def _dispatch(args: list[str]) -> None:
         "-set_top",
         "-refresh_time",
     ):
-        cmd_project(first, args[1:])
+        cmd_project(first, rest)
         return
 
-    # Full FPGA implementation flow
-    if first == "-native":
-        from .native import command
+    # XPN / ECO commands
+    if first in ("-xpn", "-xpn2bin", "-eco"):
+        from .xpn import run
 
-        command(args[1:])
-        return
-
-    if first == "-build":
-        cmd_build_fpga(args[1:])
-        return
-
-    # Eval-board power management chip over UART
-    if first == "-pmic":
-        from .pmic import run_pmic
-
-        run_pmic(args[1:])
+        run(first, rest)
         return
 
     # Official website document/attachment catalog + download
     if first in ("-doclist", "-docget"):
         from .docdl import cmd_doc
 
-        cmd_doc([first[1:]] + args[1:])
-        return
-
-    # Third-party EDIF netlist -> Verilog
-    if first == "-edf2v":
-        cmd_edf2v(args[1:])
-        return
-
-    # Third-party netlist P&R + bitgen
-    if first == "-netlist_build":
-        cmd_netlist_build(args[1:])
-        return
-
-    # Copy project to a new directory (rewrite FILE paths)
-    if first == "-copy_prj":
-        cmd_copy_prj(args[1:])
-        return
-
-    # Project health check
-    if first == "-doctor":
-        from .doctor import run_doctor
-
-        run_doctor(args[1:])
-        return
-
-    # Synthesis option overrides
-    if first == "-synopt":
-        from .synopt import run_synopt
-
-        run_synopt(args[1:])
-        return
-
-    # Pin planning helper
-    if first == "-pinplan":
-        from .pinplan import run_pinplan
-
-        run_pinplan(args[1:])
-        return
-
-    # Pin location map on the die IO rows / package (HTML)
-    if first == "-io":
-        from .ioexplorer import run_io
-
-        run_io(args[1:])
-        return
-
-    if first == "-ddrcheck":
-        from .ddrreport import run_ddrcheck
-
-        run_ddrcheck(args[1:])
-        return
-
-    if first == "-pinmap":
-        from .pinmap import run_pinmap
-
-        run_pinmap(args[1:])
-        return
-
-    # Pin table exchange: UPC <-> CSV
-    if first == "-pin2csv":
-        from .pincsv import run_pin2csv
-
-        run_pin2csv(args[1:])
-        return
-
-    if first == "-csv2upc":
-        from .pincsv import run_csv2upc
-
-        run_csv2upc(args[1:])
-        return
-
-    # Xilinx UCF -> UPC migration (vendor ucf2upc wrapper)
-    if first == "-ucf2upc":
-        from .pincsv import run_ucf2upc
-
-        run_ucf2upc(args[1:])
-        return
-
-    # Auto-generate SDC from elaborated design
-    if first == "-autosdc":
-        from .autosdc import run_autosdc
-
-        run_autosdc(args[1:])
-        return
-
-    # Pre-implementation design analysis (synthesize once, report family)
-    if first == "-analyze":
-        from .analyze import run_analyze
-
-        run_analyze(args[1:])
-        return
-
-    # Out-of-context synthesis: one Verilog netlist, no IO buffer inserted
-    if first == "-ooc":
-        from .ooc import run_ooc
-
-        run_ooc(args[1:])
-        return
-
-    # Bitstream header info (pure python, no hqfpga session)
-    if first == "-bitinfo":
-        from .bitinfo import run_bitinfo
-
-        run_bitinfo(args[1:])
-        return
-
-    # IP manual locator (ipdepot UG*.pdf)
-    if first == "-ipdoc":
-        from .ipdoc import run_ipdoc
-
-        run_ipdoc(args[1:])
-        return
-
-    # Gate-level timing simulation (SDF annotate via ModelSim)
-    if first == "-gatesim":
-        from .gatesim import run_gatesim
-
-        run_gatesim(args[1:])
-        return
-
-    # Resident hqfpga session (eval-server channel)
-    if first == "-serv":
-        from .serv import run_serv
-
-        run_serv(args[1:])
-        return
-
-    # Regression suite
-    if first == "-regression":
-        from .regression import run_regression
-
-        run_regression(args[1:])
+        cmd_doc([first[1:]] + rest)
         return
 
     # Multi-seed P&R sweep (unified hq_opt workspace)
     if first == "-seed_sweep":
         from .opt import command_seed_sweep
 
-        sys.exit(command_seed_sweep(args[1:]))
+        sys.exit(command_seed_sweep(rest))
 
     # Unified optimization workspace inspection/selection/cleanup
     if first == "-opt":
         from .opt import command_opt
 
-        sys.exit(command_opt(args[1:]))
+        sys.exit(command_opt(rest))
 
     # Config management
     if first == "-cfg":
         from .cli.config_cmd import run_cfg
 
-        code = run_cfg(args[1:])
+        code = run_cfg(rest)
         if code:
             raise SystemExit(code)
-        return
-
-    # Filelist
-    if first == "-filelist":
-        cmd_filelist(args[1:])
-        return
-
-    # Flow
-    if first == "-flow":
-        cmd_flow(args[1:])
-        return
-
-    # Reverse-update .hqprj from a -flow TCL
-    if first == "-sync_prj":
-        cmd_sync_prj(args[1:])
-        return
-
-    # Routing heatmap viewer JSON from routed XPN
-    if first == "-heatmap":
-        cmd_heatmap(args[1:])
-        return
-
-    # ChipEditor floorplan viewer from XPN
-    if first == "-floorplan":
-        cmd_floorplan(args[1:])
-        return
-
-    # rtviewer routing viewer from routed XPN
-    if first == "-routing":
-        cmd_routing(args[1:])
-        return
-
-    # Clock-domain SLICE FF location extraction
-    if first == "-ffloc":
-        cmd_ffloc(args[1:])
-        return
-
-    # Native device reports ('udev.*), no design needed
-    if first == "-udev":
-        cmd_udev(args[1:])
-        return
-
-    # Device
-    if first == "-get_device":
-        cmd_get_device(args[1:])
-        return
-
-    if first == "-set_device":
-        cmd_set_device(args[1:])
-        return
-
-    if first == "-get_pin_bank":
-        cmd_get_pin_bank(args[1:])
         return
 
     # IP generation
@@ -1586,67 +1460,16 @@ def _dispatch(args: list[str]) -> None:
 
         sys.exit(run_ipgen(hqip_arg, lang))
 
-    # Update all IP netlists for project
-    if first == "-update_ip":
-        cmd_update_ip(args[1:])
-        return
-
-    # Simlib
-    if first == "-simlib":
-        cmd_simlib(args[1:])
-        return
-
-    # HDL encryption
-    if first == "-encrypt":
-        from .encrypt import run_encrypt
-
-        run_encrypt(args[1:])
-        return
-
-    # Generate default .hqip from IP meta XML
-    if first == "-gen_hqip":
-        from .hqip_gen import run_gen_hqip
-
-        run_gen_hqip(args[1:])
-        return
-
-    # Cmd
-    if first == "-cmd":
-        cmd_launch_cmd(args[1:])
-        return
-
-    # Downloader
-    if first == "-dl":
-        cmd_dl(args[1:])
-        return
-
     # Downloader GUI, in-process (internal: spawned detached by -dl)
     if first == "-dl_gui":
         cmd_dl_gui()
-        return
-
-    # Cable
-    if first == "-cable":
-        cmd_cable(args[1:])
-        return
-
-    # HqInsight
-    if first == "-insight":
-        from .insight import run_insight
-
-        run_insight(args[1:])
         return
 
     # Main-flow report digest
     if first == "-status":
         from .report import run_report
 
-        run_report(["status", *args[1:]])
-        return
-    if first == "-report":
-        from .report import run_report
-
-        run_report(args[1:])
+        run_report(["status", *rest])
         return
 
     print(f"Error: unknown option: {first}")

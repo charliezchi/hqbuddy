@@ -445,6 +445,29 @@ def scan_all(config: dict) -> list[dict]:
     return [c for c in discover(config)["candidates"] if c.get("has_hqfpga")]
 
 
+def resolve_selected_version(
+    cfg: Optional[dict] = None,
+    *,
+    timeout: float = _SCAN_TIMEOUT_SECONDS,
+) -> Optional[dict]:
+    """Resolve only the selected installation version dict, or None.
+
+    A configured ``selected_path`` takes precedence over every discovered
+    candidate, so a valid fixed path is checked directly without scanning
+    other roots.  All other cases fall back to full selection.
+    """
+    if cfg is None:
+        cfg = config_mod.load_config()
+    fixed_path = cfg.get("selected_path")
+    if fixed_path:
+        candidates, error = _scan_root_bounded(fixed_path, "selected_path", timeout)
+        candidate = candidates[0] if candidates else None
+        if not error and candidate is not None and candidate.get("has_hqfpga"):
+            return candidate
+        return None
+    return resolve_selection(cfg, timeout=timeout).get("version")
+
+
 def get_selected_version(versions: list, selected_build: Optional[str]) -> Optional[dict]:
     """Compatibility selector without silent fallback when a fixed build is missing."""
     if selected_build:

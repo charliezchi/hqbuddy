@@ -18,6 +18,8 @@ import sys
 import tempfile
 import time
 
+from .utils import read_text
+
 BASE = r"C:\Users\XiST\Desktop\hqbuddy_test"
 
 _HQ_EXE = shutil.which("hqbuddy")
@@ -79,7 +81,7 @@ endmodule
     _run(["hqbuddy", "-add", rtl, hqprj], cwd=root)
     # template ships with an empty TOP_MODULE — point it at the counter
     lines = []
-    for ln in open(hqprj, encoding="utf-8", errors="replace"):
+    for ln in read_text(hqprj).splitlines():
         if ln.strip().startswith("TOP_MODULE="):
             ln = "TOP_MODULE=regmini_counter\n"
         lines.append(ln)
@@ -125,7 +127,8 @@ def run_offline() -> None:
     )
     hook_in = False
     if os.path.isfile(flow_tcl):
-        head = open(flow_tcl, encoding="gbk", errors="replace").read(4000)
+        with open(flow_tcl, encoding="gbk", errors="replace") as handle:
+            head = handle.read(4000)
         hook_in = "HQ.DEBUG.STEP.AfterRoute" in head
     ok = rc == 0 and os.path.isfile(flow_tcl) and hook_in
     results.append(
@@ -138,9 +141,7 @@ def run_offline() -> None:
     rc, out = _run(["hqbuddy", "-flow", hqprj, "-o", "reg_flow2.tcl"], cwd=work, timeout=600)
     fsm_in = False
     if os.path.isfile(flow_tcl2):
-        fsm_in = (
-            "fsm.set -encoding onehot" in open(flow_tcl2, encoding="gbk", errors="replace").read()
-        )
+        fsm_in = "fsm.set -encoding onehot" in read_text(flow_tcl2, encoding="gbk")
     ok = rc == 0 and fsm_in
     results.append(
         _check("synopt injected (fsm_encoding)", ok, "fsm.set found" if fsm_in else out[-120:])
@@ -177,17 +178,19 @@ def run_offline() -> None:
 
     # 10. -soc bin: Tiny_SoC firmware 4-lane split (bin_regen equivalent)
     fw = os.path.join(work, "fw_test.bin")
-    open(fw, "wb").write(bytes((i * 7 + 3) & 0xFF for i in range(1000)))
+    with open(fw, "wb") as handle:
+        handle.write(bytes((i * 7 + 3) & 0xFF for i in range(1000)))
     rc, out = _run(
         ["hqbuddy", "-soc", "bin", fw, "-o", os.path.join(work, "rom"), "--ram-size", "4096"]
     )
     lanes = [os.path.join(work, "rom", f"fw{k}.bin") for k in range(4)]
     ok = rc == 0 and all(os.path.isfile(p) for p in lanes)
     if ok:
-        fw_data = open(fw, "rb").read()
+        with open(fw, "rb") as handle:
+            fw_data = handle.read()
         fw_data += b"\x00" * (4096 - len(fw_data))
         for k in range(4):
-            bits = open(lanes[k]).read().split()
+            bits = read_text(lanes[k]).split()
             if len(bits) != 1024 or any(int(bits[w], 2) != fw_data[4 * w + k] for w in range(1024)):
                 ok = False
                 break

@@ -25,6 +25,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from threading import local
 
+from .utils import read_text
+
 
 def _pid_alive(pid: int) -> bool:
     try:
@@ -248,7 +250,7 @@ def play_svf(
             )
             sys.exit(1)
         try:
-            log_txt = open(log_path, "r", encoding="utf-8", errors="replace").read()
+            log_txt = read_text(log_path)
         except OSError:
             log_txt = ""
         _log(session, "svf.log", log_txt)

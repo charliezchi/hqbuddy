@@ -34,6 +34,7 @@ BUNDLED = [
     ("install_skill.py", "install_skill.py"),
     ("AGENTS.md", "AGENTS.md"),
     ("pyproject.toml", "pyproject.toml"),
+    ("requirements-dev.txt", "requirements-dev.txt"),
 ]
 
 TREES = ["hqbuddy", "templates", "skills", "reference", "tools", "hooks"]

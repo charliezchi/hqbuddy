@@ -19,6 +19,7 @@ import sys
 from . import device as device_mod
 from . import launcher
 from .simlib import _check_vsim
+from .utils import read_text
 
 
 def _xist_lib_flags(xpn: str, family: str | None) -> str:
@@ -35,7 +36,7 @@ def _xist_lib_flags(xpn: str, family: str | None) -> str:
             print(f"Error: unknown --family {family} (available: seal|sealion|shark)")
             sys.exit(1)
         return f"-L {libs[fam]}"
-    txt = open(xpn, encoding="utf-8", errors="replace").read()
+    txt = read_text(xpn)
     m = re.search(r"device\s+(\S+);", txt)
     if m:
         fam = device_mod.get_family_for_device(m.group(1))
@@ -115,7 +116,7 @@ def _export_netlist_sdf(xpn: str, work: str) -> tuple:
 
 
 def _sdf_design_name(sdf: str) -> str:
-    for ln in open(sdf, encoding="utf-8", errors="replace"):
+    for ln in read_text(sdf).splitlines():
         m = re.search(r'\(DESIGN\s+"([^"]+)"\)', ln)
         if m:
             return m.group(1)
@@ -124,7 +125,7 @@ def _sdf_design_name(sdf: str) -> str:
 
 def _tb_dut_instance(tb_path: str, top: str) -> str | None:
     """Find the DUT instance name in the TB (the ` <top> <inst> (` line)."""
-    for ln in open(tb_path, encoding="utf-8", errors="replace"):
+    for ln in read_text(tb_path).splitlines():
         m = re.search(r"\b" + re.escape(top) + r"\s+(\w+)\s*\(", ln)
         if m and m.group(1) != top:
             return m.group(1)
@@ -247,27 +248,21 @@ def run_gatesim(args: list) -> None:
     print("")
     print("Running: vsim -c -do run_gatesim.do")
     log_path = os.path.join(work, "gatesim.log")
-    try:
-        proc = subprocess.Popen(
-            [vsim_path, "-c", "-do", do_path],
-            cwd=work,
-            stdout=open(log_path, "w", encoding="utf-8", errors="replace"),
-            stderr=subprocess.STDOUT,
-        )
-        proc.wait(timeout=3600)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        print("Error: vsim simulation timed out (3600s)--terminated.")
-        sys.exit(1)
-    finally:
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log_handle:
         try:
-            f = open(log_path, "r", encoding="utf-8", errors="replace")
-        except OSError:
-            f = None
-        if f:
-            f.close()
+            proc = subprocess.Popen(
+                [vsim_path, "-c", "-do", do_path],
+                cwd=work,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+            )
+            proc.wait(timeout=3600)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            print("Error: vsim simulation timed out (3600s)--terminated.")
+            sys.exit(1)
 
-    log = open(log_path, encoding="utf-8", errors="replace").read()
+    log = read_text(log_path)
     sdf_errs = re.findall(r"(\d+)\s+SDF error", log, re.I)
     annot = re.findall(r" SDF annotated (\d+) instance", log, re.I) or re.findall(
         r"annotated (\d+)", log, re.I
