@@ -6,6 +6,8 @@
 
 ## 先查信号再构建
 
+Since 4.4.13 the default joint flow combines setup and hold reports from the same route into `final_ta.rpt`. For a cached build with missing hold results, use `hqbuddy -insight_x build --rebuild` and check both timing fields before programming.
+
 在唯一工程所在目录运行，或在命令末尾附加工程路径。以下路径和周期仅作示例，按 ls 的完整实例路径及实际时钟约束替换。只选同一采样域、具名连接的信号。接管仅限已确认可控制的完整子模块输入，避免复位、时钟和外部总线。
 
 ```powershell
@@ -63,6 +65,8 @@ Check the reported failure directory for `failure.txt`. Repeated IDs get separat
 ## Capture time and sample count (4.4.4)
 
 Use `summary.samples` for hardware depth and `offset` as a zero-based index. The alias export omits a bare end timestamp beyond that depth. The vendor raw file and generic VCD readers retain it. Limit older exports to the recorded sample count.
+
+The default joint core requests a full buffer. Even a condition that is already true can report overflow. The pointer is not a trigger index or elapsed cycle count. For a non-overflow capture, the dump reads the pointer count (at least one word), but the vendor writer can pad the trace to the configured depth with unknown values. Check `unknown_samples`, `at_offset` and the actual probe values before interpreting a trigger. A null `last` can be padding.
 
 Ticks in `-vcd` and `iter_vcd_samples` are file-local integers. Multiply by `raw_tick_fs` for raw or `vcd_tick_fs` for signals.vcd to compare in femtoseconds. Missing scales are null. With older summaries read each file's timescale. For a fractional scale such as 5.9999988ns, round each absolute raw tick times 5999998.8 to the nearest femtosecond. Using nominal `period_ns` or rounding the period first causes drift.
 

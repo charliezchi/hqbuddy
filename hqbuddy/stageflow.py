@@ -85,6 +85,20 @@ def _first_word(cmd: str) -> str:
     return cmd.strip().split(None, 1)[0] if cmd.strip() else ""
 
 
+def _joint_timing_report(count: str) -> str:
+    """Keep both vendor reports and publish one complete post-route report."""
+    return f"""ta.report -n {count} -o> final_setup.rpt
+ta.report -type hold -n {count} -o> final_hold.rpt
+set _hb_timing [open final_ta.rpt wb]
+foreach _hb_file {{final_setup.rpt final_hold.rpt}} {{
+    set _hb_part [open $_hb_file rb]
+    fcopy $_hb_part $_hb_timing
+    close $_hb_part
+    puts $_hb_timing ""
+}}
+close $_hb_timing"""
+
+
 def build_stage_tcl(
     flow_tcl: str,
     out_path: str,
@@ -126,6 +140,12 @@ def build_stage_tcl(
         elif current is None:
             preamble.append(cmd)
         else:
+            # The default final report contains setup only and is newer
+            # than the automatic slack report. Never borrow an older hold.
+            if current == "route" and post_route_check:
+                match = re.fullmatch(r"ta\.report\s+-n\s+(\d+)\s+-o>\s+final_ta\.rpt", cmd.strip())
+                if match:
+                    cmd = _joint_timing_report(match[1])
             stages[current].append(cmd)
 
     missing = [s for s in STAGE_ORDER if s not in stages]

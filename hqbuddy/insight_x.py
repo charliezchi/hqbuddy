@@ -740,6 +740,7 @@ def build_parser() -> Parser:
         epilog=(
             "Batch reads hold project and JTAG locks for the entire poll including delays. "
             "External cable.exe bypasses both locks. Do not mix with active sessions. "
+            "Use build --rebuild to regenerate setup and hold reports for older runs. "
             "Runtime uses the last programmed run. Use program --id RUN --allow-stale for source drift. "
             "For IO-only derivatives add --bin FILE --confirm-layout. Read polling: read --repeat 50 --interval-ms 200. "
             "Write checks readback before retrying nonzero cable exits. Timeouts never replay writes. "

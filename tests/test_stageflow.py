@@ -125,3 +125,25 @@ def test_cross_volume_output_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "stat", other_volume)
     with pytest.raises(OSError, match="same volume"):
         sf._check_destination(tmp_path, target)
+
+
+@pytest.mark.parametrize("joint", [True, False])
+def test_joint_route_reports_setup_and_hold(tmp_path, joint):
+    flow = tmp_path / "input.tcl"
+    out = tmp_path / "output.tcl"
+    flow.write_text(
+        "design.analyze\ndesign.pack\ndesign.place\n"
+        "ta.report -n 100 -o> pl_ta.rpt\ndesign.route\n"
+        "ta.report -n 42 -o> final_ta.rpt\ndesign.bitgen output.bin\n"
+    )
+    sf.build_stage_tcl(str(flow), str(out), None, post_route_check=joint)
+    script = out.read_text()
+    assert "ta.report -n 100 -o> pl_ta.rpt" in script
+    if joint:
+        assert "ta.report -n 42 -o> final_setup.rpt" in script
+        assert "ta.report -type hold -n 42 -o> final_hold.rpt" in script
+        assert "foreach _hb_file {final_setup.rpt final_hold.rpt}" in script
+        assert "open final_ta.rpt wb" in script
+    else:
+        assert "ta.report -n 42 -o> final_ta.rpt" in script
+        assert "final_hold.rpt" not in script

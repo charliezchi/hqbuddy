@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.12
+4.4.13
 
 Insight X 兼容性修复：`program --bin` 接受由同一工程 XPN 生成、仅省略封装引脚数后字母后缀的器件名（如 `7H676CI` → `7H676`）。显式后缀不同、速度等级或封装不符仍会拒绝。仍需 `--id` 和 `--confirm-layout`，文件头不能证明探针布局一致。VIO 写模板支持厂商全零掩码下的 TDI/TDO 镜像格式。升级后首次写入会自动重新验证旧模板，无需手动清理缓存。
 
@@ -150,6 +150,7 @@ hqbuddy -heatmap -no_open demo.xpn      :: 另有 -floorplan / -routing / -ffloc
 - Insight 分阶段构建的输出目录须与工作目录同卷，不能是工作目录本身或其上级。发布失败时查看 `failed_build_<id>*/failure.txt`，同名失败记录会分别保留。如果出现 `.publish_pending`，先确认没有构建仍在发布。回滚失败时保留现场，核对输出目录、`.build_prev` 和 `.publish_pending/previous` 中的位流与清单。确认恢复完成后再移走保护目录并重试，勿覆盖其他进程的产物。
   - `-insight -run` 按工程编码读取 GBK、UTF-8 和带 BOM 的 UTF-8 文件，核对厂商展开清单及源文件中能定位的双引号 include。仅已有 SDC/UPC 内容变化且插桩产物完整时，复用插桩并重新实现。增删约束或缺少插桩产物时重新插桩。清单未覆盖的宏展开或外部 IP 依赖变化时请先执行 `-insight -refresh`。
   - 普通 Insight 跟踪工程 `OUT_DIR`。Insight X 固定使用隔离输出目录，忽略原工程的 `OUT_DIR`。升级后旧指纹可能需要重新构建一次。
+  - Insight X 默认构建在同一次布线后分别生成 `final_setup.rpt` 和 `final_hold.rpt`，合并为 `final_ta.rpt`。若旧构建仅有 setup、`hold_met` 为空，使用 `-insight_x build --rebuild` 重新生成并核对两项时序。旧记录不会自动更新。
   - `-insight_x status --json` 的 `build` 优先指向上次下载的版本，`current_build` 是最新构建。源码或全局配置过期不再阻断已下载版本的读写与抓波。下载记录不能证明板上内容，操作前仍核对记录和硬件 ID。
   - `-insight_x read --repeat 50 --interval-ms 200 --json` 整批持有工程锁和 JTAG 锁，包括采样间隔、重试和回退等待。总耗时约为准备时间、49 次间隔（9.8 秒）与各次读取耗时之和。读取播放非零退出最多重试两次，超时最多补读一次。
   - 遇到存活的持锁进程立即报错，查看 `holder pid`、`command`、`started` 和 `held`，等该命令结束后重试。锁记录暂时不可读时最多等 3 秒。请勿删除活动锁。外部 `cable.exe` 和厂商 GUI 不遵守这些锁，同一板卡上不要与活动调试会话混用。
