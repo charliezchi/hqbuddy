@@ -227,3 +227,47 @@ def test_view_resources_opt_in(tmp_path):
     with pytest.raises(ValueError):
         query(data, a)
     assert not options(["view"]).resources
+
+
+def test_newest_timing_files_and_units(tmp_path):
+    old = tmp_path / "top_slack.rpt"
+    old.write_text(slack(VENDOR_SETUP, 20))
+    freq = tmp_path / "fmax.rpt"
+    freq.touch()
+    for path in (old, freq):
+        os.utime(path, (1, 1))
+    (tmp_path / "final_ta.rpt").write_text(slack(VENDOR_SETUP, -10))
+    (tmp_path / "pl_ta.rpt").write_text(
+        "# FMAX Summary\n########\nSlowest clock : c\nMinimum period : 2.5 ns\n"
+        "Maximum frequency : 0.4 GHz\nd : 500000 KHz\n"
+    )
+    d = report.report_digest(str(tmp_path), "top", n_paths=1)
+    assert d["status"]["setup"] == "FAIL" and d["paths"][0]["slack_ps"] == -10
+    assert d["fmax"][0]["fmax_mhz"] == "0.4 GHz"
+    assert [(r["frequency_mhz"], r["period_ps"]) for r in d["fmax"]] == [(400, 2500), (500, None)]
+
+
+def test_incomplete_paths_and_equal_inputs(tmp_path):
+    project = tmp_path / "a.hqprj"
+    project.write_text("TOP_MODULE=top\n")
+    f = tmp_path / "top_slack.rpt"
+    f.write_text("*******\n* Path 1\n*******\nSlack : 50 ps\nType : Setup\nFrom :\nTo : b\n")
+    for path in (f, project):
+        os.utime(path, (10, 10))
+    d = report.report_digest(str(tmp_path), "top", n_paths=1)
+    assert d["wns"] is None and not d["paths"] and d["incomplete_paths"] == 1
+    assert d["freshness"] == "unknown" and not d["changed_files"]
+    assert d["artifacts"]["slack"]["equal_mtime_inputs"] == [str(project)]
+
+
+def test_tied_roots_withhold_results(tmp_path):
+    roots = [tmp_path / "hq_tcl", tmp_path / "hq_run"]
+    for root, value in zip(roots, [25, -5]):
+        root.mkdir()
+        f = root / "top_slack.rpt"
+        f.write_text(slack(VENDOR_SETUP, value))
+        os.utime(f, (10, 10))
+    d = report.report_digest(str(tmp_path), "top", n_paths=1)
+    assert d["ambiguous_sources"] == list(map(str, roots))
+    assert d["status"]["setup"] == "UNKNOWN" and d["wns"] is None
+    assert not d["paths"] and not any(d["files"].values())

@@ -49,10 +49,8 @@ def _report_roots(work: str) -> list:
 
 def _find_report(work: str, names: list) -> Optional[str]:
     for root in _report_roots(work):
-        for name in names:
-            p = os.path.join(root, name)
-            if os.path.isfile(p):
-                return p
+        if path := _local(root, names):
+            return path
     return None
 
 
@@ -85,7 +83,7 @@ def _parse_fmax(work: str, *, exact=False) -> list:
     block = m.group(1)
     clk = re.search(r"Slowest clock\s*:\s*(\S+)", block)
     per = re.search(r"Minimum period\s*:\s*([\d.]+)\s*([pn]s)", block)
-    fmax = re.search(r"Maximum frequency\s*:\s*([\d.]+)\s*(MHz|GHz|kHz)", block)
+    fmax = re.search(r"Maximum frequency\s*:\s*([\d.]+)\s*(MHz|GHz|kHz)", block, re.I)
     if clk and fmax:
         out.append(
             {
@@ -126,9 +124,13 @@ def _parse_wns(work: str, top: Optional[str], *, exact=False) -> Optional[dict]:
     path = _local(work, candidates) if exact else _find_report(work, candidates)
     if not path:
         return None
+    return _worst(_slack_records(_read(path)), path)
+
+
+def _worst(records, path):
     worst: dict = {}
     count: dict = {}
-    for rec in _slack_records(_read(path)):
+    for rec in records:
         val, kind = rec["slack_ps"], rec["type"]
         cur = worst.get(kind)
         if cur is None or val < cur:
@@ -150,7 +152,9 @@ def _parse_wns(work: str, top: Optional[str], *, exact=False) -> Optional[dict]:
 
 def _parse_util(work: str, *, exact=False) -> Optional[dict]:
     for root in [work] if exact else _report_roots(work):
-        for name in ("res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt"):
+        names = ("res_place.rpt", "ratio.rpt", "res_pack.rpt", "res_rtl.rpt")
+        selected = _local(root, names) if exact else None
+        for name in ([os.path.basename(selected)] if selected else names):
             path = os.path.join(root, name)
             if not os.path.isfile(path):
                 continue
@@ -250,7 +254,7 @@ def _path_details(segment, scale):
     return details
 
 
-def _slack_records(txt: str, *, detail=False) -> list:
+def _slack_records(txt: str, *, detail=False, stats=None) -> list:
     """Parse path records from a slack report.  The tool echoes every path
     again under the [User Specified Path] section (R29), so identical records
     are deduplicated; from/to keep the full endpoint (leaf pin + bus index),
@@ -258,7 +262,9 @@ def _slack_records(txt: str, *, detail=False) -> list:
     records: list = []
     seen: set = set()
     blocks = re.split(r"\*{4,}\s*\*\s*(?:Path|" + _V_PATH + r")\s+(\d+)\s*\*{4,}", txt)
-    for seg in blocks[1:]:
+    for seg in blocks[2::2]:
+        if stats is not None:
+            stats["incomplete_paths"] += 1
         m_slack = re.search(r"Slack\s*:\s*(-?[\d.]+)\s*(ps|ns)", seg) or re.search(
             _V_SLACK + r"\s*[:" + _V_COLON + r"]\s*(-?[\d.]+)\s*(ps|ns)", seg
         )
@@ -271,11 +277,18 @@ def _slack_records(txt: str, *, detail=False) -> list:
         raw = (m_type.group(1) if m_type else "").split("(")[0].split(_V_LPAREN)[0].rstrip(":")
         ptype = _PATH_KIND_MAP.get(raw.title(), raw)
         m_from = re.search(
-            "(?:From|" + _V_FROM + "|" + _V_START + r")\s*[:" + _V_COLON + r"]\s*(.+)", seg, re.M
+            "(?:From|" + _V_FROM + "|" + _V_START + r")[ \t]*[:" + _V_COLON + r"][ \t]*(.*)",
+            seg,
+            re.M,
         )
-        m_to = re.search("(?:To|" + _V_TO + r")\s*[:" + _V_COLON + r"]\s*(.+)", seg, re.M)
+        m_to = re.search("(?:To|" + _V_TO + r")[ \t]*[:" + _V_COLON + r"][ \t]*(.*)", seg, re.M)
         frm = re.split(r"\s+\[", m_from.group(1))[0].strip() if m_from else "?"
         to = re.split(r"\s+\[", m_to.group(1))[0].strip() if m_to else "?"
+
+        if not ptype or frm in ("", "?") or to in ("", "?"):
+            continue
+        if stats is not None:
+            stats["incomplete_paths"] -= 1
 
         def clock(endpoint):
             m = (
@@ -328,7 +341,18 @@ def _extract_paths(work: str, top: Optional[str], n: int) -> list:
 
 
 def _local(root, names):
-    return next((str(Path(root) / name) for name in names if (Path(root) / name).is_file()), None)
+    paths = (Path(root) / name for name in names)
+    chosen = max(
+        (p for p in paths if p.is_file()), key=lambda p: p.stat().st_mtime_ns, default=None
+    )
+    return str(chosen) if chosen else None
+
+
+def _scaled(text, factors):
+    match = re.fullmatch(r"(\d+(?:\.\d*)?|\.\d+)\s*([a-z]+)", (text or "").lower())
+    if match and match[2] in factors:
+        return float(match[1]) * factors[match[2]]
+    return None
 
 
 def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> dict:
@@ -358,16 +382,27 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
             default=-1,
         )
 
-    root = max(roots, key=newest)
-    if newest(root) < 0:
-        root = Path(work)
-    files = {key: _local(root, options) for key, options in names.items()}
+    stamps = {r: newest(r) for r in roots}
+    latest = max(stamps.values())
+    tied = [r for r in roots if stamps[r] == latest and latest >= 0]
+    ambiguous = len(tied) > 1
+    root = tied[0] if len(tied) == 1 else Path(work)
+    files = {key: None if ambiguous else _local(root, options) for key, options in names.items()}
     fmax = [
-        {"clock": f["clock"], "fmax_mhz": f["fmax"], "min_period_ps": f["period"]}
-        for f in _parse_fmax(str(root), exact=True)
+        dict(
+            clock=f["clock"],
+            fmax_mhz=f["fmax"],
+            min_period_ps=f["period"],
+            frequency_mhz=_scaled(f["fmax"], {"ghz": 1000, "mhz": 1, "khz": 0.001}),
+            period_ps=_scaled(f["period"], {"ns": 1000, "ps": 1}),
+        )
+        for f in ([] if ambiguous else _parse_fmax(str(root), exact=True))
     ]
     wns = None
-    w = _parse_wns(str(root), top, exact=True)
+    timing_text = _read(files["slack"]) if files["slack"] else ""
+    stats = {"incomplete_paths": 0}
+    records = _slack_records(timing_text, detail=bool(n_paths), stats=stats)
+    w = _worst(records, files["slack"])
     if w:
         wns = {
             "setup_ps": w["wns_setup_ps"],
@@ -378,7 +413,7 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
             "src": w["src"],
         }
     util = None
-    u = _parse_util(str(root), exact=True)
+    u = None if ambiguous else _parse_util(str(root), exact=True)
     if u:
         util = {
             "src": u["src"],
@@ -397,14 +432,19 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
     import time
 
     meta = provenance(root, project, {k: files[k] for k in ("fmax", "slack", "util")})
-    meta["other_sources"] = [str(d) for d in roots if d != root and newest(d) >= 0]
-    bins = [
-        {
-            "file": os.path.basename(b),
-            "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(b))),
-        }
-        for b in sorted(list(root.glob("*.bin")) + list(root.glob("*.bit")))
-    ]
+    meta["ambiguous_sources"] = [str(r) for r in tied] if ambiguous else []
+    meta["other_sources"] = [str(d) for d in roots if d != root and stamps[d] >= 0]
+    bins = (
+        []
+        if ambiguous
+        else [
+            {
+                "file": os.path.basename(b),
+                "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(b))),
+            }
+            for b in sorted(list(root.glob("*.bin")) + list(root.glob("*.bit")))
+        ]
+    )
     result = {
         "project": work,
         "top": top,
@@ -415,11 +455,10 @@ def report_digest(work: str, top: Optional[str], *, project=None, n_paths=0) -> 
         "bits": bins,
         "status": status,
         **meta,
+        **stats,
     }
-    timing_text = _read(files["slack"]) if files["slack"] else ""
     result["constraint_scope"] = constraint_scope(project, timing_text)
     if n_paths:
-        records = _slack_records(timing_text, detail=True)
         result["paths"] = sorted(records, key=lambda p: p["slack_ps"])[:n_paths]
     return result
 
@@ -442,10 +481,10 @@ def report_diff(dir_a: str, dir_b: str) -> None:
         f" {'B: ' + os.path.basename(db['project'].rstrip(os.sep) or db['project']):>18s}  delta"
     )
     line("top", da["top"], db["top"])
-    fa = {f["clock"]: f["min_period_ps"] for f in da["fmax"]}
-    fb = {f["clock"]: f["min_period_ps"] for f in db["fmax"]}
+    fa = {f["clock"]: f["period_ps"] for f in da["fmax"]}
+    fb = {f["clock"]: f["period_ps"] for f in db["fmax"]}
     for clk in sorted(set(fa) | set(fb)):
-        line(f"min period ({clk})", fa.get(clk), fb.get(clk))
+        line(f"min period ps ({clk})", fa.get(clk), fb.get(clk))
     wa, wb = da["wns"], db["wns"]
     if wa and wb:
         line("WNS setup ps", wa["setup_ps"], wb["setup_ps"])
@@ -516,6 +555,13 @@ def print_scope(scope):
         print("Warning: Timing report does not cover cross-clock-domain paths")
 
 
+def _print_selection(data):
+    if data["ambiguous_sources"]:
+        print("Warning: Tied latest report directories: " + ", ".join(data["ambiguous_sources"]))
+    if data["incomplete_paths"]:
+        print("Warning: Incomplete timing paths skipped:", data["incomplete_paths"])
+
+
 def print_status(work, project, digest, as_json):
     fields = project["fields"] if project else {}
     device = None
@@ -533,6 +579,8 @@ def print_status(work, project, digest, as_json):
             "changed_files",
             "missing_inputs",
             "valid_for_current_design",
+            "ambiguous_sources",
+            "incomplete_paths",
             "constraint_scope",
             "bits",
         )
@@ -552,6 +600,7 @@ def print_status(work, project, digest, as_json):
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return
     print("Top", data["top"] or "-", "Device", device or "-")
+    _print_selection(data)
     print("Report", data["source"], data["freshness"])
     print(
         "Setup",
@@ -720,6 +769,7 @@ def run_report(args: list) -> None:
                     "changed_files",
                     "missing_inputs",
                     "artifacts",
+                    "ambiguous_sources",
                     "other_sources",
                     "fmax",
                     "files",
@@ -728,6 +778,7 @@ def run_report(args: list) -> None:
         print(json.dumps(d, ensure_ascii=False, indent=2))
         return
 
+    _print_selection(d)
     print(f"Report directory: {d['source']}")
     if d["freshness"] == "stale":
         print(

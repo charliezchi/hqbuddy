@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.8
+4.4.9
 
 Insight X 兼容性修复：`program --bin` 接受由同一工程 XPN 生成、仅省略封装引脚数后字母后缀的器件名（如 `7H676CI` → `7H676`）。显式后缀不同、速度等级或封装不符仍会拒绝。仍需 `--id` 和 `--confirm-layout`，文件头不能证明探针布局一致。VIO 写模板支持厂商全零掩码下的 TDI/TDO 镜像格式。升级后首次写入会自动重新验证旧模板，无需手动清理缓存。
 
@@ -88,6 +88,8 @@ hqbuddy -report demo.hqprj              :: 报告摘要；-report errors 定位�
 [reference/project.md](reference/project.md)、[reference/implementation.md](reference/implementation.md)、[reference/rtl-and-reports.md](reference/rtl-and-reports.md)。
 
 `-sync_prj` 可读取 UTF-8（含 BOM）和 GBK 脚本。带空格的路径请用花括号或双引号包裹，多文件建议逐条 `lappend`。重复标量键或 `OUT_DIR` 不是 `hq_run` 时拒绝写入。`-autosdc -period 8` 会请求打印约束，默认生成模式遇到工具失败、仅有警告或缺少有效时钟周期时保留原有 SDC。
+
+`-report` 按修改时间选择最新报告目录，再按类别取该目录内最新文件。目录并列时，`ambiguous_sources` 列出候选目录，时序返回 UNKNOWN，不拼接指标。输入与报告同一时间戳时，检查 `artifacts` 下的 `equal_mtime_inputs`，无法判断先后。缺少端点等必要字段的路径计入 `incomplete_paths`，不参与 WNS；有缺失时请核查原报告。多时钟比较用数值 `frequency_mhz` 和 `period_ps`，缺值为 null。旧字段 `fmax_mhz`、`min_period_ps` 保留带单位的字符串。
 
 ### IO Explorer 电气属性查询
 

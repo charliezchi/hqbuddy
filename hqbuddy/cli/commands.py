@@ -572,7 +572,9 @@ COMMANDS: list[dict[str, Any]] = [
         "hqbuddy -report [clocks|io|routing|errors] [<dir>|<.hqprj>] [-paths N] [--json] [--diff <dirB>]",
         options=[
             "clocks|io|routing|errors  Report category (default summary digits)",
-            "-paths N  Extract the N worst timing paths",
+            "-paths N  Extract the N worst complete timing paths",
+            "Check ambiguous_sources and incomplete_paths before using timing results.",
+            "Use frequency_mhz and period_ps for numeric clock comparisons.",
             "--diff <dirB>  Compare two report directories",
             "--json  Machine-readable single object",
         ],

@@ -61,12 +61,16 @@ def provenance(root, project, paths):
         stamp = Path(path).stat().st_mtime_ns
         newer = sorted(p for p, t in stamps.items() if t > stamp)
         changed.update(newer)
-        reports[key] = dict(mtime_ns=stamp, changed_files=newer)
+        equal = sorted(p for p, t in stamps.items() if t == stamp)
+        reports[key] = dict(mtime_ns=stamp, changed_files=newer, equal_mtime_inputs=equal)
     status = (
         "stale"
         if changed
         else "unknown"
-        if missing or not stamps or not reports
+        if missing
+        or not stamps
+        or not reports
+        or any(r["equal_mtime_inputs"] for r in reports.values())
         else "no_newer_inputs"
     )
     # Timestamps alone cannot prove that all artifacts share a build.
