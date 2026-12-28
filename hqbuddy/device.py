@@ -75,6 +75,49 @@ def _get_valid_devices() -> set[str]:
     return devices
 
 
+def _library_part_fields(part: str) -> dict[str, str] | None:
+    """Return project fields for an exact part name from the selected dv_list.xml."""
+    try:
+        root = _get_device_list_xml()
+    except SystemExit:
+        return None
+    for family in root.findall(".//family"):
+        order_parts = family.find("order_parts")
+        if order_parts is None:
+            continue
+        for entry in order_parts.findall("part"):
+            if entry.get("name") == part:
+                return {
+                    "FAMILY": family.get("name", "").upper(),
+                    "DIE": entry.get("die", ""),
+                    "PACKAGES": entry.get("pkg", ""),
+                    "SPEEDS": entry.get("spd", ""),
+                    "CONDITION": entry.get("cond", ""),
+                }
+    return None
+
+
+def part_fields(part: str) -> dict[str, str] | None:
+    """Resolve DIE/PACKAGES/SPEEDS/CONDITION fields for a device part.
+
+    Common DIE-SPEEDPACKAGE-CONDITION names parse without the tool. Other
+    valid names, including dv_list entries whose speed/condition are empty
+    such as SL2E-2V-32SY, are read from the installed device library.
+    """
+    normalized = normalize_part(part)
+    if not re.fullmatch(r"[A-Za-z0-9-]+", normalized):
+        return None
+    match = _DEVICE_PART_RE.fullmatch(normalized)
+    if match:
+        return {
+            "DIE": match["die"],
+            "PACKAGES": match["package"],
+            "SPEEDS": match["speed"],
+            "CONDITION": match["condition"],
+        }
+    return _library_part_fields(normalized)
+
+
 def get_family_for_device(device: str) -> str | None:
     """
     Look up the family name for a given device part number.
@@ -104,7 +147,8 @@ def get_device(hqprj_path: str) -> str:
     """
     Get the current device part from an .hqprj file.
 
-    The device part is composed as DIE-SPEEDPACKAGE-CONDITION.
+    The device part is composed as DIE-SPEEDPACKAGE-CONDITION. SPEEDS and
+    CONDITION may be empty for device parts that omit them in dv_list.xml.
 
     Args:
         hqprj_path: Path to the .hqprj file.
@@ -137,21 +181,19 @@ def get_device(hqprj_path: str) -> str:
             elif key == "CONDITION":
                 condition = value
 
-    if not all([die, speed, package, condition]):
-        missing = [
-            k
-            for k, v in {
-                "DIE": die,
-                "SPEEDS": speed,
-                "PACKAGES": package,
-                "CONDITION": condition,
-            }.items()
-            if not v
-        ]
+    missing = [
+        k
+        for k, v in {
+            "DIE": die,
+            "PACKAGES": package,
+        }.items()
+        if not v
+    ]
+    if missing:
         print(f"Error: missing device field(s) in .hqprj: {', '.join(missing)}")
         sys.exit(1)
 
-    return f"{die}-{speed}{package}{condition}"
+    return f"{die}-{speed or ''}{package}{condition or ''}"
 
 
 def _update_hqprj_device(
@@ -245,27 +287,24 @@ def set_device(hqprj_path: str, part: str, update_ip: bool = True) -> None:
         print(f"Error: file not found: {hqprj_path}")
         sys.exit(1)
 
-    # Validate part format: DIE-SPEEDPACKAGE-CONDITION
+    # Validate part format against the selected build's device list
     part = normalize_part(part)
-    match = _DEVICE_PART_RE.match(part)
-    if not match:
+    fields = part_fields(part)
+    if not fields:
         print("Error: device part must be in format DIE-SPEEDPACKAGE-CONDITION")
         print("  Example: SA5T-200-D0-7H676CI")
         sys.exit(1)
 
-    die = match.group("die")
-    speed = match.group("speed")
-    package = match.group("package")
-    condition = match.group("condition")
-
-    # Validate against selected build's device list
     valid_devices = _get_valid_devices()
     if part not in valid_devices:
         print(f"Error: invalid device part: {part}")
         sys.exit(1)
 
-    # Look up family and update .hqprj
-    family = get_family_for_device(part)
+    die = fields["DIE"]
+    speed = fields["SPEEDS"]
+    package = fields["PACKAGES"]
+    condition = fields["CONDITION"]
+    family = fields.get("FAMILY") or get_family_for_device(part)
     _update_hqprj_device(hqprj_path, part, die, speed, package, condition, family)
 
     # Update related .hqip files
@@ -337,11 +376,12 @@ def get_pin_bank(device_part: str, pin: str) -> None:
 
     from . import launcher
 
-    match = _DEVICE_PART_RE.match(device_part)
-    if not match:
+    part = normalize_part(device_part)
+    fields = part_fields(part)
+    if not fields:
         print(f"Error: invalid device part: {device_part}")
         sys.exit(1)
-    family = get_family_for_device(device_part)
+    family = fields.get("FAMILY") or get_family_for_device(part)
     if not family:
         print(f"Error: cannot determine family for device: {device_part}")
         sys.exit(1)
@@ -349,7 +389,7 @@ def get_pin_bank(device_part: str, pin: str) -> None:
     version = launcher.require_hqfpga_version()
     hqfpga_exe = version["hqfpga_path"]
 
-    tcl = f'dv.setup {family} {device_part}\nputs "BANK_RESULT: [dv.get_pin_bank {pin}]"\nexit\n'
+    tcl = f'dv.setup {family} {part}\nputs "BANK_RESULT: [dv.get_pin_bank {pin}]"\nexit\n'
     with tempfile.NamedTemporaryFile("w", suffix=".tcl", delete=False, encoding="gbk") as f:
         f.write(tcl)
         tcl_path = f.name
@@ -399,9 +439,11 @@ def get_pin_banks(device_part: str, pins: list[str]) -> dict[str, str | None]:
     uniq_pins = list(dict.fromkeys(pins))
     if not uniq_pins:
         raise ValueError("at least one pin is required")
-    if not _DEVICE_PART_RE.match(device_part):
+    part = normalize_part(device_part)
+    fields = part_fields(part)
+    if not fields:
         raise ValueError(f"invalid device part: {device_part}")
-    family = get_family_for_device(device_part)
+    family = fields.get("FAMILY") or get_family_for_device(part)
     if not family or not re.fullmatch(r"[A-Za-z0-9]+", family):
         raise ValueError(f"cannot determine family for device: {device_part}")
     for p in uniq_pins:
@@ -412,7 +454,7 @@ def get_pin_banks(device_part: str, pins: list[str]) -> dict[str, str | None]:
     hqfpga_exe = version["hqfpga_path"]
     tcl_pins = " ".join(uniq_pins)
     tcl = (
-        f"dv.setup {family} {device_part}\n"
+        f"dv.setup {family} {part}\n"
         f'foreach p {{{tcl_pins}}} {{ puts "BANK_ITEM $p [dv.get_pin_bank $p]" }}\n'
         "exit\n"
     )

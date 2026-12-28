@@ -189,11 +189,12 @@ def _resolve_device(opt: dict) -> tuple[str, str, str]:
         src = device.get_device(hqprj)
         note = f"current-directory project {os.path.basename(hqprj)}"
     part = device.normalize_part(src)
-    if not device._DEVICE_PART_RE.match(part):
+    fields = device.part_fields(part)
+    if not fields:
         print(f"Error: invalid device part: {part}")
         print("Format: DIE-SPEEDPACKAGE-CONDITION (e.g. SA5T-100-D0-7H676CI)")
         sys.exit(1)
-    family = device.get_family_for_device(part)
+    family = fields.get("FAMILY") or device.get_family_for_device(part)
     if not family:
         print(f"Error: device not found: {part}")
         print("Please use a valid device from 'hqbuddy -set_device'")
@@ -218,7 +219,10 @@ def _write_throwaway_project(path: str, part: str, family: str, top: str, source
     """Minimal .hqprj for loose sources, on the bundled template (same
     substitutions as -new_prj): hqprj2tcl then yields the fresh-project
     synthesis options and the device setup."""
-    m = device._DEVICE_PART_RE.match(part)
+    fields = device.part_fields(part)
+    if not fields:
+        print(f"Error: invalid device part: {part}")
+        sys.exit(1)
     tpl = os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "project.hqprj"
     )
@@ -228,10 +232,10 @@ def _write_throwaway_project(path: str, part: str, family: str, top: str, source
     repl = {
         "PROJ_NAME": f"ooc_{top}",
         "FAMILY": family,
-        "DIE": m.group("die"),
-        "PACKAGES": m.group("package"),
-        "SPEEDS": m.group("speed"),
-        "CONDITION": m.group("condition"),
+        "DIE": fields["DIE"],
+        "PACKAGES": fields["PACKAGES"],
+        "SPEEDS": fields["SPEEDS"],
+        "CONDITION": fields["CONDITION"],
         "TOP_MODULE": top,
     }
     out = []

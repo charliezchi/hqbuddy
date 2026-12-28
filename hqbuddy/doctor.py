@@ -399,7 +399,7 @@ def _check_upc_pins(
     spd = fields.get("SPEEDS", "")
     cond = fields.get("CONDITION", "")
     family = fields.get("FAMILY", "SEAL")
-    part_full = f"{die}-{spd}{pkg}{cond}" if (die and pkg and spd and cond) else None
+    part_full = f"{die}-{spd}{pkg}{cond}" if (die and pkg) else None
     pins: dict[str, str] = {}
     multi_ball_signals: set[str] = set()
     for p in file_pc:
@@ -477,7 +477,7 @@ def _check_upc_pins(
         return
     if not part_full:
         warns.append(
-            "UPC pin pre-check skipped: .hqprj lacks PACKAGES/SPEEDS/CONDITION; "
+            "UPC pin pre-check skipped: .hqprj lacks DIE or PACKAGES; "
             "cannot determine the full part number"
         )
         return

@@ -41,7 +41,7 @@ hqbuddy 是 HqFpga 的辅助工具集（Python 编写，发布为独立 `hqbuddy
 
 ## 工程文件（.hqprj）操作
 
-- `.hqprj` 是 INI 风格工程描述：器件（`FAMILY`/`DIE`/`PACKAGES`/`SPEEDS`/`CONDITION`）、`TOP_MODULE`、`FILE_SRC`（.v/.vh，各配一行 `FILE_TIME`）、`FILE_TC`（.sdc）、`FILE_PC`（.upc，各配 `FILE_TIME_CST`）
+- `.hqprj` 是 INI 风格工程描述：器件（`FAMILY`/`DIE`/`PACKAGES`/`SPEEDS`/`CONDITION`）、`TOP_MODULE`、`FILE_SRC`（.v/.vh，各配一行 `FILE_TIME`）、`FILE_TC`（.sdc）、`FILE_PC`（.upc，各配 `FILE_TIME_CST`）。器件型号以所选安装的 `dv_list.xml` 为准，速度或条件字段可为空（如 `SL2E-2V-32SY` 的 `SPEEDS`/`CONDITION`）
 - 3.56.0 起，Git 提交 hqbuddy.toml 和工程输入。首次迁移用 `-prj export [<.hqprj>]`，`-prj gitignore` 追加忽略规则（不动已跟踪文件）。新检出用 `-prj apply [<.toml>]` 重建，`-prj check` 官方读回。`-prj diff` 只读比较，保留 GUI 修改用 export，保留 Git 定义用 apply。定义一致时保留本机运行状态。
 - `hqbuddy -new_prj <name> [-device <part>]` — 从模板创建工程（无器件时交互选择）
 - `hqbuddy -add <files...> [<.hqprj>]` — 添加文件：`.v/.vh/.sv/.svh`→FILE_SRC，`.sdc`→FILE_TC，`.upc`→FILE_PC；支持 `.f` filelist；目标工程可显式指定，缺省探测 cwd

@@ -119,8 +119,11 @@ def _resolve_project(arg):
 def _project_meta(project):
     prj = parse_hqprj(project)
     part = ""
-    if prj["die"] and prj["fields"].get("SPEEDS") and prj["fields"].get("PACKAGES"):
-        part = f"{prj['die']}-{prj['fields'].get('SPEEDS')}{prj['fields'].get('PACKAGES')}{prj['fields'].get('CONDITION', '')}"
+    if prj["die"] and prj["fields"].get("PACKAGES"):
+        part = (
+            f"{prj['die']}-{prj['fields'].get('SPEEDS') or ''}"
+            f"{prj['fields'].get('PACKAGES')}{prj['fields'].get('CONDITION') or ''}"
+        )
     return {
         "project": os.path.abspath(project),
         "project_dir": os.path.dirname(os.path.abspath(project)),

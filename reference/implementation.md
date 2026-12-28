@@ -145,7 +145,7 @@ hqbuddy -sync_prj script/run_hqprj.tcl prj/selftest.hqprj
 hqbuddy -sync_prj prj/selftest.hqprj                     # 只给工程：TCL 取 hq_tcl/run_hqprj.tcl
 ```
 
-**语义**：只更新 TCL 实际表达的设置，逐键输出 `[SET]` 变更报告，其余键原样保留；结尾重建 FILE_TIME/FILE_TIME_CST。器件名按 `DIE-速度+封装+温度` 拆回 DIE/SPEEDS/PACKAGES/CONDITION，多条 SDC/UPC 按 `{...}` 列表展开。RTL_11、MAP_1..4、PLACE_2..6、ROUTE_2..4、BGEN_13 等 hqprj2tcl 从不导出的键不在同步范围。已验证 round-trip：`hqprj2tcl` → `-sync_prj` → 再 `hqprj2tcl` 与原 TCL 逐行一致。
+**语义**：只更新 TCL 实际表达的设置，逐键输出 `[SET]` 变更报告，其余键原样保留；结尾重建 FILE_TIME/FILE_TIME_CST。器件名按所选安装 `dv_list.xml` 的字段拆回 DIE/SPEEDS/PACKAGES/CONDITION（兼容速度或条件为空的型号，常见格式可离线拆分），多条 SDC/UPC 按 `{...}` 列表展开。RTL_11、MAP_1..4、PLACE_2..6、ROUTE_2..4、BGEN_13 等 hqprj2tcl 从不导出的键不在同步范围。已验证 round-trip：`hqprj2tcl` → `-sync_prj` → 再 `hqprj2tcl` 与原 TCL 逐行一致。
 
 典型工作流　`hqbuddy -native route` → `hqbuddy -xpn -no_open` → `hqbuddy -heatmap hq_xpn/demo.xpn`。布局和布线查看器也可显式传入该文件。
 

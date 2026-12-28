@@ -14,7 +14,7 @@ from io import StringIO
 from pathlib import Path
 
 from . import projectedit, projectfile
-from .device import _DEVICE_PART_RE
+from .device import part_fields
 
 
 def _tcl_words(s: str, *, strict: bool = False) -> list[str]:
@@ -229,12 +229,10 @@ def parse_tcl(tcl_path: str, *, work_dir: Path | None = None) -> dict:
                 fam = resolve(args[0])
                 name = resolve(args[1])
                 updates["FAMILY"] = fam
-                m = _DEVICE_PART_RE.match(name)
-                if m:
-                    updates["DIE"] = m.group("die")
-                    updates["SPEEDS"] = m.group("speed")
-                    updates["PACKAGES"] = m.group("package")
-                    updates["CONDITION"] = m.group("condition")
+                fields = part_fields(name)
+                if fields:
+                    for key in ("DIE", "SPEEDS", "PACKAGES", "CONDITION"):
+                        updates[key] = fields[key]
                 else:
                     warnings.append(f"dv.setup: cannot split device name: {name}")
                 continue
@@ -336,12 +334,10 @@ def parse_tcl(tcl_path: str, *, work_dir: Path | None = None) -> dict:
     if sv("DEV_FAMILY"):
         updates.setdefault("FAMILY", sv("DEV_FAMILY"))
     if sv("DEV_NAME") and "DIE" not in updates:
-        m = _DEVICE_PART_RE.match(sv("DEV_NAME"))
-        if m:
-            updates["DIE"] = m.group("die")
-            updates["SPEEDS"] = m.group("speed")
-            updates["PACKAGES"] = m.group("package")
-            updates["CONDITION"] = m.group("condition")
+        fields = part_fields(sv("DEV_NAME"))
+        if fields:
+            for key in ("DIE", "SPEEDS", "PACKAGES", "CONDITION"):
+                updates[key] = fields[key]
         else:
             warnings.append(f"set DEV_NAME: cannot split device name: {sv('DEV_NAME')}")
     if sv("TOP_MODULE"):

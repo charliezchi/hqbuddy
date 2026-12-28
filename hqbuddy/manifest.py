@@ -63,7 +63,7 @@ def render(path, lines):
         "Configuration supports only hqui_project_3.0 and OUT_DIR=hq_run",
     )
     defaults = edit.scalars(pf.read_lines(edit.TEMPLATE))
-    part = cfg["DIE"] + "-" + cfg["SPEEDS"] + cfg["PACKAGES"] + cfg["CONDITION"]
+    part = f"{cfg['DIE']}-{cfg.get('SPEEDS', '')}{cfg['PACKAGES']}{cfg.get('CONDITION', '')}"
     name = edit.valid_name(cfg["PROJ_NAME"])
     out = ["schema = 1", "", "[project]", "name = " + quote(name)]
     if path.name != name + ".hqprj":

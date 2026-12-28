@@ -5,9 +5,9 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.14
+4.4.15
 
-工程路径与文件读取优化：配置了有效 `selected_path` 时，常规命令（如 `-root`、器件查询、SoC 工具解析）只校验该固定目录，不再扫描其他安装根；`-cfg show`/`-cfg scan` 仍列出完整候选。文件读取统一使用显式编码并确保句柄关闭，位流校验与 Insight 自检改为分块或流式计算 SHA-256 与 VCD，降低大文件内存占用。`-doctor` 检查项与命令派发代码已拆分整理，输出与返回码不变；新增 `requirements-dev.txt` 与 pytest 配置。
+冻结 EXE 现在会收集全部 `hqbuddy` 子模块，修复 4.4.14 中 `-io`、`-doctor`、`-vcd` 等 20 个按需导入命令的 `ModuleNotFoundError`。器件解析会从所选安装的 `dv_list.xml` 读取器件字段，支持速度或条件字段为空的有效型号（如 `SL2E-2V-32SY`），覆盖 `-new_prj`、`-set_device`、`-xpn` 导出、`-ooc`、`-doctor`、`-sync_prj` 及相关状态输出。
 
 ## Agent 波形调试
 

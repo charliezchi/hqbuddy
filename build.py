@@ -85,6 +85,23 @@ def _run(cmd, **kwargs):
     return subprocess.run(cmd, cwd=SCRIPT_DIR, **kwargs)
 
 
+def _pyinstaller_command(entry_file: str, sep: str) -> list[str]:
+    """Build the PyInstaller command, collecting modules loaded by the dispatch table."""
+    return [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--onefile",
+        "--name",
+        "hqbuddy",
+        "--collect-submodules",
+        "hqbuddy",
+        "--add-data",
+        f"templates{sep}templates",
+        entry_file,
+    ]
+
+
 def build():
     info("========================================")
     info("  Building hqbuddy.exe")
@@ -128,17 +145,7 @@ def build():
     print()
     print("Building hqbuddy.exe...")
     sep = ";" if os.name == "nt" else ":"
-    cmd = [
-        sys.executable,
-        "-m",
-        "PyInstaller",
-        "--onefile",
-        "--name",
-        "hqbuddy",
-        "--add-data",
-        f"templates{sep}templates",
-        entry_file,
-    ]
+    cmd = _pyinstaller_command(entry_file, sep)
     r = _run(cmd)
     if r.returncode != 0:
         print()

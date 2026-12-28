@@ -55,16 +55,16 @@ def update(lines, values):
 
 def device_fields(part):
     part = device.normalize_part(part)
-    match = device._DEVICE_PART_RE.fullmatch(part)
-    require(match, f"Invalid device part: {part}")
-    family = device.get_family_for_device(part)
+    fields = device.part_fields(part)
+    require(fields, f"Invalid device part: {part}")
+    family = fields.get("FAMILY") or device.get_family_for_device(part)
     require(family, f"The currently installed device library does not contain: {part}")
     return dict(
         FAMILY=family,
-        DIE=match["die"],
-        PACKAGES=match["package"],
-        SPEEDS=match["speed"],
-        CONDITION=match["condition"],
+        DIE=fields["DIE"],
+        PACKAGES=fields["PACKAGES"],
+        SPEEDS=fields["SPEEDS"],
+        CONDITION=fields["CONDITION"],
     )
 
 

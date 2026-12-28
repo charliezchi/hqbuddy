@@ -619,11 +619,13 @@ def _print_selection(data):
 def print_status(work, project, digest, as_json):
     fields = project["fields"] if project else {}
     device = None
-    if all(
-        fields.get(k) not in (None, "", "NONE", "undefined")
-        for k in ("DIE", "SPEEDS", "PACKAGES", "CONDITION")
-    ):
-        device = "{DIE}-{SPEEDS}{PACKAGES}{CONDITION}".format(**fields)
+    if fields.get("DIE") and fields.get("PACKAGES"):
+        device = "{DIE}-{SPEEDS}{PACKAGES}{CONDITION}".format(
+            DIE=fields["DIE"],
+            SPEEDS=fields.get("SPEEDS", ""),
+            PACKAGES=fields["PACKAGES"],
+            CONDITION=fields.get("CONDITION", ""),
+        )
     data = {
         k: digest[k]
         for k in (

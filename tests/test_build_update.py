@@ -8,6 +8,13 @@ import build
 from hqbuddy import __main__ as cli
 
 
+def test_pyinstaller_collects_dynamic_command_modules():
+    cmd = build._pyinstaller_command("entry.py", ";")
+    assert cmd[cmd.index("--collect-submodules") + 1] == "hqbuddy"
+    assert cmd[cmd.index("--add-data") + 1] == "templates;templates"
+    assert cmd[-1] == "entry.py"
+
+
 def test_publish_latest(tmp_path, monkeypatch):
     source = tmp_path / "source"
     target = tmp_path / "hqbuddy.exe"
