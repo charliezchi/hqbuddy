@@ -478,12 +478,13 @@ def trigger(session, spec, expr):
 
 def describe_capture(path, spec):
     # Retain vendor VCD alongside a VCD with stable aliases for automation.
+    # HQWave indexes samples by integer tick, so keep timestamps as sample
+    # indices and record the real sample period in metadata.
     labels = {p["port"]: p for p in spec["probes"]}
     seen, codes, latest, counts, unknown = set(), {}, {}, {}, {}
     values = {}
     samples = 0
-    raw_tick_fs = tick_fs = None
-    scale = None
+    raw_tick_fs = None
     trailing = None
     target = path.with_name("signals.vcd")
     with path.open(encoding="utf8") as src, target.open("w", encoding="utf8") as out:
@@ -495,13 +496,15 @@ def describe_capture(path, spec):
                 unit = {"s": 15, "ms": 12, "us": 9, "ns": 6, "ps": 3, "fs": 0}[period[2]]
                 period_fs = Decimal("".join(period[1].split())) * 10**unit
                 require(period_fs >= 1, "VCD period is below one femtosecond.")
-                raw_tick_fs = tick_fs = float(period_fs)
-                if "." in period[1]:
-                    scale = period_fs
-                    tick_fs = 1
-                    line = "$timescale 1 fs $end\n"
-            elif scale and re.fullmatch(r"#\d+\s*", line):
-                line = f"#{round(int(line[1:]) * scale)}\n"
+                raw_tick_fs = float(period_fs)
+                amount = "".join(period[1].split())
+                supported = period[2] in ("s", "ms", "us", "ns", "ps")
+                if amount not in ("1", "10", "100") or not supported:
+                    out_unit = period[2] if supported else "ns"
+                    line = f"$timescale 1 {out_unit} $end\n"
+                out.write(line)
+                out.write(f"$comment hqbuddy raw_tick_fs={raw_tick_fs!r} $end\n")
+                continue
             cols = line.split()
             # The vendor may append a bare end time after the last hardware sample.
             if trailing is not None:
@@ -548,7 +551,7 @@ def describe_capture(path, spec):
     return dict(
         vcd=str(target),
         raw_tick_fs=raw_tick_fs,
-        vcd_tick_fs=tick_fs,
+        vcd_tick_fs=raw_tick_fs,
         last=latest,
         at_offset=values,
         changes=counts,

@@ -5,9 +5,9 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.15
+4.4.16
 
-冻结 EXE 现在会收集全部 `hqbuddy` 子模块，修复 4.4.14 中 `-io`、`-doctor`、`-vcd` 等 20 个按需导入命令的 `ModuleNotFoundError`。器件解析会从所选安装的 `dv_list.xml` 读取器件字段，支持速度或条件字段为空的有效型号（如 `SL2E-2V-32SY`），覆盖 `-new_prj`、`-set_device`、`-xpn` 导出、`-ooc`、`-doctor`、`-sync_prj` 及相关状态输出。
+`hqbuddy -wave` 现可正常打开 Insight X 导出的 `signals.vcd`：导出保留整数采样 tick 索引与标准 `$timescale`，并把真实采样周期写入 `summary.json` 及 VCD 注释；打开旧版 `1 fs` 放大时间戳文件时自动归一化为连续采样索引并恢复状态栏步长，修复 HQWave 报错与波形平线。请求的 VCD 全部加载失败时 `-wave` 以非零退出码报错，不再假报成功。
 
 ## Agent 波形调试
 
@@ -21,7 +21,7 @@ hqbuddy -vcd sim.vcd --at 120 --signals data,state
 
 默认返回首个匹配采样点及前后各 4 个采样点。时间为原始 tick，单位见 timescale。指定时钟时在已知的 0 到 1 跳变处采样，默认取该时间戳结束值，加 `--pre` 取沿前值，行内 tick 仍标记上升沿时刻。无时钟时按时间戳采样。未匹配返回 `matched=false`，参数或文件错误返回退出码 2。详见 `hqbuddy -h vcd`。
 
-Insight X 抓波的 `summary.json` 中，`offset` 是从 0 开始的样本索引，`period_ns` 是配置周期。跨文件对时请分别用原始文件的 tick 乘 `raw_tick_fs`、`signals.vcd` 的 tick 乘 `vcd_tick_fs`，统一到飞秒。刻度缺失时字段为 null。例：原始刻度 `5.9999988ns` 下的 tick 128 对应导出刻度 `1fs` 下的 tick 767999846。新版导出会忽略采样深度之后的末尾空时间戳，原始文件和通用解析器仍保留它。厂商 `gtkwave_0.tcl` 的标记和缩放可能偏移，请结合 `marker`、`offset` 和 `trigger_event` 判断。
+Insight X 抓波的 `summary.json` 中，`offset` 是从 0 开始的样本索引，`period_ns` 是配置周期。跨文件对时请分别用原始文件的 tick 乘 `raw_tick_fs`、`signals.vcd` 的 tick 乘 `vcd_tick_fs`，统一到飞秒；刻度缺失时字段为 null。新版导出与原始文件一样保留整数采样 tick 索引，`signals.vcd` 使用标准 `$timescale` 并用注释记录真实采样周期（`vcd_tick_fs` 等于 `raw_tick_fs`），例：原始刻度 `5.9999988ns` 下两侧 tick 128 都对应 767999846 fs。旧版导出可能使用 `1 fs` 刻度并把时间戳放大为飞秒值，`-wave` 打开时会自动归一化为连续采样索引并按 `raw_tick_fs` 或表头恢复显示步长；通用解析仍按各文件 tick 乘对应字段换算。导出会忽略采样深度之后的末尾空时间戳，原始文件和通用解析器仍保留它。厂商 `gtkwave_0.tcl` 的标记和缩放可能偏移，请结合 `marker`、`offset` 和 `trigger_event` 判断。
 
 ## 快速开始
 

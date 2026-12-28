@@ -455,21 +455,25 @@ def test_fractional_capture_preserves_raw_and_aliases(tmp_path):
     )
     raw.write_text(text)
     spec = dict(position=1, probes=[dict(port="probe0", alias="data", width=2)])
-    path = Path(x.describe_capture(raw, spec)["vcd"])
+    result = x.describe_capture(raw, spec)
+    path = Path(result["vcd"])
     assert raw.read_text() == text
-    assert path.read_text().startswith("$timescale 1 fs $end")
+    assert result["raw_tick_fs"] == result["vcd_tick_fs"] == pytest.approx(4285700.204)
+    assert path.read_text().startswith(
+        "$timescale 1 ns $end\n$comment hqbuddy raw_tick_fs=4285700.204 $end\n"
+    )
     assert list(iter_vcd_samples(path, ["data"])) == [
         (0, {"data": "00"}),
-        (4285700, {"data": "11"}),
-        (42857002, {"data": "xx"}),
+        (1, {"data": "11"}),
+        (10, {"data": "xx"}),
     ]
 
 
 @pytest.mark.parametrize(
-    "scale,raw_fs,vcd_fs,tick",
-    [("5 .9999988ns", 5999998.8, 1, 5999999), ("10 ps", 10000, 10000, 1)],
+    "scale,tick_fs",
+    [("5 .9999988ns", 5999998.8), ("10 ps", 10000)],
 )
-def test_capture_end_time_is_not_a_sample(tmp_path, scale, raw_fs, vcd_fs, tick):
+def test_capture_end_time_is_not_a_sample(tmp_path, scale, tick_fs):
     from hqbuddy.vcd import iter_vcd_samples
 
     raw = tmp_path / "raw.vcd"
@@ -480,12 +484,15 @@ def test_capture_end_time_is_not_a_sample(tmp_path, scale, raw_fs, vcd_fs, tick)
     raw.write_text(text)
     spec = dict(depth=2, position=1, probes=[dict(port="probe0", alias="data", width=1)])
     result = x.describe_capture(raw, spec)
-    assert (result["raw_tick_fs"], result["vcd_tick_fs"]) == (raw_fs, vcd_fs)
+    assert (result["raw_tick_fs"], result["vcd_tick_fs"]) == (
+        pytest.approx(tick_fs),
+        pytest.approx(tick_fs),
+    )
     assert raw.read_text() == text
     assert len(list(iter_vcd_samples(raw, ["top/probe0"]))) == 3
     assert list(iter_vcd_samples(result["vcd"], ["data"])) == [
         (0, {"data": "0"}),
-        (tick, {"data": "1"}),
+        (1, {"data": "1"}),
     ]
     raw.write_text(text + "0!\n")
     result = x.describe_capture(raw, spec)

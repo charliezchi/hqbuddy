@@ -34,24 +34,93 @@ def title_for(src):
     return src.name
 
 
+_UNIT_FS = {"s": 1e15, "ms": 1e12, "us": 1e9, "ns": 1e6, "ps": 1e3, "fs": 1.0}
+_TICK_COMMENT = re.compile(
+    rb"\$comment\b[^\n]*?hqbuddy\s+raw_tick_fs\s*=\s*([0-9]+(?:\.[0-9]+)?)[^\n]*?\$end"
+)
+
+
+def _period_from_fs(tick_fs):
+    if tick_fs >= _UNIT_FS["s"]:
+        return tick_fs / _UNIT_FS["s"], "s"
+    for name in ("ms", "us", "ns", "ps"):
+        if tick_fs >= _UNIT_FS[name]:
+            return tick_fs / _UNIT_FS[name], name
+    return tick_fs, "fs"
+
+
+def _meta_tick_fs(src, header):
+    summary = src.with_name("summary.json")
+    if summary.exists():
+        try:
+            info = json.loads(summary.read_text(encoding="utf-8-sig"))
+            value = info.get("raw_tick_fs") if isinstance(info, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                return float(value)
+        except (OSError, ValueError, AttributeError):
+            pass
+    comment = _TICK_COMMENT.search(header)
+    if comment:
+        try:
+            value = float(comment[1])
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+    return None
+
+
 def prepare(src, target):
-    # HQWave indexes samples by integer tick and rejects e.g. 40 ns.
+    # HQWave indexes samples by integer tick and rejects e.g. 40 ns or fs.
     data = src.read_bytes()
     header, sep, body = data.partition(b"$enddefinitions")
     if not sep or b"$var" not in header or not re.search(rb"(?m)^#\d+", body):
         raise ValueError("VCD is missing signal declarations or timestamps")
     scale = re.search(rb"\$timescale\b(.*?\$end)", header, re.S)
     period, unit = 1.0, "tick"
+    header_tick_fs = None
     clean_standard = False
     if scale:
         body_txt = re.sub(rb"\$end$", b"", scale[1].strip()).decode("ascii", "ignore")
         m_num = re.fullmatch(r"\s*([0-9.\s]+?)\s*([A-Za-z]+)\s*", body_txt)
-        if m_num and m_num.group(2).lower() in ("s", "ms", "us", "ns", "ps", "fs"):
+        if m_num and m_num.group(2).lower() in _UNIT_FS:
             period = float(m_num.group(1).replace(" ", ""))
             unit = m_num.group(2).lower()
-            clean_standard = bool(re.fullmatch(r"(1|10|100)\s*(s|ms|us|ns|ps|fs)", body_txt.strip()))
+            if period > 0:
+                header_tick_fs = period * _UNIT_FS[unit]
+            clean_standard = unit != "fs" and bool(
+                re.fullmatch(r"(1|10|100)\s*(s|ms|us|ns|ps)", body_txt.strip())
+            )
     if period <= 0:
         raise ValueError("VCD time unit must be positive")
+    stamps = [int(m.group(1)) for m in re.finditer(rb"(?m)^#([0-9]+)", body)]
+    compact = unit == "fs"
+    if not compact and stamps:
+        if max(stamps) > 2147483647:
+            compact = True
+        elif len(stamps) >= 4:
+            deltas = [b - a for a, b in zip(stamps, stamps[1:])]
+            low, high = min(deltas), max(deltas)
+            if low >= 1000 and high - low <= max(1, low // 1000):
+                compact = True
+    tick_fs = _meta_tick_fs(src, header)
+    if compact:
+        remap = {}
+
+        def renumber(match):
+            stamp = int(match.group(1))
+            if stamp not in remap:
+                remap[stamp] = len(remap)
+            return b"#" + str(remap[stamp]).encode("ascii")
+
+        body = re.sub(rb"(?m)^#([0-9]+)", renumber, body)
+        if tick_fs is None and header_tick_fs:
+            if len(stamps) >= 2 and stamps[-1] > stamps[0]:
+                tick_fs = header_tick_fs * (stamps[-1] - stamps[0]) / (len(stamps) - 1)
+            else:
+                tick_fs = header_tick_fs
+    if tick_fs is not None and tick_fs > 0:
+        period, unit = _period_from_fs(tick_fs)
     if not clean_standard:
         header = (
             header[: scale.start()] + b"$timescale 1 ns $end" + header[scale.end() :]
@@ -78,6 +147,53 @@ def prepare(src, target):
     with target.open("wb") as output:
         output.writelines((header, sep, body))
     return period, unit, marker, label
+
+
+def load_initial(loader, files):
+    loaded = []
+    failures = []
+    for file in files:
+        path = Path(file)
+        try:
+            loader(path)
+        except BaseException as exc:
+            failures.append((path, exc))
+        else:
+            loaded.append(str(path))
+    if files and not loaded:
+        raise failures[0][1]
+    return loaded, failures
+
+
+def finish_display_ticks(src, target):
+    """Append the bare end tick HQWave uses for its time length."""
+    data = target.read_bytes()
+    header, sep, body = data.partition(b"$enddefinitions")
+    if not sep:
+        return
+    has_meta = b"hqbuddy raw_tick_fs=" in header
+    if not has_meta:
+        summary = src.with_name("summary.json")
+        if summary.exists():
+            try:
+                info = json.loads(summary.read_text(encoding="utf-8-sig"))
+                value = info.get("raw_tick_fs") if isinstance(info, dict) else None
+                has_meta = (
+                    isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+                )
+            except (OSError, ValueError, AttributeError):
+                pass
+    if not has_meta:
+        return
+    stamps = [int(m.group(1)) for m in re.finditer(rb"(?m)^#([0-9]+)", body)]
+    if not stamps or stamps != list(range(len(stamps))):
+        return
+    matches = list(re.finditer(rb"(?m)^#[0-9]+[^\n]*(?:\n|$)", body))
+    if not matches or not body[matches[-1].end() :].strip():
+        return
+    if not body.endswith(b"\n"):
+        body += b"\n"
+    target.write_bytes(header + sep + body + b"#" + str(len(stamps)).encode() + b"\n")
 
 
 def preload_new_rtl_data():
@@ -257,6 +373,7 @@ def main(opts):
             try:
                 title = title_for(src)
                 meta = prepare(src, target)
+                finish_display_ticks(src, target)
                 if pane.layout_file.is_file():
                     shutil.copyfile(str(pane.layout_file), str(pane.auto))
                 pane.manager = HqWaveManager(
@@ -311,8 +428,7 @@ def main(opts):
     window = Viewer()
     if not opts["files"] and not opts["pick"]:
         opts["files"] = recent(Path(opts["root"]), opts["patterns"])[:1]
-    for file in opts["files"]:
-        window.load(Path(file), strict=False)
+    loaded, _ = load_initial(lambda path: window.load(path, strict=True), opts["files"])
     window.show()
     if not opts["files"]:
         QTimer.singleShot(0, window.pick)
@@ -320,7 +436,7 @@ def main(opts):
     def notify():
         ready = Path(opts["ready"])
         pending = ready.with_suffix(".tmp")
-        pending.write_text(json.dumps([str(f) for f in opts["files"]]), encoding="utf8")
+        pending.write_text(json.dumps(loaded), encoding="utf8")
         pending.replace(ready)
 
     QTimer.singleShot(0, notify)

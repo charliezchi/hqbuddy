@@ -119,6 +119,7 @@ def launch(version, options):
 
 HELP_TEXT = """Usage: hqbuddy -wave [--pick] [project.hqprj | directory | file.vcd ...]
 Opens the latest waveform by default; --pick selects files manually. Multiple VCD files can be opened at once.
+Exits non-zero when none of the requested files can be opened.
 Window shortcuts    Ctrl+O Add file    Ctrl+L Open latest    F5 Reload    Ctrl+W Close current tab"""
 
 
@@ -146,4 +147,6 @@ def run(args):
         opened = launch(launcher.require_hqfpga_version(), options)
     except (ValueError, OSError) as exc:
         sys.exit(f"Error: {exc}")
+    if options["files"] and not opened:
+        sys.exit("Error: HQWave did not open any requested VCD file.")
     print("[OK] HQWave launched", *(opened or ["Please select a VCD file."]))
