@@ -310,6 +310,8 @@ def parse_trig_expr(tokens: list) -> dict:
     combine = None
     current = []
     for w in words:
+        # Symbolic spellings map onto the vendor condition joiners.
+        w = {"&&": "AND", "||": "OR"}.get(w, w)
         if w.upper() in ("AND", "OR"):
             if not current:
                 print("Error: missing condition before AND/OR")

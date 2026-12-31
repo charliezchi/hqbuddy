@@ -681,7 +681,10 @@ def _poll(prj, m, opts):
         end = time.monotonic()
         read_ms = round((end - tick) * 1000)
         if opts.repeat == 1:
-            return dict(decoded, read_ms=read_ms, **stats)
+            # Keep the single-read fields and add the per-sample list so that
+            # scripts can always read result.samples.
+            first = dict(decoded, elapsed_ms=round((end - start) * 1000), read_ms=read_ms, retries=stats["retries"] - attempts)
+            return dict(decoded, read_ms=read_ms, samples=[first], **stats)
         samples.append(
             dict(
                 decoded,
@@ -748,7 +751,10 @@ def build_parser() -> Parser:
             "For IO-only derivatives add --bin FILE --confirm-layout. Read polling: read --repeat 50 --interval-ms 200. "
             "Write checks readback before retrying nonzero cable exits. Timeouts never replay writes. "
             "Drive full submodule inputs only. Use a helper module for overrides. "
-            "VIO inputs = watch + drive + max(1, drive + enables) + 16, limit 256."
+            "VIO inputs = watch + 2 x drive + enables + 16, limit 256 (1 padding bit without drives). "
+            "Read shifts the VIO chain over JTAG; changing signals are not one coherent cycle "
+            "and every read result carries result.samples. Use capture for changing signals. "
+            "Trigger terms join with and or or (also && and ||)."
         ),
         description="Standalone joint debug; append project.hqprj and --json to any command.",
     )
@@ -783,8 +789,14 @@ def build_parser() -> Parser:
         action="store_true",
         help="Assert unchanged debug logic and probe layout",
     )
-    p = sub.add_parser("read", help="Read back all signals and drive state")
-    p.add_argument("--repeat", type=int, default=1)
+    p = sub.add_parser(
+        "read",
+        help=(
+            "Read back all signals and drive state (JTAG shift, not a coherent "
+            "cycle snapshot; use capture for changing signals)"
+        ),
+    )
+    p.add_argument("--repeat", type=int, default=1, help="1..1000; every result carries result.samples")
     p.add_argument("--interval-ms", type=int, default=200)
     sub.add_parser("write", help="Take over specified inputs").add_argument(
         "values", nargs="+", metavar="NAME=VALUE"
@@ -792,7 +804,9 @@ def build_parser() -> Parser:
     sub.add_parser("release", help="Release specified inputs (all by default)").add_argument(
         "values", nargs="*"
     )
-    sub.add_parser("trig", help="Set a condition, e.g. 'ready EQ 1'").add_argument("expr")
+    sub.add_parser("trig", help="Set a condition, e.g. 'ready EQ 1 and valid EQ 1'").add_argument(
+        "expr", help="Terms joined by and/or (also && and ||); aliases of watched signals"
+    )
     p = sub.add_parser("capture", help="Capture and verify VCD, output aliases and summary")
     p.add_argument("--timeout", type=int, default=30)
     p.add_argument(
@@ -805,7 +819,9 @@ def build_parser() -> Parser:
     )
     group = p.add_mutually_exclusive_group()
     group.add_argument("--force", action="store_true")
-    group.add_argument("--when", help="Set trigger condition by alias")
+    group.add_argument(
+        "--when", help="Set trigger condition by alias; join terms with and/or (also && and ||)"
+    )
     return parser
 
 

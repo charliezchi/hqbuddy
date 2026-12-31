@@ -5,7 +5,7 @@
 <!-- hqbuddy-version -->
 ## 当前版本
 
-4.4.16
+4.4.17
 
 `hqbuddy -wave` 现可正常打开 Insight X 导出的 `signals.vcd`：导出保留整数采样 tick 索引与标准 `$timescale`，并把真实采样周期写入 `summary.json` 及 VCD 注释；打开旧版 `1 fs` 放大时间戳文件时自动归一化为连续采样索引并恢复状态栏步长，修复 HQWave 报错与波形平线。请求的 VCD 全部加载失败时 `-wave` 以非零退出码报错，不再假报成功。
 
@@ -146,6 +146,9 @@ hqbuddy -heatmap -no_open demo.xpn      :: 另有 -floorplan / -routing / -ffloc
 - 加密 STAR 模型能力：`preload_capability` 仅在模型 SHA-256 精确匹配已核验版本时报告片内 16 KiB SRAM0 的公开 BIST 探针能力（`public_sram_bist`，专用测试环境使用）；未知、缺失、不可读或内容变化的模型一律为不可用，通用 `--mode firmware` 仍返回 `PRELOAD_UNAVAILABLE`/exit 3，不开放任意 BIN 加载，也不自动降级 smoke。
 - 仿真注意事项：`hqbuddy -soc sim --mode smoke` 默认使用 `+notimingchecks` 且明确报告 `timing_checked=false`；真实固件/功能验收不要加 `+notimingchecks` 或关闭外部模型校验（已核验模型的功能宏适用范围见 `reference/soc.md`、`skills/hqfpga/references/modelsim.md`）。
 - 在线调试：`hqbuddy -insight ...`（初始化、选信号、触发、抓波、插桩实现）与 `hqbuddy -insight_x <status|ls|plan|build|program|read|write|release|trig|capture>`。
+  - 选流程：只观测信号时优先用 `hqbuddy -insight`（VLA），保留原生 HqInsight 工程，GUI 可接续操作。只有在需要在线接管子模块输入，或观测少量标志位、控制信号时才用 `-insight_x`（VIO）。VIO 单核输入总位宽上限 256 bit，按 `watch + 2 × drive + enable 数 + 16` 计算（无 drive 时再加 1 位 padding），宽总线放不下。
+  - `-insight_x read` 是 JTAG 移位读出，正在跳变的信号不保证同一拍一致，宽总线和高频信号请用 `capture` 或 `-insight`。自 4.4.17 起，无论 `--repeat` 为几，`--json` 结果都带 `result.samples` 列表；`--repeat 1` 时原有的顶层 `values`/`active`/`vector` 字段保留不变。
+  - `-insight_x` 的 `--when` 与 `trig` 用 `and`/`or` 连接条件，自 4.4.17 起也接受 `&&`/`||`（`-insight -trig` 同样）。
 - Insight X 触发超时且恢复成功时返回 `trigger_timeout`，需要立即抓波时可用 `capture --force`。抓波后若 VIO 恢复失败，命令返回失败，同时报告抓波异常或原始 VCD 路径。此时驱动状态未确认，请先检查状态再决定是否重试。写入后通过回读确认目标已生效时，`recovered=true`，若没有重放则 `write_retries=0`。`retries` 还包含读重试。
 - Insight 分阶段构建的输出目录须与工作目录同卷，不能是工作目录本身或其上级。发布失败时查看 `failed_build_<id>*/failure.txt`，同名失败记录会分别保留。如果出现 `.publish_pending`，先确认没有构建仍在发布。回滚失败时保留现场，核对输出目录、`.build_prev` 和 `.publish_pending/previous` 中的位流与清单。确认恢复完成后再移走保护目录并重试，勿覆盖其他进程的产物。
   - `-insight -run` 按工程编码读取 GBK、UTF-8 和带 BOM 的 UTF-8 文件，核对厂商展开清单及源文件中能定位的双引号 include。仅已有 SDC/UPC 内容变化且插桩产物完整时，复用插桩并重新实现。增删约束或缺少插桩产物时重新插桩。清单未覆盖的宏展开或外部 IP 依赖变化时请先执行 `-insight -refresh`。

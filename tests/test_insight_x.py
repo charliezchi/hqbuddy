@@ -413,6 +413,58 @@ def test_programmed_run_survives_new_build_and_missing_sources(tmp_path, monkeyp
         execute("read")
 
 
+def test_single_read_also_exposes_per_sample_list(tmp_path, monkeypatch):
+    svf = tmp_path / "read.svf"
+    svf.write_bytes(b"read")
+
+    def generate(ctx, op):
+        return dict(cable_path="mock"), str(tmp_path), str(svf)
+
+    replies = iter([None, "1"])
+
+    def play(*args, **kwargs):
+        value = next(replies)
+        if value is None:
+            raise x.jtag.CablePlaybackError(1)
+        return [value]
+
+    monkeypatch.setattr(hw, "context", lambda p: {})
+    monkeypatch.setattr(hw, "_generate", generate)
+    monkeypatch.setattr(hw.insight, "_play_svf", play)
+    monkeypatch.setattr(x.time, "sleep", lambda t: None)
+    m = dict(spec=dict(inputs=17, outputs=1, probes=[]), tag=32768)
+    result = x._poll("demo", m, SimpleNamespace(repeat=1, interval_ms=200))
+    # The legacy top-level fields stay; scripts can always use result.samples.
+    assert result["retries"] == 1 and len(result["samples"]) == 1
+    only = result["samples"][0]
+    assert only["retries"] == 1 and only["vector"] == result["vector"]
+    assert only["values"] == result["values"] and only["active"] == result["active"]
+    assert only["read_ms"] == result["read_ms"] and only["elapsed_ms"] >= 0
+
+
+@pytest.mark.parametrize("join", ["and", "AND", "&&"])
+def test_trigger_expression_accepts_symbolic_joiners(join):
+    parsed = x.insight.parse_trig_expr([f"md EQ 2 {join} rv EQ 1"])
+    assert parsed["combine"] == "AND" and len(parsed["conds"]) == 2
+    assert [c["signal"] for c in parsed["conds"]] == ["md", "rv"]
+    assert [c["value"] for c in parsed["conds"]] == [2, 1]
+
+
+def test_trigger_expression_keeps_or_and_rejects_mixed_joiners():
+    parsed = x.insight.parse_trig_expr(["md EQ 2 || rv EQ 1"])
+    assert parsed["combine"] == "OR"
+    with pytest.raises(SystemExit):
+        x.insight.parse_trig_expr(["md EQ 2 && rv EQ 1 || a EQ 3"])
+
+
+def test_read_help_states_shift_sampling_and_bit_budget():
+    text = x.help_text()
+    flat = " ".join(text.split())
+    assert "not one coherent cycle" in flat and "coherent" in flat and "result.samples" in flat
+    assert "watch + 2 x drive + enables + 16, limit 256" in flat
+    assert "&& and ||" in flat
+
+
 def test_polling_reuses_svf_and_retries_only_cable_errors(tmp_path, monkeypatch):
     svf = tmp_path / "read.svf"
     svf.write_bytes(b"read")

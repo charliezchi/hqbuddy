@@ -2,7 +2,7 @@
 
 先用 `hqbuddy -v` 确认版本至少为 3.63.0。若 PATH 仍指向旧版，使用新版可执行文件的完整路径。
 
-需要在 GUI 里继续操作时选原生 `-insight`。需要跨实例采集和接管子模块输入时选 `-insight_x`。从可展开的 RTL 工程开始，避免工程中已有调试核占用 JTAGF。工作目录为工程旁的 `hqins_x/`，不修改源 RTL。
+Prefer the native `-insight` (VLA) flow for observation: it keeps the HqInsight project so work continues in the GUI. Choose `-insight_x` (VIO) only when the task needs to take over submodule inputs online, or to watch a few flags and control signals. A VIO core accepts at most 256 input bits, so wide data buses belong to VLA.从可展开的 RTL 工程开始，避免工程中已有调试核占用 JTAGF。工作目录为工程旁的 `hqins_x/`，不修改源 RTL。
 
 ## 先查信号再构建
 
@@ -19,7 +19,7 @@ hqbuddy -insight_x program --json
 hqbuddy -insight_x read --json
 ```
 
-也可用 `plan --config debug.json`。检查计划中的路径和位宽，再执行构建。信号变动后重新规划、构建和下载。核对时序，切换板卡或外部下载后重新 program。检查每步退出码和 JSON 的 ok，失败查看 code、error 和 log。不要并发操作同一工程。
+也可用 `plan --config debug.json`。检查计划中的路径、位宽和 `budget.remaining`，再执行构建。VIO 输入位宽预算为 `watch + 2 × drive + enable 数 + 16 ≤ 256`（没有 drive 时另加 1 位 padding），每个 drive 信号本身占两次宽度再加 1 位使能，超限时在 plan 阶段报错。信号变动后重新规划、构建和下载。核对时序，切换板卡或外部下载后重新 program。检查每步退出码和 JSON 的 ok，失败查看 code、error 和 log。不要并发操作同一工程。
 
 ## 临时接管与恢复
 
@@ -29,7 +29,7 @@ hqbuddy -insight_x capture --set en=0 --when 'en EQ 0' --timeout 5 --json
 hqbuddy -insight_x read --json
 ```
 
-从 result.values 读实际状态，从 result.active 查持续接管。临时赋值在布防前生效，成功或触发超时后恢复原向量。超时返回 trigger_timeout。看 VCD、unknown_samples 和 marker，溢出尾窗的合成标记不能证明真实触发时刻。
+Since 4.4.17 every read result carries `result.samples` (one entry per repeat, each with values, active, vector, elapsed_ms, read_ms, retries); with `--repeat 1` the top-level `values`, `active` and `vector` fields remain. A read shifts the VIO chain over JTAG, so changing signals are not one coherent cycle snapshot. Treat read as a quasi-static view; use `capture` or the `-insight` VLA flow for changing or wide buses. 从 result.values 读实际状态，从 result.active 查持续接管。临时赋值在布防前生效，成功或触发超时后恢复原向量。超时返回 trigger_timeout。看 VCD、unknown_samples 和 marker，溢出尾窗的合成标记不能证明真实触发时刻。
 
 持续接管用 `write en=0`，部分写保留其他输出。用 `release en` 释放一路或 `release` 全部释放。进程中止或断线可能阻止恢复，重连后先 read，必要时 release 或重新下载。释放只恢复连接，无法撤销已经发生的状态变化。
 
@@ -40,6 +40,7 @@ hqbuddy -insight_x read --json
 - Use program --id run_NAME to select a verified run without moving current.json. Add --allow-stale only after reviewing source drift. The original BIN and joint IP must still verify. Old runs need a retained current or programmed index. New builds also store accepted.json.
 - For a known IO-only derivative use program --id run_NAME --bin file.bin --confirm-layout. This downloads the file and resets overrides. The operator must establish unchanged instrumentation. Matching headers and a 16-bit tag cannot establish full equivalence. Never use this to adopt an unknown board image.
 - Use read --repeat 50 --interval-ms 200 --json for a bounded poll. The session holds the JTAG lock and replays one generated read SVF. Each sample launches cable separately. The delay follows completion. Inspect result.samples, elapsed_ms and result.retries. Read playback retries twice on nonzero exit and at most once on timeout. Inspect prepare_ms separately from per-sample read_ms, elapsed_ms and retries. The requested interval is a delay after each read.
+- Trigger conditions in `--when` and `trig` join terms with `and` or `or`; since 4.4.17 `&&` and `||` are accepted as the same joiners, and mixing them is still an error.
 - Use plan budget.remaining before synthesis. A drive consumes its width twice plus an enable. Only drive full child input ports. Wrap internal overrides in a helper module. For counter deltas check saturation and wrap bounds and compare endpoint VIO snapshots.
 
 ## Write recovery (4.4.1)
